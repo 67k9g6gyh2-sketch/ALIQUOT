@@ -11,7 +11,7 @@ Every number carries its provenance: *scale · manual*, *scale · bluetooth*, *m
 | Folder | What | Status |
 |---|---|---|
 | repo root (`index.html`, `app.js`, `core.js`, `sw.js`) | Web edition, manual scale, installable from Safari via GitHub Pages | Tested in headless Chrome (390/320 px) |
-| `ios/` | Native SwiftUI + CoreBluetooth app (`ALIQUOT.xcodeproj`) and the `AliquotCore` Swift package | Compiled and tested by GitHub Actions on macOS — see the CI badge/run |
+| `ios/` | Native SwiftUI + CoreBluetooth app (`ALIQUOT.xcodeproj`) and the `AliquotCore` Swift package | Builds for Simulator and device in GitHub Actions; core 25/25 tests pass. Not yet run on an iPhone or a scale |
 
 Both editions read and write the same journal file (`aliquot-journal`, schema 1, SHA-256 checksum over canonical JSON).
 

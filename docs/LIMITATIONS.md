@@ -13,10 +13,13 @@ This report separates what was actually checked from what was only written. Noth
 | Web edition end-to-end | `tests/e2e.js`, headless Chrome at 390 px and 320 px | 45 checks: full V4.2 brew with simulated clock, **reload mid-hold resumes from timestamps**, overrun prompt, scale-guided mix, E reserved, final-mass discrepancy blocks strength until reconciled, measured-TDS mode, scenario chart, A/B planner with blind codes and compensation water, JSON/CSV export, re-import dry run, tampered import rejected, no horizontal overflow, no console errors |
 | CRC implementations | Catalogue check values for "123456789" | CRC-16/MODBUS = 0x4B37, CRC-16/CMS = 0xAEE7 |
 | TIMEMORE protocol layout | Official repository document, read 28 Nov 2026 | Service FFF0, notify FFF1, write FFF2, A5 5A framing, Int32 big-endian weight every 100 ms |
+| Swift core (`swift test`, GitHub Actions macOS 15, Xcode 16.4, Swift 6.1) | Same fixtures as the JS tests | 25/25: golden fixture, scenario grid parity with JS, properties, a real web-edition export decoded and re-encoded losslessly with matching checksum, recipe parity, 12 reference BLE frames, fragmentation/corruption, calibration, stable-weight logic |
+| Native app compiles | `xcodebuild` for iOS Simulator and for device (unsigned) | Both `BUILD SUCCEEDED`; unsigned `.ipa` published as the `ios-build` artifact |
 
 ## Written but not yet verified
 
-- **Swift code has not been compiled here.** There is no Swift toolchain in this workspace. The GitHub Actions `ios` job runs `swift test` (core: golden fixture, properties, web-export interop, recipe parity, BLE frame decoding) and builds the app for Simulator and device. Treat the native app as unverified until that job is green.
+- **The native app compiles, but its screens have never run.** CI proves the Swift code builds and the core is correct; it does not launch the UI. No simulator UI test and no on-device run yet.
+- CI found and fixed one real cross-edition bug during this build: Apple's `JSONSerialization` mis-reads integers beyond 64 bits, which would have broken checksum agreement for very large numbers. The Swift reader now uses `JSONDecoder`.
 - **No real iPhone run** of either edition. Headless Chrome is not iOS Safari: Home Screen install, wake lock, the share sheet, IndexedDB durability and the beep are untested on a phone.
 - **No Bluetooth hardware test.** The driver is read-only and decodes only the published open protocol. The weight scale factor, CRC reflection and CRC byte order are **not stated** in the protocol document, so ALIQUOT accepts four CRC variants, records which matched, and shows grams only after you confirm against the display twice (≥ 10 g apart). Whether your Black Mirror 2 uses this protocol at all is unknown.
 - **Stable-weight policy is provisional** (1.0 s window, ±0.2 g, 5 samples, stale after 2 s). It needs tuning from real traces.
