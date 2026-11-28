@@ -1,0 +1,59 @@
+{
+  "description": "Synthetic golden fixture (dossier §07). Hypothetical measured concentrations — NOT user data.",
+  "input": {
+    "doseGrams": 15,
+    "fractions": [
+      {
+        "id": "E",
+        "collected": 23,
+        "concentration": 0.02
+      },
+      {
+        "id": "M",
+        "collected": 80,
+        "concentration": 0.015
+      },
+      {
+        "id": "L",
+        "collected": 40,
+        "concentration": 0.008
+      }
+    ],
+    "returnPercent": {
+      "E": 65,
+      "M": 100,
+      "L": 100
+    },
+    "bypassGrams": [
+      15,
+      30
+    ]
+  },
+  "expected": {
+    "selected": {
+      "E": 14.95,
+      "M": 80,
+      "L": 40
+    },
+    "finalMass": 179.95,
+    "solidsSelected": {
+      "E": 0.299,
+      "M": 1.2,
+      "L": 0.32
+    },
+    "solidsDelivered": 1.819,
+    "cupTdsPercent": 1.0108363434287302,
+    "servedYieldPercent": 12.126666666666667,
+    "solidsCollected": 1.98,
+    "recoveredYieldPercent": 13.2,
+    "reservedE": {
+      "grams": 8.05,
+      "solids": 0.161
+    }
+  },
+  "displayed": {
+    "cupTdsPercent": "1.0108363434…",
+    "servedYieldPercent": "12.1266666667…"
+  },
+  "tolerance": 1e-9
+}

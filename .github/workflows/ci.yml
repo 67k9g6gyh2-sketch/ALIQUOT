@@ -1,0 +1,71 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  web:
+    name: Web edition — core tests + iPhone-width browser run
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Fixtures are in sync with the JS reference
+        run: |
+          node tools/make-fixtures.js
+          git diff --exit-code -- fixtures/golden.json fixtures/scenario.json fixtures/canonical-vectors.json fixtures/recipes.json fixtures/timemore-frames.json
+      - name: Core unit + property tests
+        run: node --test tests/core.test.js
+      - name: End-to-end (headless Chrome, 390 px and 320 px)
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+        run: |
+          npm install --no-save playwright@1
+          python3 -m http.server 8765 --bind 127.0.0.1 &
+          sleep 1
+          CHROME=$(which google-chrome || which chromium) node tests/e2e.js http://127.0.0.1:8765/
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: web-screenshots
+          path: test-results/*.png
+
+  ios:
+    name: Native — swift test + Xcode build
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+      - name: AliquotCore tests (golden fixture, properties, web-export interop, BLE frames)
+        working-directory: ios
+        run: swift test 2>&1 | tee swift-test.log
+      - name: Build app for iOS Simulator
+        working-directory: ios
+        run: |
+          set -o pipefail
+          xcodebuild -project ALIQUOT.xcodeproj -scheme ALIQUOT -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build | tee build-sim.log | tail -40
+      - name: Build unsigned device app (.ipa for re-signing tools)
+        working-directory: ios
+        run: |
+          set -o pipefail
+          xcodebuild -project ALIQUOT.xcodeproj -scheme ALIQUOT -configuration Release \
+            -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build | tail -20
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/ALIQUOT.app Payload/
+          zip -qry ALIQUOT-unsigned.ipa Payload
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-build
+          path: |
+            ios/ALIQUOT-unsigned.ipa
+            ios/*.log

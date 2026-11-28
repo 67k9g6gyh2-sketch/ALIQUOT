@@ -1,0 +1,364 @@
+{
+  "description": "Recipe templates from core.js",
+  "recipes": [
+    {
+      "id": "v4.2",
+      "name": "V4.2 three-stage fractionation",
+      "version": "4.2",
+      "primary": true,
+      "doseGrams": 15,
+      "grinder": {
+        "name": "1Zpresso ZP6 Special",
+        "setting": "4.2"
+      },
+      "dripper": "UFO V3 01 on Hario Switch base",
+      "filter": "UFO Type A",
+      "kettleTempC": 94,
+      "stages": [
+        {
+          "id": "E",
+          "label": "Early",
+          "kind": "closed",
+          "waterGrams": 60,
+          "holdSec": 30,
+          "stir": "none",
+          "fractions": [
+            {
+              "id": "E",
+              "label": "E — Early"
+            }
+          ]
+        },
+        {
+          "id": "M",
+          "label": "Middle",
+          "kind": "closed",
+          "waterGrams": 80,
+          "holdSec": 120,
+          "stir": "standardized gentle stir",
+          "fractions": [
+            {
+              "id": "M",
+              "label": "M — Middle"
+            }
+          ]
+        },
+        {
+          "id": "L",
+          "label": "Late",
+          "kind": "closed",
+          "waterGrams": 40,
+          "holdSec": 30,
+          "stir": "none",
+          "fractions": [
+            {
+              "id": "L",
+              "label": "L — Late"
+            }
+          ]
+        }
+      ],
+      "blend": {
+        "E": {
+          "mode": "percent",
+          "value": 65
+        },
+        "M": {
+          "mode": "percent",
+          "value": 100
+        },
+        "L": {
+          "mode": "percent",
+          "value": 100
+        }
+      },
+      "blendOrder": [
+        "M",
+        "L",
+        "E"
+      ],
+      "bypass": [
+        {
+          "id": "room",
+          "label": "Room-temperature water",
+          "grams": 15,
+          "nominalTempC": null
+        },
+        {
+          "id": "hot",
+          "label": "Hot water (~90 °C)",
+          "grams": 30,
+          "nominalTempC": 90
+        }
+      ],
+      "tasteAtC": [
+        60,
+        45
+      ],
+      "note": "E 65 % is a trial setting, not a published optimum."
+    },
+    {
+      "id": "v3.2",
+      "name": "V3.2 late-wash hybrid",
+      "version": "3.2",
+      "doseGrams": 15,
+      "grinder": {
+        "name": "1Zpresso ZP6 Special",
+        "setting": ""
+      },
+      "dripper": "Hario Switch",
+      "filter": "",
+      "kettleTempC": 94,
+      "stages": [
+        {
+          "id": "S1",
+          "label": "Closed immersion",
+          "kind": "closed",
+          "waterGrams": 135,
+          "holdSec": null,
+          "holdUntilBrewClockSec": 120,
+          "stir": "none",
+          "fractions": [
+            {
+              "id": "E",
+              "label": "Early (first ~20 g)"
+            },
+            {
+              "id": "N",
+              "label": "Next (~55 g)"
+            },
+            {
+              "id": "R",
+              "label": "Rest of drain"
+            }
+          ]
+        },
+        {
+          "id": "W",
+          "label": "Late wash (valve OPEN)",
+          "kind": "open",
+          "waterGrams": 45,
+          "holdSec": null,
+          "stir": "none",
+          "fractions": [
+            {
+              "id": "W",
+              "label": "Late wash"
+            }
+          ]
+        }
+      ],
+      "blend": {
+        "E": {
+          "mode": "grams",
+          "value": 15
+        },
+        "N": {
+          "mode": "percent",
+          "value": 100
+        },
+        "R": {
+          "mode": "percent",
+          "value": 100
+        },
+        "W": {
+          "mode": "percent",
+          "value": 100
+        }
+      },
+      "blendOrder": [
+        "N",
+        "R",
+        "W",
+        "E"
+      ],
+      "bypass": [
+        {
+          "id": "room",
+          "label": "Room-temperature water",
+          "grams": 15,
+          "nominalTempC": null
+        },
+        {
+          "id": "hot",
+          "label": "Hot water (~90 °C)",
+          "grams": 30,
+          "nominalTempC": 90
+        }
+      ],
+      "tasteAtC": [
+        60
+      ],
+      "note": "Single observational trial (Victrola Colombia Nohora Nelly): red apple / Italian plum. One brew, not causal proof. Which collected parts were returned besides 15 g early is not recorded in the dossier — edit before use."
+    },
+    {
+      "id": "v2.2",
+      "name": "V2.2 heavy-bypass",
+      "version": "2.2",
+      "doseGrams": 15,
+      "grinder": {
+        "name": "1Zpresso ZP6 Special",
+        "setting": ""
+      },
+      "dripper": "",
+      "filter": "",
+      "kettleTempC": 94,
+      "stages": [
+        {
+          "id": "S1",
+          "label": "Contact water",
+          "kind": "closed",
+          "waterGrams": 135,
+          "holdSec": null,
+          "stir": "none",
+          "fractions": [
+            {
+              "id": "E",
+              "label": "Early (~20 g)"
+            },
+            {
+              "id": "R",
+              "label": "Rest"
+            }
+          ]
+        }
+      ],
+      "blend": {
+        "E": {
+          "mode": "grams",
+          "value": 15
+        },
+        "R": {
+          "mode": "percent",
+          "value": 100
+        }
+      },
+      "blendOrder": [
+        "R",
+        "E"
+      ],
+      "bypass": [
+        {
+          "id": "room",
+          "label": "Room-temperature water",
+          "grams": 30,
+          "nominalTempC": null
+        },
+        {
+          "id": "hot",
+          "label": "Hot water (~90 °C)",
+          "grams": 60,
+          "nominalTempC": 90
+        }
+      ],
+      "tasteAtC": [
+        60
+      ],
+      "note": "Brew method differs from V4.2; hold time not recorded in the dossier — set yours."
+    },
+    {
+      "id": "two-pour",
+      "name": "Two-pour 60/40",
+      "version": "1",
+      "doseGrams": 15,
+      "grinder": {
+        "name": "1Zpresso ZP6 Special",
+        "setting": ""
+      },
+      "dripper": "Hario Switch",
+      "filter": "",
+      "kettleTempC": 93,
+      "stages": [
+        {
+          "id": "B",
+          "label": "Bloom (closed)",
+          "kind": "closed",
+          "waterGrams": 30,
+          "holdSec": null,
+          "stir": "none",
+          "fractions": []
+        },
+        {
+          "id": "P1",
+          "label": "Pour 1",
+          "kind": "open",
+          "waterGrams": 117,
+          "holdSec": null,
+          "stir": "none",
+          "fractions": []
+        },
+        {
+          "id": "P2",
+          "label": "Pour 2",
+          "kind": "open",
+          "waterGrams": 78,
+          "holdSec": null,
+          "stir": "none",
+          "fractions": [
+            {
+              "id": "C",
+              "label": "Whole brew"
+            }
+          ]
+        }
+      ],
+      "blend": {
+        "C": {
+          "mode": "percent",
+          "value": 100
+        }
+      },
+      "blendOrder": [
+        "C"
+      ],
+      "bypass": [],
+      "tasteAtC": [
+        60
+      ],
+      "note": "Bloom time not recorded in the dossier — the app waits for you rather than timing a guess."
+    },
+    {
+      "id": "fast",
+      "name": "Fast brew 12 g / 180 g",
+      "version": "1",
+      "doseGrams": 12,
+      "grinder": {
+        "name": "1Zpresso ZP6 Special",
+        "setting": ""
+      },
+      "dripper": "",
+      "filter": "",
+      "kettleTempC": 93,
+      "stages": [
+        {
+          "id": "P",
+          "label": "Pour",
+          "kind": "open",
+          "waterGrams": 180,
+          "holdSec": null,
+          "stir": "none",
+          "fractions": [
+            {
+              "id": "C",
+              "label": "Whole brew"
+            }
+          ]
+        }
+      ],
+      "blend": {
+        "C": {
+          "mode": "percent",
+          "value": 100
+        }
+      },
+      "blendOrder": [
+        "C"
+      ],
+      "bypass": [],
+      "tasteAtC": [
+        60
+      ],
+      "note": "Do not generalise to other beans. Some trials use a cooler final pour."
+    }
+  ]
+}

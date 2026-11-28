@@ -1,0 +1,43 @@
+# Verification and limitations report — ALIQUOT 1.0.0
+
+**Date:** 28 November 2026 · **Core:** 1.0.0 · **Schema:** 1
+
+This report separates what was actually checked from what was only written. Nothing below claims an iPhone or a scale was tested.
+
+## Verified during this build
+
+| What | How | Result |
+|---|---|---|
+| Golden fixture (dossier §07) | `tests/core.test.js` | Every value matches: 14.95 g E, 179.95 g cup, 1.819 g solids, 1.0108363434…% TDS, 12.1266666667…% served yield, 13.20% recovered, 8.05 g / 0.161 g E reserved |
+| Property invariants P1–P14 | 2,000 random cases each (seeded) | Conservation, no phantom solutes, dilution, equal-concentration recombination, served ≤ collected, invalid inputs blocked, tare flags, weight-scaling invariance and yield linearity, time semantics, three-cup shortfall, temperature identity, provenance in exports, lossless export/import with tamper detection |
+| Web edition end-to-end | `tests/e2e.js`, headless Chrome at 390 px and 320 px | 45 checks: full V4.2 brew with simulated clock, **reload mid-hold resumes from timestamps**, overrun prompt, scale-guided mix, E reserved, final-mass discrepancy blocks strength until reconciled, measured-TDS mode, scenario chart, A/B planner with blind codes and compensation water, JSON/CSV export, re-import dry run, tampered import rejected, no horizontal overflow, no console errors |
+| CRC implementations | Catalogue check values for "123456789" | CRC-16/MODBUS = 0x4B37, CRC-16/CMS = 0xAEE7 |
+| TIMEMORE protocol layout | Official repository document, read 28 Nov 2026 | Service FFF0, notify FFF1, write FFF2, A5 5A framing, Int32 big-endian weight every 100 ms |
+
+## Written but not yet verified
+
+- **Swift code has not been compiled here.** There is no Swift toolchain in this workspace. The GitHub Actions `ios` job runs `swift test` (core: golden fixture, properties, web-export interop, recipe parity, BLE frame decoding) and builds the app for Simulator and device. Treat the native app as unverified until that job is green.
+- **No real iPhone run** of either edition. Headless Chrome is not iOS Safari: Home Screen install, wake lock, the share sheet, IndexedDB durability and the beep are untested on a phone.
+- **No Bluetooth hardware test.** The driver is read-only and decodes only the published open protocol. The weight scale factor, CRC reflection and CRC byte order are **not stated** in the protocol document, so ALIQUOT accepts four CRC variants, records which matched, and shows grams only after you confirm against the display twice (≥ 10 g apart). Whether your Black Mirror 2 uses this protocol at all is unknown.
+- **Stable-weight policy is provisional** (1.0 s window, ±0.2 g, 5 samples, stale after 2 s). It needs tuning from real traces.
+- **Research papers were not re-read** for this build. Summaries come from the dossier; each record in `bibliography.json` says so (`rereadThisBuild: false`). No app equation depends on a published coefficient — they are mass-balance derivations.
+- **BrewOS Black Mirror 2 notes** could not be fetched (rate-limited twice). The legacy path is diagnostics-only, so nothing depends on it.
+- **FRACT Lab 3.0 migration**: neither its source nor an export was provided. Any non-ALIQUOT JSON is archived verbatim as a legacy record (kept in every backup), not converted.
+
+## Deliberate limits (by design)
+
+- No TDS or extraction without measured TDS or an explicitly chosen, visibly labelled scenario. Default report: unknown.
+- No writes to the scale (tare, timer, settings) in 1.0.
+- Temperature estimate is adiabatic (ignores heat loss to air); it never assumes a missing temperature and never promises 60 °C.
+- Yields count solids that reached the vessels or cup, not total extraction from the grounds.
+- Preference summaries are exploratory counts with an exact sign test, not proof.
+- The native app has no water-profile editor or in-app research library yet (the web edition has both); journal files carry water profiles across.
+
+## Facts I need from you (one list)
+
+1. A photo of the scale's underside label or box showing the model code (e.g. TES008 vs TES017).
+2. The firmware version shown in the TIMEMORE app.
+3. Once the native app runs: Scale → *Record raw packets* → put 100 g on and off three times → *Share log*.
+4. A FRACT Lab 3.0 export file (or its source) if you want old brews converted, not just archived.
+5. Whether you can get Mac access, or want the paid Apple Developer route (TestFlight).
+6. If you buy a refractometer: which one, so its sample-temperature and calibration fields can be added.

@@ -1,0 +1,935 @@
+/*
+ * ALIQUOT — Coffee Lab · calculation core (reference implementation)
+ *
+ * Pure, deterministic functions. No DOM, no storage, no Bluetooth.
+ * The Swift module ios/AliquotCore mirrors this file and is tested against
+ * the same fixtures in fixtures/*.json.
+ *
+ * Conventions
+ *  - Every mass is grams. Every concentration passed between functions is a
+ *    DECIMAL mass fraction (1.5 % TDS = 0.015). Percent values are labelled
+ *    `...Percent` and are 0–100.
+ *  - Nothing is rounded here. Rounding happens only for display.
+ *  - A result that cannot be computed is `null` plus an issue explaining why.
+ *    The core never returns NaN or Infinity.
+ */
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) module.exports = factory();
+  else root.AliquotCore = factory();
+})(typeof self !== 'undefined' ? self : this, function () {
+  'use strict';
+
+  const CORE_VERSION = '1.0.0';
+  const SCHEMA_VERSION = 1;
+  const EPS = 1e-9;
+
+  /** Per-field provenance codes (dossier §02 numerical contract). */
+  const PROV = Object.freeze({
+    OBSERVED_BLE: 'observed_ble',       // weight decoded from a verified scale stream
+    OBSERVED_MANUAL: 'observed_manual', // user read the scale display and typed it
+    SENSOR_TIME: 'sensor_time',         // timestamp captured by the app clock / tap
+    MEASURED_TDS: 'measured_tds',       // coffee-specific TDS from an instrument
+    NOMINAL: 'nominal',                 // recipe target (e.g. 94 °C kettle setting)
+    ASSUMED: 'assumed',                 // user-declared assumption (e.g. cp of coffee)
+    DERIVED: 'derived',                 // computed from measured inputs only
+    SCENARIO: 'scenario',               // computed from at least one assumption
+    MISSING: 'missing'
+  });
+
+  const MODE = Object.freeze({
+    MASS_ONLY: 'observed-mass-only',
+    SCENARIO: 'scenario',
+    MEASURED: 'measured'
+  });
+
+  /** Historical SCA/Lockhart context region. Context only — not a target. */
+  const REFERENCE_REGION = Object.freeze({
+    tdsPercent: [1.15, 1.35],
+    extractionPercent: [18, 22],
+    label: 'Historical SCA/Lockhart filter-coffee region (context only, conventional brewing)'
+  });
+
+  /** Heuristic, user-visible thresholds. Not measured limits. */
+  const DEFAULTS = Object.freeze({
+    finalMassToleranceGrams: 0.5,
+    finalMassTolerancePercent: 0.3,
+    implausibleFractionTdsPercent: 6.0,
+    declaredMaxSolubleFractionOfDose: 0.30,
+    waterCpJPerGK: 4.18
+  });
+
+  // ---------------------------------------------------------------- helpers
+  const isNum = (x) => typeof x === 'number' && Number.isFinite(x);
+  const sum = (arr) => arr.reduce((a, b) => a + b, 0);
+
+  function issue(list, severity, code, message, field) {
+    list.push({ severity, code, message, field: field || null });
+  }
+  const hasErrors = (issues) => issues.some((i) => i.severity === 'error');
+
+  /** Validate a mass; returns the number or null and records an issue. */
+  function mass(value, field, issues, { allowNull = false } = {}) {
+    if (value === null || value === undefined) {
+      if (!allowNull) issue(issues, 'error', 'missing-mass', `${field} is missing`, field);
+      return null;
+    }
+    if (!isNum(value)) {
+      issue(issues, 'error', 'invalid-number', `${field} is not a finite number`, field);
+      return null;
+    }
+    if (value < 0) {
+      issue(issues, 'error', 'negative-mass', `${field} is negative (${value} g)`, field);
+      return null;
+    }
+    return value;
+  }
+
+  const gramsOf = (rec) => (rec && typeof rec === 'object' ? rec.valueGrams : rec);
+
+  // ------------------------------------------------------------- inventory
+  /**
+   * Fraction ledger. Samples, losses and cup allocations are separate
+   * transactions against one collected mass; nothing is used twice.
+   */
+  function fractionInventory(fraction, cups) {
+    const issues = [];
+    const id = fraction.id;
+    const collected = mass(gramsOf(fraction.collected), `${id}.collected`, issues, { allowNull: true });
+    const tx = Array.isArray(fraction.transactions) ? fraction.transactions : [];
+    let sampled = 0, lost = 0;
+    for (const t of tx) {
+      const g = mass(t.grams, `${id}.${t.type || 'transaction'}`, issues);
+      if (g === null) continue;
+      if (t.type === 'sample') sampled += g;
+      else if (t.type === 'loss') lost += g;
+      else issue(issues, 'error', 'unknown-transaction', `${id}: unknown transaction type "${t.type}"`, id);
+    }
+    const allocations = [];
+    for (const cup of cups || []) {
+      for (const a of cup.allocations || []) {
+        if (a.fractionId !== id) continue;
+        const g = mass(a.grams, `${cup.id}.${id}`, issues);
+        if (g !== null) allocations.push({ cupId: cup.id, grams: g });
+      }
+    }
+    const allocated = sum(allocations.map((a) => a.grams));
+
+    if (collected === null) {
+      if (sampled > 0 || lost > 0 || allocated > 0) {
+        issue(issues, 'error', 'uncollected-use', `${id} has samples or allocations but no collected mass`, id);
+      }
+      return { id, collected: null, sampled, lost, allocated, allocations,
+        availableAfterLosses: null, remaining: null, issues };
+    }
+    const afterLossesRaw = collected - sampled - lost;
+    if (afterLossesRaw < -EPS) {
+      issue(issues, 'error', 'sample-exceeds-collected',
+        `${id}: samples + losses (${(sampled + lost)} g) exceed the collected ${collected} g`, id);
+    }
+    const availableAfterLosses = Math.max(0, afterLossesRaw);
+    const remainingRaw = availableAfterLosses - allocated;
+    if (remainingRaw < -EPS) {
+      issue(issues, 'error', 'overbooked',
+        `${id}: cups use ${allocated} g but only ${availableAfterLosses} g is available (short ${-remainingRaw} g)`, id);
+    }
+    return { id, collected, sampled, lost, allocated, allocations,
+      availableAfterLosses, remaining: Math.max(0, remainingRaw), issues };
+  }
+
+  /** Inventory for every fraction in a session. */
+  function inventory(session) {
+    const out = {};
+    for (const f of session.fractions || []) out[f.id] = fractionInventory(f, session.cups || []);
+    return out;
+  }
+
+  /**
+   * Resolve a selection spec against available grams.
+   * spec = { mode: 'percent', value: 0–100 } | { mode: 'grams', value }
+   * Percent is of the mass available AFTER logged samples and losses.
+   */
+  function resolveSelection(spec, availableGrams) {
+    const issues = [];
+    if (!spec) return { grams: 0, issues };
+    if (!isNum(availableGrams) || availableGrams < 0) {
+      issue(issues, 'error', 'no-available-mass', 'Available mass is unknown', null);
+      return { grams: null, issues };
+    }
+    if (spec.mode === 'percent') {
+      if (!isNum(spec.value) || spec.value < 0 || spec.value > 100) {
+        issue(issues, 'error', 'invalid-percent', `Return percent must be 0–100 (got ${spec.value})`, null);
+        return { grams: null, issues };
+      }
+      return { grams: availableGrams * spec.value / 100, issues };
+    }
+    if (spec.mode === 'grams') {
+      const g = mass(spec.value, 'selection', issues);
+      if (g === null) return { grams: null, issues };
+      if (g > availableGrams + EPS) {
+        issue(issues, 'error', 'selection-exceeds-available',
+          `Requested ${g} g but only ${availableGrams} g is available`, null);
+        return { grams: null, issues };
+      }
+      return { grams: g, issues };
+    }
+    issue(issues, 'error', 'invalid-selection', `Unknown selection mode "${spec.mode}"`, null);
+    return { grams: null, issues };
+  }
+
+  // -------------------------------------------------------------- scenario
+  /**
+   * Normalised recovered-solubles allocation (dossier §05).
+   * S_total = D·Y/100; c_j = S_total·q_j / Σ(m_j·q_j). Uses ORIGINAL collected
+   * masses m_j (samples are not subtracted here).
+   */
+  function scenarioConcentrations({ doseGrams, yieldPercent, weights, collected }) {
+    const issues = [];
+    const D = mass(doseGrams, 'dose', issues);
+    if (D !== null && D <= 0) issue(issues, 'error', 'zero-dose', 'Dose must be greater than 0 g', 'dose');
+    if (!isNum(yieldPercent) || yieldPercent < 0 || yieldPercent > 100) {
+      issue(issues, 'error', 'invalid-yield', 'Assumed recovered yield must be 0–100 %', 'yieldPercent');
+    }
+    const ids = Object.keys(collected || {});
+    for (const id of ids) {
+      const q = weights ? weights[id] : undefined;
+      if (!isNum(q) || q <= 0) issue(issues, 'error', 'invalid-weight', `Relative weight for ${id} must be > 0`, id);
+      mass(collected[id], `${id}.collected`, issues);
+    }
+    if (hasErrors(issues)) return { ok: false, concentrations: null, issues };
+    const S = D * yieldPercent / 100;
+    const Z = sum(ids.map((id) => collected[id] * weights[id]));
+    if (!(Z > 0)) {
+      issue(issues, 'error', 'scenario-not-evaluable', 'Σ(m·q) is 0 — no collected mass to allocate', null);
+      return { ok: false, concentrations: null, issues };
+    }
+    const concentrations = {};
+    for (const id of ids) concentrations[id] = S * weights[id] / Z;
+    return { ok: true, totalSolidsGrams: S, concentrations, issues };
+  }
+
+  // ------------------------------------------------------------- cup maths
+  /**
+   * Evaluate one cup.
+   *
+   * input = {
+   *   doseGrams,
+   *   fractions: [{ id, collected, sampled, lost, allocatedElsewhere,
+   *                 concentration: { value: decimal|null, provenance } }],
+   *   selected: { [fractionId]: grams },
+   *   bypass: [{ grams, label }], other: [{ grams, solidsGrams, label }],
+   *   measuredFinalMass: grams|null, reconciliation: null|{ type },
+   *   measuredCupTds: decimal|null,
+   *   scenario: null|{ yieldPercent, weights }
+   * }
+   */
+  function evaluateCup(input) {
+    const issues = [];
+    const warnings = [];
+    const D = mass(input.doseGrams, 'dose', issues);
+    const doseOk = D !== null && D > 0;
+    if (D !== null && D <= 0) issue(issues, 'error', 'zero-dose', 'Dose must be greater than 0 g', 'dose');
+
+    const rows = [];
+    for (const f of input.fractions || []) {
+      const collected = mass(f.collected, `${f.id}.collected`, issues, { allowNull: true });
+      const sampled = mass(f.sampled ?? 0, `${f.id}.sampled`, issues) || 0;
+      const lost = mass(f.lost ?? 0, `${f.id}.lost`, issues) || 0;
+      const elsewhere = mass(f.allocatedElsewhere ?? 0, `${f.id}.allocatedElsewhere`, issues) || 0;
+      const sel = mass((input.selected || {})[f.id] ?? 0, `${f.id}.selected`, issues) || 0;
+      let available = null;
+      if (collected !== null) {
+        const raw = collected - sampled - lost;
+        if (raw < -EPS) issue(issues, 'error', 'sample-exceeds-collected', `${f.id}: samples + losses exceed collected mass`, f.id);
+        available = Math.max(0, raw);
+        if (sel > available - elsewhere + EPS) {
+          issue(issues, 'error', 'selection-exceeds-available',
+            `${f.id}: ${sel} g selected but only ${Math.max(0, available - elsewhere)} g remains`, f.id);
+        }
+      } else if (sel > 0) {
+        issue(issues, 'error', 'uncollected-use', `${f.id} selected but never collected`, f.id);
+      }
+      rows.push({ id: f.id, collected, available, selected: sel, elsewhere,
+        concentration: f.concentration || { value: null, provenance: PROV.MISSING } });
+    }
+
+    const bypassGrams = sum((input.bypass || []).map((b, i) => mass(b.grams, `bypass[${i}]`, issues) || 0));
+    const otherGrams = sum((input.other || []).map((o, i) => mass(o.grams, `other[${i}]`, issues) || 0));
+    const otherSolids = sum((input.other || []).map((o, i) => mass(o.solidsGrams ?? 0, `other[${i}].solids`, issues) || 0));
+    const selectedGrams = sum(rows.map((r) => r.selected));
+    const modelMass = selectedGrams + bypassGrams + otherGrams;
+
+    // ---- final mass reconciliation (never silent)
+    let finalMass = modelMass;
+    let solidsFactor = 1;
+    let finalMassStatus = 'model-only';
+    const measured = input.measuredFinalMass === null || input.measuredFinalMass === undefined
+      ? null : mass(input.measuredFinalMass, 'measuredFinalMass', issues);
+    let discrepancyGrams = null;
+    if (measured !== null) {
+      discrepancyGrams = measured - modelMass;
+      const tol = Math.max(DEFAULTS.finalMassToleranceGrams, modelMass * DEFAULTS.finalMassTolerancePercent / 100);
+      if (Math.abs(discrepancyGrams) <= tol) {
+        finalMassStatus = 'consistent';
+      } else {
+        const rec = input.reconciliation && input.reconciliation.type;
+        if (!rec) {
+          finalMassStatus = 'discrepancy';
+          issue(issues, 'error', 'final-mass-discrepancy',
+            `Weighed cup ${measured} g differs from logged streams ${modelMass} g by ${discrepancyGrams} g. Reconcile before deriving strength.`,
+            'measuredFinalMass');
+        } else if (rec === 'unlogged-water' && discrepancyGrams > 0) {
+          finalMass = measured; finalMassStatus = 'reconciled:unlogged-water';
+        } else if (rec === 'cup-loss' && discrepancyGrams < 0) {
+          finalMass = measured; solidsFactor = modelMass > 0 ? measured / modelMass : 0;
+          finalMassStatus = 'reconciled:cup-loss';
+        } else if (rec === 'evaporation' && discrepancyGrams < 0) {
+          finalMass = measured; finalMassStatus = 'reconciled:evaporation';
+        } else if (rec === 'scale-error') {
+          finalMass = modelMass; finalMassStatus = 'reconciled:scale-error';
+        } else {
+          finalMassStatus = 'discrepancy';
+          issue(issues, 'error', 'reconciliation-mismatch',
+            `Reconciliation "${rec}" does not fit a ${discrepancyGrams > 0 ? 'heavier' : 'lighter'} cup`, 'reconciliation');
+        }
+      }
+    }
+
+    // ---- concentrations: measured, scenario, or unknown
+    const relevantCollected = rows.filter((r) => r.collected !== null && r.collected > 0);
+    const relevantSelected = rows.filter((r) => r.selected > 0);
+    const isMeasured = (r) => r.concentration && r.concentration.provenance === PROV.MEASURED_TDS && isNum(r.concentration.value);
+    for (const r of rows) {
+      if (isMeasured(r) && (r.concentration.value < 0 || r.concentration.value > 1)) {
+        issue(issues, 'error', 'invalid-concentration', `${r.id}: concentration must be a decimal 0–1`, r.id);
+      }
+    }
+    let mode = MODE.MASS_ONLY;
+    let conc = null;
+    let concProv = null;
+    let scenarioResult = null;
+    const allMeasured = relevantCollected.length > 0 && relevantCollected.every(isMeasured);
+    const someMeasured = rows.some(isMeasured);
+    if (allMeasured) {
+      mode = MODE.MEASURED; concProv = PROV.DERIVED;
+      conc = Object.fromEntries(rows.map((r) => [r.id, isMeasured(r) ? r.concentration.value : null]));
+    } else if (input.scenario) {
+      const collectedMap = Object.fromEntries(relevantCollected.map((r) => [r.id, r.collected]));
+      scenarioResult = scenarioConcentrations({
+        doseGrams: D, yieldPercent: input.scenario.yieldPercent,
+        weights: input.scenario.weights, collected: collectedMap
+      });
+      issues.push(...scenarioResult.issues);
+      if (scenarioResult.ok) {
+        mode = MODE.SCENARIO; concProv = PROV.SCENARIO; conc = scenarioResult.concentrations;
+      }
+    } else if (someMeasured) {
+      const missing = relevantCollected.filter((r) => !isMeasured(r)).map((r) => r.id);
+      issue(warnings, 'warning', 'partial-measurement',
+        `Measured TDS missing for ${missing.join(', ')} — cup strength stays unknown`, null);
+    }
+
+    const result = {
+      mode,
+      masses: {
+        selectedGrams, bypassGrams, otherGrams, modelMass, measuredFinalMass: measured,
+        finalMass, finalMassStatus, discrepancyGrams,
+        perFraction: rows.map((r) => ({ id: r.id, collected: r.collected, available: r.available,
+          selected: r.selected, reserved: r.available === null ? null : Math.max(0, r.available - r.elsewhere - r.selected) }))
+      },
+      solids: null,
+      strength: null,
+      measuredCup: null,
+      issues, warnings,
+      notes: []
+    };
+
+    if (mode !== MODE.MASS_ONLY && !hasErrors(issues)) {
+      const c = (id) => conc[id];
+      const solidsCollected = sum(relevantCollected.map((r) => r.collected * c(r.id)));
+      const solidsAvailable = sum(relevantCollected.map((r) => (r.available || 0) * c(r.id)));
+      const solidsSelected = sum(relevantSelected.map((r) => r.selected * c(r.id)));
+      const solidsDelivered = solidsSelected * solidsFactor + otherSolids;
+      const perFraction = rows.map((r) => ({
+        id: r.id,
+        concentration: r.collected ? c(r.id) : null,
+        solidsCollected: r.collected === null ? null : r.collected * c(r.id),
+        solidsSelected: r.selected * (c(r.id) || 0),
+        solidsReserved: r.available === null ? null : Math.max(0, r.available - r.elsewhere - r.selected) * (c(r.id) || 0)
+      }));
+      for (const r of relevantCollected) {
+        if (c(r.id) * 100 > DEFAULTS.implausibleFractionTdsPercent) {
+          issue(warnings, 'warning', 'implausible-concentration',
+            `${r.id} works out to ${c(r.id) * 100} % TDS — unusually concentrated for a filter-coffee fraction (heuristic flag, not capped)`, r.id);
+        }
+      }
+      result.solids = { provenance: concProv, solidsCollected, solidsAvailable, solidsSelected,
+        solidsDelivered, perFraction, solidsFactor };
+      if (finalMass > 0 && doseOk) {
+        result.strength = {
+          provenance: concProv,
+          cupTdsPercent: 100 * solidsDelivered / finalMass,
+          servedYieldPercent: 100 * solidsDelivered / D,
+          recoveredYieldPercent: 100 * solidsCollected / D
+        };
+      } else if (!(finalMass > 0)) {
+        issue(issues, 'error', 'empty-cup', 'Cup mass is 0 g — strength undefined', null);
+      }
+      if (mode === MODE.SCENARIO) {
+        result.notes.push('SCENARIO / NOT MEASURED. Both axes are derived from the same assumed solids inventory; the plotted location is a conditional accounting result, not empirical evidence.');
+      }
+    }
+
+    if (input.measuredCupTds !== null && input.measuredCupTds !== undefined) {
+      const t = input.measuredCupTds;
+      if (!isNum(t) || t < 0 || t > 1) {
+        issue(issues, 'error', 'invalid-concentration', 'Measured cup TDS must be a decimal 0–1', 'measuredCupTds');
+      } else if (finalMassStatus === 'discrepancy') {
+        // blocked above
+      } else if (doseOk && finalMass > 0) {
+        const s = t * finalMass;
+        result.measuredCup = {
+          provenance: PROV.MEASURED_TDS,
+          cupTdsPercent: 100 * t,
+          solidsGrams: s,
+          servedYieldPercent: 100 * s / D,
+          predictedTdsPercent: mode === MODE.MEASURED && result.strength ? result.strength.cupTdsPercent : null,
+          residualPercentPoints: mode === MODE.MEASURED && result.strength ? 100 * t - result.strength.cupTdsPercent : null
+        };
+      }
+    }
+    return result;
+  }
+
+  // --------------------------------------------------- session adapters
+  /** Build evaluateCup() input from the stored session schema. */
+  function cupInputFromSession(session, cupId) {
+    const inv = inventory(session);
+    const cup = (session.cups || []).find((c) => c.id === cupId);
+    if (!cup) throw new Error(`No cup ${cupId}`);
+    const selected = {};
+    for (const a of cup.allocations || []) selected[a.fractionId] = (selected[a.fractionId] || 0) + (a.grams || 0);
+    const fractions = (session.fractions || []).map((f) => {
+      const i = inv[f.id];
+      const here = sum((cup.allocations || []).filter((a) => a.fractionId === f.id).map((a) => a.grams || 0));
+      return {
+        id: f.id,
+        collected: i.collected,
+        sampled: i.sampled,
+        lost: i.lost,
+        allocatedElsewhere: i.allocated - here,
+        concentration: f.concentration || { value: null, provenance: PROV.MISSING }
+      };
+    });
+    return {
+      doseGrams: gramsOf(session.dose),
+      fractions,
+      selected,
+      bypass: (cup.bypass || []).map((b) => ({ grams: b.grams, label: b.label })),
+      other: (cup.other || []).map((o) => ({ grams: o.grams, solidsGrams: o.solidsGrams || 0, label: o.label })),
+      measuredFinalMass: cup.measuredFinalMass ? gramsOf(cup.measuredFinalMass) : null,
+      reconciliation: cup.reconciliation || null,
+      measuredCupTds: cup.measuredCupTds && isNum(cup.measuredCupTds.value) ? cup.measuredCupTds.value : null,
+      scenario: session.scenario && session.scenario.enabled ? session.scenario : null
+    };
+  }
+
+  function evaluateSessionCup(session, cupId) {
+    return evaluateCup(cupInputFromSession(session, cupId));
+  }
+
+  // ------------------------------------------------------- mass balance
+  /**
+   * apparent_unrecovered = Σ contact water − Σ collected − logged pre-collection loss.
+   * NOT retained water: extracted solubles add mass to the liquid.
+   */
+  function massBalance({ doseGrams, contactWater, collected, loggedWaterLoss = 0,
+    declaredMaxSolubleFraction = DEFAULTS.declaredMaxSolubleFractionOfDose }) {
+    const issues = [];
+    const water = sum((contactWater || []).map((w, i) => mass(gramsOf(w), `contactWater[${i}]`, issues) || 0));
+    const got = sum((collected || []).map((c, i) => mass(gramsOf(c), `collected[${i}]`, issues) || 0));
+    const loss = mass(loggedWaterLoss, 'loggedWaterLoss', issues) || 0;
+    const apparentUnrecovered = water - got - loss;
+    if (apparentUnrecovered < 0) {
+      issue(issues, 'warning', 'negative-unrecovered',
+        'More liquid collected than water added — check tare, samples, extra streams and units', null);
+    }
+    const D = isNum(doseGrams) ? doseGrams : 0;
+    const ceiling = water + D * declaredMaxSolubleFraction;
+    if (got > ceiling + EPS) {
+      issue(issues, 'warning', 'collected-exceeds-input',
+        `Collected ${got} g exceeds water in plus the declared maximum dissolved solids (${ceiling} g) — possible tare or label error. Measurements were not altered.`, null);
+    }
+    return { contactWaterGrams: water, collectedGrams: got, loggedWaterLossGrams: loss,
+      apparentUnrecoveredGrams: apparentUnrecovered, provenance: PROV.DERIVED, issues,
+      note: 'Session accounting indicator — not a retention coefficient and not a property of the brewer.' };
+  }
+
+  // ------------------------------------------------------------- timing
+  /** Stage phase from wall-clock timestamps (ms). Holds start at END of pour. */
+  function stageTiming(stage, nowMs, brewStartAt) {
+    const e = stage.events || {};
+    let hold = isNum(stage.holdSec) ? stage.holdSec : null;
+    if (!isNum(e.pourEndAt)) return { phase: 'pour' };
+    // "Hold until 2:00 on the brew clock" (V3.2): convert to a hold after pour end.
+    if (hold === null && isNum(stage.holdUntilBrewClockSec) && isNum(brewStartAt)) {
+      hold = Math.max(0, stage.holdUntilBrewClockSec - (e.pourEndAt - brewStartAt) / 1000);
+    }
+    if (!isNum(e.valveOpenAt)) {
+      const elapsed = Math.max(0, (nowMs - e.pourEndAt) / 1000);
+      if (hold === null) return { phase: 'ready-to-open', holdElapsedSec: elapsed };
+      const remaining = hold - elapsed;
+      return remaining > 0
+        ? { phase: 'hold', holdElapsedSec: elapsed, holdRemainingSec: remaining }
+        : { phase: 'open-now', holdElapsedSec: elapsed, holdRemainingSec: 0, overrunSec: -remaining };
+    }
+    const actualHoldSec = (e.valveOpenAt - e.pourEndAt) / 1000;
+    if (!isNum(e.flowStopAt)) {
+      return { phase: 'draining', actualHoldSec, drainElapsedSec: Math.max(0, (nowMs - e.valveOpenAt) / 1000) };
+    }
+    return { phase: 'drained', actualHoldSec, drawdownSec: (e.flowStopAt - e.valveOpenAt) / 1000 };
+  }
+
+  // --------------------------------------------------------- temperature
+  /**
+   * Adiabatic mixing estimate: T = (Σ m·cp·T + C_v·T_v) / (Σ m·cp + C_v).
+   * Refuses to guess any missing stream temperature.
+   */
+  function mixTemperature({ streams, vessel = null, cpJPerGK = DEFAULTS.waterCpJPerGK }) {
+    const issues = [];
+    const missing = [];
+    let num = 0, den = 0;
+    for (const [i, s] of (streams || []).entries()) {
+      const m = mass(s.grams, `stream[${i}]`, issues);
+      if (m === null || m === 0) continue;
+      if (!isNum(s.tempC)) { missing.push(s.label || `stream ${i + 1}`); continue; }
+      const cp = isNum(s.cpJPerGK) ? s.cpJPerGK : cpJPerGK;
+      num += m * cp * s.tempC; den += m * cp;
+    }
+    if (vessel) {
+      if (!isNum(vessel.heatCapacityJPerK) || vessel.heatCapacityJPerK < 0) {
+        issue(issues, 'error', 'invalid-vessel', 'Vessel heat capacity must be ≥ 0 J/K', 'vessel');
+      } else if (!isNum(vessel.tempC)) missing.push('vessel');
+      else { num += vessel.heatCapacityJPerK * vessel.tempC; den += vessel.heatCapacityJPerK; }
+    }
+    if (missing.length) {
+      issue(issues, 'error', 'missing-temperature', `Temperature not recorded for: ${missing.join(', ')}`, null);
+      return { tempC: null, missing, issues };
+    }
+    if (hasErrors(issues) || !(den > 0)) return { tempC: null, missing, issues };
+    return {
+      tempC: num / den, missing, issues, provenance: PROV.SCENARIO,
+      assumptions: [
+        `Specific heat ${cpJPerGK} J/(g·K) used for coffee and water alike`,
+        vessel ? 'Vessel heat capacity as entered' : 'Vessel heat capacity ignored (cup/carafe absorbs heat in reality)',
+        'No heat loss to air during pouring — real cups end cooler'
+      ]
+    };
+  }
+
+  // ------------------------------------------------------- chart helpers
+  /** One chart point from an evaluation. Unknown strength → no point. */
+  function chartPoint(evaluation, chartMode) {
+    const s = evaluation.measuredCup && chartMode !== 'fraction-recovered'
+      ? { tds: evaluation.measuredCup.cupTdsPercent, served: evaluation.measuredCup.servedYieldPercent, kind: 'measured-cup' }
+      : null;
+    if (!evaluation.strength && !s) return { kind: 'none', message: 'Cup TDS unknown; chart point not identified' };
+    const st = evaluation.strength;
+    const kind = evaluation.mode === MODE.SCENARIO ? 'scenario' : 'measured';
+    if (chartMode === 'traditional') {
+      // Apparent beverage extraction of what was served: solids in cup / dose.
+      return st ? { kind, x: st.servedYieldPercent, y: st.cupTdsPercent,
+        xLabel: 'Apparent extraction of served cup (%) = cup solids ÷ dose',
+        yLabel: 'TDS (%)' } : { kind: 'measured', x: s.served, y: s.tds, xLabel: 'Apparent extraction (%)', yLabel: 'TDS (%)' };
+    }
+    return st ? { kind, x: st.servedYieldPercent, y: st.cupTdsPercent,
+      secondaryX: st.recoveredYieldPercent,
+      xLabel: 'Delivered solids ÷ dose (%)', yLabel: 'Cup TDS (%)',
+      secondaryLabel: 'All recovered fractions ÷ dose (%)' } : { kind: 'measured', x: s.served, y: s.tds };
+  }
+
+  /** Fixed delivered solids, varying bypass → vertical dilution path. */
+  function bypassPath({ solidsDelivered, doseGrams, baseMassWithoutBypass, bypassFrom, bypassTo, steps = 10 }) {
+    const pts = [];
+    for (let i = 0; i <= steps; i++) {
+      const b = bypassFrom + (bypassTo - bypassFrom) * i / steps;
+      const m = baseMassWithoutBypass + b;
+      if (m > 0 && doseGrams > 0) pts.push({ bypassGrams: b, x: 100 * solidsDelivered / doseGrams, y: 100 * solidsDelivered / m });
+    }
+    return pts;
+  }
+
+  /**
+   * Early-return path: vary selected E from 0 → available E with concentration cE;
+   * other contributions fixed. Optionally replace withheld E with water.
+   */
+  function earlyReturnPath({ doseGrams, availableE, cE, otherSolids, otherMass, replaceWithWater = false, steps = 10 }) {
+    const pts = [];
+    for (let i = 0; i <= steps; i++) {
+      const e = availableE * i / steps;
+      const solids = otherSolids + e * cE;
+      const m = otherMass + e + (replaceWithWater ? (availableE - e) : 0);
+      if (m > 0 && doseGrams > 0) pts.push({ eGrams: e, cupMass: m, x: 100 * solids / doseGrams, y: 100 * solids / m });
+    }
+    return pts;
+  }
+
+  /** Two-axis hypothesis grid (not probabilities, not confidence intervals). */
+  const TUTORIAL_PROFILES = Object.freeze([
+    { id: 'front-heavy', label: 'Front-heavy 1.7 : 1.0 : 0.55', weights: { E: 1.7, M: 1.0, L: 0.55 } },
+    { id: 'equal', label: 'Equal 1 : 1 : 1', weights: { E: 1, M: 1, L: 1 } },
+    { id: 'late-heavy', label: 'Late-heavy 0.8 : 1.0 : 1.2', weights: { E: 0.8, M: 1.0, L: 1.2 } }
+  ]);
+  const TUTORIAL_YIELDS = Object.freeze([11, 15, 21]);
+
+  function sensitivityGrid(baseInput, yields = TUTORIAL_YIELDS, profiles = TUTORIAL_PROFILES) {
+    const out = [];
+    for (const y of yields) {
+      for (const p of profiles) {
+        const r = evaluateCup({ ...baseInput, fractions: baseInput.fractions.map((f) => ({ ...f, concentration: { value: null, provenance: PROV.MISSING } })),
+          measuredCupTds: null, scenario: { yieldPercent: y, weights: p.weights } });
+        out.push({ yieldPercent: y, profile: p.id, profileLabel: p.label,
+          tdsPercent: r.strength ? r.strength.cupTdsPercent : null,
+          servedYieldPercent: r.strength ? r.strength.servedYieldPercent : null,
+          label: `Y=${y} % · ${p.label}` });
+      }
+    }
+    return out;
+  }
+
+  // ------------------------------------------------ experiment planning
+  /** Reservation feasibility across several planned cups. */
+  function checkReservations(available, requests) {
+    const totals = {};
+    for (const r of requests) for (const [id, g] of Object.entries(r.grams || {})) totals[id] = (totals[id] || 0) + g;
+    const rows = Object.keys({ ...available, ...totals }).map((id) => {
+      const a = available[id] || 0; const t = totals[id] || 0;
+      return { id, requested: t, available: a, shortfall: Math.max(0, t - a) };
+    });
+    return { feasible: rows.every((r) => r.shortfall <= EPS), rows };
+  }
+
+  /**
+   * Equal-final-mass cups from ONE brew. Each cup's 100 % reference is its equal
+   * share of each fraction; withheld fraction mass is replaced with water so
+   * every cup ends at the same mass (documented compensation).
+   */
+  function planEqualMassCups({ available, cups, bypassTotal = 0, bypassStreams = null }) {
+    const n = cups.length;
+    const issues = [];
+    if (n < 1) { issue(issues, 'error', 'no-cups', 'Plan needs at least one cup', null); return { ok: false, issues }; }
+    const ids = Object.keys(available);
+    const share = Object.fromEntries(ids.map((id) => [id, available[id] / n]));
+    const reference = sum(ids.map((id) => share[id]));
+    const bypassPerCup = bypassTotal / n;
+    const target = reference + bypassPerCup;
+    const plan = cups.map((c) => {
+      const grams = {};
+      for (const id of ids) {
+        const pct = c.returnPercent && isNum(c.returnPercent[id]) ? c.returnPercent[id] : 100;
+        if (pct < 0 || pct > 100) issue(issues, 'error', 'invalid-percent', `${c.label}: ${id} return must be 0–100 %`, id);
+        grams[id] = share[id] * Math.min(100, Math.max(0, pct)) / 100;
+      }
+      const fractionMass = sum(Object.values(grams));
+      const compensation = reference - fractionMass;
+      const streams = (bypassStreams || [{ label: 'bypass', share: 1 }]).map((s) => ({ label: s.label, grams: bypassPerCup * s.share, tempC: s.tempC ?? null }));
+      return { label: c.label, grams, fractionMass, compensationWater: compensation, bypass: streams, finalMass: fractionMass + compensation + bypassPerCup };
+    });
+    const check = checkReservations(available, plan.map((p) => ({ grams: p.grams })));
+    return { ok: check.feasible && !hasErrors(issues), targetFinalMass: target, perCupShare: share, plan, check, issues,
+      note: 'Withheld fraction mass is replaced by clean water so cups are compared at equal mass.' };
+  }
+
+  // ------------------------------------------------ randomness & blinding
+  function mulberry32(seed) {
+    let a = seed >>> 0;
+    return function () {
+      a = (a + 0x6D2B79F5) >>> 0;
+      let t = a;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  function shuffle(arr, rng) {
+    const a = arr.slice();
+    for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+    return a;
+  }
+  function blindCodes(n, rng) {
+    const set = new Set();
+    while (set.size < n) set.add(String(100 + Math.floor(rng() * 900)));
+    return [...set];
+  }
+
+  // ------------------------------------------------------ simple stats
+  function binomialTailAtLeast(k, n, p) {
+    if (k <= 0) return 1;
+    if (k > n) return 0;
+    let total = 0;
+    for (let i = k; i <= n; i++) total += choose(n, i) * Math.pow(p, i) * Math.pow(1 - p, n - i);
+    return Math.min(1, total);
+  }
+  function choose(n, k) { let r = 1; for (let i = 1; i <= k; i++) r = r * (n - k + i) / i; return r; }
+
+  /** Paired blind preferences → "B preferred in 3 of 4" with an exact sign-test p. */
+  function preferenceSummary(trials) {
+    const decided = trials.filter((t) => t.preferred === 'A' || t.preferred === 'B');
+    const a = decided.filter((t) => t.preferred === 'A').length;
+    const b = decided.length - a;
+    const n = decided.length;
+    const leader = a === b ? null : (a > b ? 'A' : 'B');
+    const k = Math.max(a, b);
+    return {
+      total: trials.length, decided: n, noPreference: trials.length - n, A: a, B: b, leader,
+      sentence: n === 0 ? 'No decided trials yet.'
+        : leader ? `${leader} preferred in ${k} of ${n} decided trial${n === 1 ? '' : 's'}${trials.length > n ? ` (${trials.length - n} no preference)` : ''}.`
+          : `Tied: ${a} vs ${b}.`,
+      twoSidedSignTestP: n === 0 ? null : Math.min(1, 2 * binomialTailAtLeast(k, n, 0.5)),
+      caution: 'Exploratory. Small numbers of trials cannot separate a real preference from day-to-day variation.'
+    };
+  }
+
+  function triangleSummary(correct, total) {
+    return { correct, total, chance: 1 / 3, pAtLeast: total ? binomialTailAtLeast(correct, total, 1 / 3) : null,
+      note: 'ISO 4120-style triangle test tally; one-sided p versus guessing (1/3).' };
+  }
+
+  // --------------------------------------------- canonical JSON + export
+  /**
+   * Canonical JSON: object keys sorted by UTF-16 code unit, no whitespace,
+   * numbers in ECMAScript Number#toString form, undefined members omitted.
+   * Swift reproduces this exactly so checksums match across editions.
+   */
+  function canonicalJSON(value) {
+    if (value === null) return 'null';
+    const t = typeof value;
+    if (t === 'number') {
+      if (!Number.isFinite(value)) throw new Error('canonicalJSON: non-finite number');
+      return Object.is(value, -0) ? '0' : String(value);
+    }
+    if (t === 'boolean') return value ? 'true' : 'false';
+    if (t === 'string') return JSON.stringify(value);
+    if (Array.isArray(value)) return '[' + value.map((v) => (v === undefined ? 'null' : canonicalJSON(v))).join(',') + ']';
+    if (t === 'object') {
+      const keys = Object.keys(value).filter((k) => value[k] !== undefined).sort();
+      return '{' + keys.map((k) => JSON.stringify(k) + ':' + canonicalJSON(value[k])).join(',') + '}';
+    }
+    throw new Error(`canonicalJSON: unsupported type ${t}`);
+  }
+
+  async function sha256Hex(text) {
+    const bytes = new TextEncoder().encode(text);
+    const digest = await globalThis.crypto.subtle.digest('SHA-256', bytes);
+    return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+  }
+
+  const DICTIONARY = Object.freeze({
+    units: { mass: 'g', temperature: '°C', time: 'ms since Unix epoch (timestamps) / s (durations)', concentration: 'decimal mass fraction (0.015 = 1.5 % TDS)' },
+    provenance: {
+      observed_ble: 'Weight decoded from a verified Bluetooth scale stream',
+      observed_manual: 'Weight read from the scale display and entered by the user',
+      sensor_time: 'Timestamp captured by the app when the user tapped',
+      measured_tds: 'Coffee-specific TDS measured with an instrument',
+      nominal: 'Recipe target or device setting, not a measurement',
+      assumed: 'User-declared assumption',
+      derived: 'Computed only from measured inputs',
+      scenario: 'Computed from at least one assumption — NOT MEASURED',
+      missing: 'Not recorded'
+    },
+    modes: { 'observed-mass-only': 'No coffee TDS known; masses only', scenario: 'Hypothetical solids allocation', measured: 'Every collected fraction has measured TDS' }
+  });
+
+  async function buildExport(payload, edition, appVersion) {
+    const body = canonicalJSON(payload);
+    return {
+      format: 'aliquot-journal',
+      schemaVersion: SCHEMA_VERSION,
+      coreVersion: CORE_VERSION,
+      edition, appVersion,
+      exportedAt: new Date().toISOString(),
+      dictionary: DICTIONARY,
+      checksum: { algorithm: 'SHA-256', over: 'canonicalJSON(payload)', value: await sha256Hex(body) },
+      payload
+    };
+  }
+
+  /** Dry-run import: validate envelope, schema and checksum. Never mutates. */
+  async function validateImport(obj) {
+    const problems = [];
+    if (!obj || typeof obj !== 'object') return { ok: false, problems: ['Not a JSON object'] };
+    if (obj.format !== 'aliquot-journal') {
+      return { ok: false, legacy: true, problems: ['Not an ALIQUOT export. It can be archived verbatim as a legacy record.'] };
+    }
+    if (!isNum(obj.schemaVersion)) problems.push('Missing schemaVersion');
+    else if (obj.schemaVersion > SCHEMA_VERSION) problems.push(`Export uses schema ${obj.schemaVersion}; this app understands up to ${SCHEMA_VERSION}. Update the app first.`);
+    if (!obj.payload || !Array.isArray(obj.payload.sessions)) problems.push('payload.sessions missing');
+    if (!obj.checksum || obj.checksum.algorithm !== 'SHA-256') problems.push('Checksum missing');
+    else if (obj.payload) {
+      let actual;
+      try { actual = await sha256Hex(canonicalJSON(obj.payload)); } catch (e) { problems.push('Payload contains invalid numbers'); }
+      if (actual && actual !== obj.checksum.value) problems.push('Checksum mismatch — file was altered or damaged');
+    }
+    const sessions = obj.payload && Array.isArray(obj.payload.sessions) ? obj.payload.sessions : [];
+    const ids = new Set();
+    for (const s of sessions) {
+      if (!s || typeof s.id !== 'string') { problems.push('A session has no id'); continue; }
+      if (ids.has(s.id)) problems.push(`Duplicate session id ${s.id}`);
+      ids.add(s.id);
+      const sv = s.schemaVersion || 1;
+      if (sv > SCHEMA_VERSION) problems.push(`Session ${s.id} uses newer schema ${sv}`);
+    }
+    return { ok: problems.length === 0, problems, sessionCount: sessions.length,
+      legacyCount: obj.payload && Array.isArray(obj.payload.legacy) ? obj.payload.legacy.length : 0 };
+  }
+
+  /** Merge plan: new ids are added; same id + identical content skipped; same id + different content kept as a conflict copy. */
+  function planMerge(existing, incoming) {
+    const byId = new Map(existing.map((s) => [s.id, s]));
+    const add = [], skip = [], conflicts = [];
+    for (const s of incoming) {
+      const cur = byId.get(s.id);
+      if (!cur) add.push(s);
+      else if (canonicalJSON(cur) === canonicalJSON(s)) skip.push(s.id);
+      else conflicts.push({ id: s.id, incoming: s });
+    }
+    return { add, skip, conflicts };
+  }
+
+  /** Schema migration hook. v1 is the first ALIQUOT schema. */
+  function migrateSession(s) {
+    const out = JSON.parse(JSON.stringify(s));
+    if (!out.schemaVersion) out.schemaVersion = 1;
+    return out;
+  }
+
+  // --------------------------------------------------------------- CSV
+  function csvCell(v) {
+    if (v === null || v === undefined) return '';
+    const s = typeof v === 'number' ? String(v) : String(v);
+    return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+  }
+
+  const CSV_COLUMNS = [
+    ['session_id', 'Session identifier'], ['created_at', 'ISO time the brew started'], ['recipe', 'Recipe name and version'],
+    ['bean', 'Bean'], ['dose_g', 'Dry coffee dose (g)'], ['dose_provenance', 'Provenance of dose'],
+    ['fraction', 'Fraction id (E/M/L…)'], ['collected_g', 'Collected mass (g)'], ['collected_provenance', 'Provenance of collected mass'],
+    ['sampled_g', 'Tasting samples removed (g)'], ['lost_g', 'Transfer/spill loss (g)'], ['selected_g', 'Grams of this fraction in cup 1'],
+    ['actual_hold_s', 'Measured hold, pour end → valve open (s)'], ['drawdown_s', 'Valve open → flow stop (s)'],
+    ['fraction_tds_percent', 'Fraction TDS (%) — measured or scenario'], ['fraction_tds_provenance', 'measured_tds / scenario / missing'],
+    ['bypass_g', 'Bypass water in cup 1 (g)'], ['cup_model_mass_g', 'Cup 1 mass from logged streams (g)'],
+    ['cup_measured_mass_g', 'Cup 1 weighed mass (g)'], ['cup_mass_status', 'Final mass reconciliation status'],
+    ['cup_tds_percent', 'Cup 1 TDS (%) — blank unless measured or scenario'], ['served_yield_percent', 'Delivered solids ÷ dose (%)'],
+    ['strength_provenance', 'derived (from measured) / scenario / blank'], ['liking_best', 'Highest overall liking (1–9) recorded for cup 1']
+  ];
+
+  function sessionsToCSV(sessions) {
+    const header = CSV_COLUMNS.map((c) => c[0]).join(',');
+    const lines = [header];
+    for (const s of sessions) {
+      const cup = (s.cups || [])[0];
+      let ev = null;
+      try { ev = cup ? evaluateSessionCup(s, cup.id) : null; } catch (e) { ev = null; }
+      const inv = inventory(s);
+      const liking = (s.tastings || []).filter((t) => !cup || t.cupId === cup.id).map((t) => t.liking).filter(isNum);
+      for (const f of s.fractions || []) {
+        const st = (s.stages || []).find((x) => x.id === f.stageId);
+        const tm = st ? stageTiming(st, Date.now()) : {};
+        const evF = ev && ev.solids ? ev.solids.perFraction.find((p) => p.id === f.id) : null;
+        const fTds = f.concentration && f.concentration.provenance === PROV.MEASURED_TDS ? f.concentration.value * 100
+          : (evF && ev.mode === MODE.SCENARIO && evF.concentration !== null ? evF.concentration * 100 : null);
+        const row = [
+          s.id, s.createdAt ? new Date(s.createdAt).toISOString() : '', `${s.recipe ? s.recipe.name : ''}`, s.bean ? s.bean.name : '',
+          gramsOf(s.dose), s.dose && s.dose.provenance, f.id, gramsOf(f.collected), f.collected && f.collected.provenance,
+          inv[f.id] ? inv[f.id].sampled : '', inv[f.id] ? inv[f.id].lost : '',
+          cup ? sum((cup.allocations || []).filter((a) => a.fractionId === f.id).map((a) => a.grams)) : '',
+          tm.actualHoldSec ?? '', tm.drawdownSec ?? '',
+          fTds, f.concentration && f.concentration.provenance === PROV.MEASURED_TDS ? 'measured_tds' : (fTds !== null ? 'scenario' : 'missing'),
+          ev ? ev.masses.bypassGrams : '', ev ? ev.masses.modelMass : '', ev ? ev.masses.measuredFinalMass : '', ev ? ev.masses.finalMassStatus : '',
+          ev && ev.strength ? ev.strength.cupTdsPercent : '', ev && ev.strength ? ev.strength.servedYieldPercent : '',
+          ev && ev.strength ? ev.strength.provenance : '', liking.length ? Math.max(...liking) : ''
+        ];
+        lines.push(row.map(csvCell).join(','));
+      }
+    }
+    return lines.join('\r\n') + '\r\n';
+  }
+
+  function csvDictionary() {
+    return ['column,description', ...CSV_COLUMNS.map((c) => `${c[0]},${csvCell(c[1])}`)].join('\r\n') + '\r\n';
+  }
+
+  // --------------------------------------------------------- recipes
+  const RECIPES = Object.freeze([
+    {
+      id: 'v4.2', name: 'V4.2 three-stage fractionation', version: '4.2', primary: true,
+      doseGrams: 15.0, grinder: { name: '1Zpresso ZP6 Special', setting: '4.2' },
+      dripper: 'UFO V3 01 on Hario Switch base', filter: 'UFO Type A', kettleTempC: 94,
+      stages: [
+        { id: 'E', label: 'Early', kind: 'closed', waterGrams: 60, holdSec: 30, stir: 'none', fractions: [{ id: 'E', label: 'E — Early' }] },
+        { id: 'M', label: 'Middle', kind: 'closed', waterGrams: 80, holdSec: 120, stir: 'standardized gentle stir', fractions: [{ id: 'M', label: 'M — Middle' }] },
+        { id: 'L', label: 'Late', kind: 'closed', waterGrams: 40, holdSec: 30, stir: 'none', fractions: [{ id: 'L', label: 'L — Late' }] }
+      ],
+      blend: { E: { mode: 'percent', value: 65 }, M: { mode: 'percent', value: 100 }, L: { mode: 'percent', value: 100 } },
+      blendOrder: ['M', 'L', 'E'],
+      bypass: [{ id: 'room', label: 'Room-temperature water', grams: 15, nominalTempC: null }, { id: 'hot', label: 'Hot water (~90 °C)', grams: 30, nominalTempC: 90 }],
+      tasteAtC: [60, 45],
+      note: 'E 65 % is a trial setting, not a published optimum.'
+    },
+    {
+      id: 'v3.2', name: 'V3.2 late-wash hybrid', version: '3.2',
+      doseGrams: 15.0, grinder: { name: '1Zpresso ZP6 Special', setting: '' }, dripper: 'Hario Switch', filter: '', kettleTempC: 94,
+      stages: [
+        { id: 'S1', label: 'Closed immersion', kind: 'closed', waterGrams: 135, holdSec: null, holdUntilBrewClockSec: 120, stir: 'none',
+          fractions: [{ id: 'E', label: 'Early (first ~20 g)' }, { id: 'N', label: 'Next (~55 g)' }, { id: 'R', label: 'Rest of drain' }] },
+        { id: 'W', label: 'Late wash (valve OPEN)', kind: 'open', waterGrams: 45, holdSec: null, stir: 'none', fractions: [{ id: 'W', label: 'Late wash' }] }
+      ],
+      blend: { E: { mode: 'grams', value: 15 }, N: { mode: 'percent', value: 100 }, R: { mode: 'percent', value: 100 }, W: { mode: 'percent', value: 100 } },
+      blendOrder: ['N', 'R', 'W', 'E'],
+      bypass: [{ id: 'room', label: 'Room-temperature water', grams: 15, nominalTempC: null }, { id: 'hot', label: 'Hot water (~90 °C)', grams: 30, nominalTempC: 90 }],
+      tasteAtC: [60],
+      note: 'Single observational trial (Victrola Colombia Nohora Nelly): red apple / Italian plum. One brew, not causal proof. Which collected parts were returned besides 15 g early is not recorded in the dossier — edit before use.'
+    },
+    {
+      id: 'v2.2', name: 'V2.2 heavy-bypass', version: '2.2',
+      doseGrams: 15.0, grinder: { name: '1Zpresso ZP6 Special', setting: '' }, dripper: '', filter: '', kettleTempC: 94,
+      stages: [
+        { id: 'S1', label: 'Contact water', kind: 'closed', waterGrams: 135, holdSec: null, stir: 'none',
+          fractions: [{ id: 'E', label: 'Early (~20 g)' }, { id: 'R', label: 'Rest' }] }
+      ],
+      blend: { E: { mode: 'grams', value: 15 }, R: { mode: 'percent', value: 100 } },
+      blendOrder: ['R', 'E'],
+      bypass: [{ id: 'room', label: 'Room-temperature water', grams: 30, nominalTempC: null }, { id: 'hot', label: 'Hot water (~90 °C)', grams: 60, nominalTempC: 90 }],
+      tasteAtC: [60],
+      note: 'Brew method differs from V4.2; hold time not recorded in the dossier — set yours.'
+    },
+    {
+      id: 'two-pour', name: 'Two-pour 60/40', version: '1',
+      doseGrams: 15.0, grinder: { name: '1Zpresso ZP6 Special', setting: '' }, dripper: 'Hario Switch', filter: '', kettleTempC: 93,
+      stages: [
+        { id: 'B', label: 'Bloom (closed)', kind: 'closed', waterGrams: 30, holdSec: null, stir: 'none', fractions: [] },
+        { id: 'P1', label: 'Pour 1', kind: 'open', waterGrams: 117, holdSec: null, stir: 'none', fractions: [] },
+        { id: 'P2', label: 'Pour 2', kind: 'open', waterGrams: 78, holdSec: null, stir: 'none', fractions: [{ id: 'C', label: 'Whole brew' }] }
+      ],
+      blend: { C: { mode: 'percent', value: 100 } }, blendOrder: ['C'], bypass: [], tasteAtC: [60],
+      note: 'Bloom time not recorded in the dossier — the app waits for you rather than timing a guess.'
+    },
+    {
+      id: 'fast', name: 'Fast brew 12 g / 180 g', version: '1',
+      doseGrams: 12.0, grinder: { name: '1Zpresso ZP6 Special', setting: '' }, dripper: '', filter: '', kettleTempC: 93,
+      stages: [{ id: 'P', label: 'Pour', kind: 'open', waterGrams: 180, holdSec: null, stir: 'none', fractions: [{ id: 'C', label: 'Whole brew' }] }],
+      blend: { C: { mode: 'percent', value: 100 } }, blendOrder: ['C'], bypass: [], tasteAtC: [60],
+      note: 'Do not generalise to other beans. Some trials use a cooler final pour.'
+    }
+  ]);
+
+  return {
+    CORE_VERSION, SCHEMA_VERSION, EPS, PROV, MODE, REFERENCE_REGION, DEFAULTS, DICTIONARY, RECIPES,
+    TUTORIAL_PROFILES, TUTORIAL_YIELDS, CSV_COLUMNS,
+    isNum, fractionInventory, inventory, resolveSelection, scenarioConcentrations,
+    evaluateCup, cupInputFromSession, evaluateSessionCup, massBalance, stageTiming, mixTemperature,
+    chartPoint, bypassPath, earlyReturnPath, sensitivityGrid, checkReservations, planEqualMassCups,
+    mulberry32, shuffle, blindCodes, binomialTailAtLeast, preferenceSummary, triangleSummary,
+    canonicalJSON, sha256Hex, buildExport, validateImport, planMerge, migrateSession,
+    sessionsToCSV, csvDictionary
+  };
+});

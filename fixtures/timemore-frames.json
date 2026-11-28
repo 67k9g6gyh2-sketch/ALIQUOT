@@ -1,0 +1,154 @@
+{
+  "description": "Frames built from the published TIMEMORE open-scale-protocol layout (v1.0.3). CRC reflection and byte order are unstated, so all four plausible variants are generated. Synthetic — NOT captured from a real scale.",
+  "crcCheck": {
+    "input": "123456789",
+    "modbus": 19255,
+    "cms": 44775
+  },
+  "frames": [
+    {
+      "variant": "modbus-be",
+      "hex": "a55a0101000900000924000f002a0063d3",
+      "expect": {
+        "opcode": 1,
+        "cmd": 1,
+        "weightRaw": 2340,
+        "flowRaw": 15,
+        "timerSec": 42,
+        "overload": 0
+      }
+    },
+    {
+      "variant": "modbus-be",
+      "hex": "a55a01010009ffffff6a0000000000065c",
+      "expect": {
+        "opcode": 1,
+        "cmd": 1,
+        "weightRaw": -150,
+        "flowRaw": 0,
+        "timerSec": 0,
+        "overload": 0
+      }
+    },
+    {
+      "variant": "modbus-be",
+      "hex": "a55a010100090002bf2003e70e0f01c64f",
+      "expect": {
+        "opcode": 1,
+        "cmd": 1,
+        "weightRaw": 180000,
+        "flowRaw": 999,
+        "timerSec": 3599,
+        "overload": 1
+      }
+    },
+    {
+      "variant": "modbus-le",
+      "hex": "a55a0101000900000924000f002a00d363",
+      "expect": {
+        "opcode": 1,
+        "cmd": 1,
+        "weightRaw": 2340,
+        "flowRaw": 15,
+        "timerSec": 42,
+        "overload": 0
+      }
+    },
+    {
+      "variant": "modbus-le",
+      "hex": "a55a01010009ffffff6a00000000005c06",
+      "expect": {
+        "opcode": 1,
+        "cmd": 1,
+        "weightRaw": -150,
+        "flowRaw": 0,
+        "timerSec": 0,
+        "overload": 0
+      }
+    },
+    {
+      "variant": "modbus-le",
+      "hex": "a55a010100090002bf2003e70e0f014fc6",
+      "expect": {
+        "opcode": 1,
+        "cmd": 1,
+        "weightRaw": 180000,
+        "flowRaw": 999,
+        "timerSec": 3599,
+        "overload": 1
+      }
+    },
+    {
+      "variant": "cms-be",
+      "hex": "a55a0101000900000924000f002a00f88e",
+      "expect": {
+        "opcode": 1,
+        "cmd": 1,
+        "weightRaw": 2340,
+        "flowRaw": 15,
+        "timerSec": 42,
+        "overload": 0
+      }
+    },
+    {
+      "variant": "cms-be",
+      "hex": "a55a01010009ffffff6a0000000000b1a9",
+      "expect": {
+        "opcode": 1,
+        "cmd": 1,
+        "weightRaw": -150,
+        "flowRaw": 0,
+        "timerSec": 0,
+        "overload": 0
+      }
+    },
+    {
+      "variant": "cms-be",
+      "hex": "a55a010100090002bf2003e70e0f01fb9f",
+      "expect": {
+        "opcode": 1,
+        "cmd": 1,
+        "weightRaw": 180000,
+        "flowRaw": 999,
+        "timerSec": 3599,
+        "overload": 1
+      }
+    },
+    {
+      "variant": "cms-le",
+      "hex": "a55a0101000900000924000f002a008ef8",
+      "expect": {
+        "opcode": 1,
+        "cmd": 1,
+        "weightRaw": 2340,
+        "flowRaw": 15,
+        "timerSec": 42,
+        "overload": 0
+      }
+    },
+    {
+      "variant": "cms-le",
+      "hex": "a55a01010009ffffff6a0000000000a9b1",
+      "expect": {
+        "opcode": 1,
+        "cmd": 1,
+        "weightRaw": -150,
+        "flowRaw": 0,
+        "timerSec": 0,
+        "overload": 0
+      }
+    },
+    {
+      "variant": "cms-le",
+      "hex": "a55a010100090002bf2003e70e0f019ffb",
+      "expect": {
+        "opcode": 1,
+        "cmd": 1,
+        "weightRaw": 180000,
+        "flowRaw": 999,
+        "timerSec": 3599,
+        "overload": 1
+      }
+    }
+  ]
+}

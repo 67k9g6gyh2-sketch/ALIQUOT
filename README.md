@@ -1,0 +1,47 @@
+# ALIQUOT — Coffee Lab
+
+*Measure the fraction. Design the cup.*
+
+A private, offline brewing instrument for multi-fraction recombination — built around the V4.2 E/M/L protocol — with four destinations only: **Brew → Mix → Taste → Journal**. Science (charts, scenarios, A/B tests, diagnostics) stays behind one optional **Explore** button.
+
+Every number carries its provenance: *scale · manual*, *scale · bluetooth*, *measured TDS*, *nominal*, *scenario · not measured*, or *not recorded*. Without a refractometer, cup strength is reported as **unknown** — by design.
+
+## Editions
+
+| Folder | What | Status |
+|---|---|---|
+| repo root (`index.html`, `app.js`, `core.js`, `sw.js`) | Web edition, manual scale, installable from Safari via GitHub Pages | Tested in headless Chrome (390/320 px) |
+| `ios/` | Native SwiftUI + CoreBluetooth app (`ALIQUOT.xcodeproj`) and the `AliquotCore` Swift package | Compiled and tested by GitHub Actions on macOS — see the CI badge/run |
+
+Both editions read and write the same journal file (`aliquot-journal`, schema 1, SHA-256 checksum over canonical JSON).
+
+## Layout
+
+```
+core.js                 calculation core (reference) — pure functions, no UI
+app.js, index.html,     web edition UI, offline service worker
+styles.css, sw.js
+fixtures/               shared test data: golden fixture, scenario grid, canonical-JSON vectors,
+                        recipes, TIMEMORE reference frames, a real web-edition export
+tests/                  node unit/property tests + Playwright end-to-end run
+tools/                  fixture generator, TIMEMORE reference framing (JS)
+ios/AliquotCore/        Swift port of the core + scale protocol parser
+ios/AliquotCoreTests/   XCTest: same fixtures as the JS tests
+ios/ALIQUOT/            SwiftUI app, persistence, Bluetooth
+docs/                   INSTALL, LIMITATIONS (dated verification report), EVIDENCE (traceability)
+bibliography.json       sources with access status and what each does NOT establish
+```
+
+## Run the checks
+
+```bash
+node tools/make-fixtures.js          # regenerate shared fixtures from core.js
+node --test tests/core.test.js       # 28 tests incl. 2,000-case property checks
+python3 -m http.server 8765 &        # then:
+node tests/e2e.js http://127.0.0.1:8765/
+cd ios && swift test                 # on a Mac
+```
+
+Start with [`docs/INSTALL.md`](docs/INSTALL.md). What is and is not verified: [`docs/LIMITATIONS.md`](docs/LIMITATIONS.md).
+
+*Working name only — no trademark or store-name clearance has been done.*

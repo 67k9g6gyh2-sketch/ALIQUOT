@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- Three separated aliquots in proportion to V4.2's 60 : 80 : 40 g stages (E citrus, M parchment, L mineral). -->
+  <rect width="512" height="512" fill="#17130f"/>
+  <g stroke-linecap="round" stroke-width="44" fill="none">
+    <line x1="120" y1="160" x2="324" y2="160" stroke="#d6e26b"/>
+    <line x1="120" y1="240" x2="392" y2="240" stroke="#efe7d8"/>
+    <line x1="120" y1="320" x2="256" y2="320" stroke="#8f958f"/>
+  </g>
+  <text x="120" y="430" font-family="Helvetica, Arial, sans-serif" font-weight="700" font-size="56" letter-spacing="10" fill="#efe7d8">A/</text>
+</svg>
