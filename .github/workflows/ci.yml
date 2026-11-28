@@ -45,7 +45,9 @@ jobs:
           swift --version
       - name: AliquotCore tests (golden fixture, properties, web-export interop, BLE frames)
         working-directory: ios
-        run: swift test 2>&1 | tee swift-test.log
+        run: |
+          set -o pipefail
+          swift test 2>&1 | tee swift-test.log
       - name: Build app for iOS Simulator
         working-directory: ios
         run: |

@@ -157,12 +157,10 @@ public enum CanonicalJSON {
         return r
     }
 
-    /// ECMAScript Number::toString(10) using Swift's shortest round-trip digits.
-    public static func number(_ v: Double) throws -> String {
-        guard v.isFinite else { throw Failure.nonFiniteNumber }
-        if v == 0 { return "0" }
-        if v < 0 { return "-" + (try number(-v)) }
-        var desc = "\(v)"
+    /// Split a decimal/exponent string ("1.25e-07", "15.0") into significant digits and the
+    /// ECMAScript exponent n (value = 0.d1d2… × 10^n).
+    static func decompose(_ text: String) -> (digits: [Character], n: Int) {
+        var desc = text
         var exp = 0
         if let e = desc.firstIndex(where: { $0 == "e" || $0 == "E" }) {
             exp = Int(desc[desc.index(after: e)...]) ?? 0
@@ -175,6 +173,22 @@ public enum CanonicalJSON {
         var n = intPart.count + exp
         while digits.count > 1 && digits.first == "0" { digits.removeFirst(); n -= 1 }
         while digits.count > 1 && digits.last == "0" { digits.removeLast() }
+        return (digits, n)
+    }
+
+    /// ECMAScript Number::toString(10). Shortest round-trip digit count from Swift; among strings of
+    /// that length, the one closest to the value (ECMAScript rule) — i.e. the correctly rounded one
+    /// when it round-trips. Swift's own printer can pick a different, equally short string.
+    public static func number(_ v: Double) throws -> String {
+        guard v.isFinite else { throw Failure.nonFiniteNumber }
+        if v == 0 { return "0" }
+        if v < 0 { return "-" + (try number(-v)) }
+        var (digits, n) = decompose("\(v)")
+        let rounded = String(format: "%.\(max(0, digits.count - 1))e", v)
+        if let back = Double(rounded), back == v {
+            let r = decompose(rounded)
+            if r.digits.count == digits.count { digits = r.digits; n = r.n }
+        }
         let k = digits.count
         let ds = String(digits)
         if k <= n && n <= 21 { return ds + String(repeating: "0", count: n - k) }
