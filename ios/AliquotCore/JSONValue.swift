@@ -44,28 +44,11 @@ public enum JSONValue: Equatable, Codable {
     public var arrayValue: [JSONValue]? { if case .array(let a) = self { return a }; return nil }
     public var objectValue: [String: JSONValue]? { if case .object(let o) = self { return o }; return nil }
 
-    public enum ParseError: Error { case unsupported }
-
-    /// Parse with JSONSerialization so booleans and numbers are never confused (CFBoolean check).
+    /// Parse with JSONDecoder: numbers are read with correct rounding (JSONSerialization is not exact
+    /// for integers beyond 64 bits), and booleans never decode as numbers (Bool is tried first and
+    /// JSONDecoder refuses to read 0/1 as Bool).
     public static func parse(_ data: Data) throws -> JSONValue {
-        let obj = try JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])
-        return try fromFoundation(obj)
-    }
-
-    static func fromFoundation(_ o: Any) throws -> JSONValue {
-        if o is NSNull { return .null }
-        if let s = o as? String { return .string(s) }
-        if let n = o as? NSNumber {
-            if CFGetTypeID(n) == CFBooleanGetTypeID() { return .bool(n.boolValue) }
-            return .number(n.doubleValue)
-        }
-        if let a = o as? [Any] { return .array(try a.map { try fromFoundation($0) }) }
-        if let d = o as? [String: Any] {
-            var r: [String: JSONValue] = [:]
-            for (k, v) in d { r[k] = try fromFoundation(v) }
-            return .object(r)
-        }
-        throw ParseError.unsupported
+        try JSONDecoder().decode(JSONValue.self, from: data)
     }
 
     /// Encode any Encodable model into a JSON tree.
