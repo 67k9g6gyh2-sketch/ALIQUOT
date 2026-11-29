@@ -6,7 +6,7 @@
   'use strict';
   const C = window.AliquotCore;
   const PROV = C.PROV;
-  const APP_VERSION = '1.0.0';
+  const APP_VERSION = '1.1.0';
   const root = document.getElementById('app');
   const announcer = document.getElementById('announce');
 
@@ -16,6 +16,7 @@
   const uid = () => (crypto.randomUUID ? crypto.randomUUID() : 'id-' + Date.now().toString(36) + Math.random().toString(36).slice(2));
   const now = () => Date.now();
   const isNum = C.isNum;
+  const gramsOf = (rec) => (rec && typeof rec === 'object' ? rec.valueGrams : rec);
   const g1 = (x) => (isNum(x) ? x.toFixed(1) : '—');
   const g2 = (x) => (isNum(x) ? x.toFixed(2) : '—');
   const pct = (x, d = 2) => (isNum(x) ? x.toFixed(d) + ' %' : '—');
@@ -33,7 +34,7 @@
   let toastTimer = null;
   function toast(msg) { state.toast = msg; clearTimeout(toastTimer); toastTimer = setTimeout(() => { state.toast = null; render(); }, 2600); render(); }
   const provTag = (p) => {
-    const map = { observed_manual: ['measured', 'scale · manual'], observed_ble: ['measured', 'scale · bluetooth'], measured_tds: ['measured', 'measured TDS'],
+    const map = { model: ['model', 'theoretical · not measured'], observed_manual: ['measured', 'scale · manual'], observed_ble: ['measured', 'scale · bluetooth'], measured_tds: ['measured', 'measured TDS'],
       nominal: ['nominal', 'nominal'], assumed: ['scenario', 'assumed'], derived: ['measured', 'from measured TDS'], scenario: ['scenario', 'scenario · not measured'], missing: ['missing', 'not recorded'], sensor_time: ['measured', 'tap time'] };
     const [cls, txt] = map[p] || ['missing', p || 'unknown'];
     return `<span class="tag ${cls}">${esc(txt)}</span>`;
@@ -112,7 +113,7 @@
     tab: 'brew', sessions: [], legacy: [], activeId: null, journalId: null, compare: false,
     sheet: null, toast: null, walkthrough: false, cupId: null, importPreview: null,
     settings: { sound: true, lastBackupAt: null, seenWalkthrough: false, waters: [], beans: [] },
-    taste: {}, brewSetup: null, saveError: null, persisted: null, bibliography: null, chartMode: 'fraction-aware', tutorial: false
+    taste: {}, brewSetup: null, saveError: null, persisted: null, bibliography: null, tutorial: false
   };
   const undoStack = [];
   const active = () => state.sessions.find((s) => s.id === state.activeId) || null;
@@ -306,7 +307,7 @@
     return steps;
   }
   const mixActions = {
-    async cup(d) { state.cupId = d.cup; render(); },
+    async cup(d) { state.cupId = d.cup; state.overpour = null; render(); },
     async plan(d, el) {
       const s = active() || byId(state.journalId); const cup = cupOf(s);
       if (cup.steps.length) { toast('Restart the mix to change the plan'); render(); return; }
@@ -525,7 +526,6 @@
     async open() { state.sheet = 'explore'; render(); if (!state.bibliography) loadBibliography(); },
     async close() { state.sheet = null; render(); },
     async scale() { state.sheet = 'scale'; render(); },
-    async chartMode(d) { state.chartMode = d.v; render(); },
     async tutorial() { state.tutorial = !state.tutorial; render(); },
     async scnToggle() {
       const s = exploreSession(); if (!s) return;
@@ -779,7 +779,7 @@
         ${m.finalMassStatus === 'consistent' ? '<p class="small"><span class="tag measured">consistent</span> weighed cup matches the logged streams.</p>' : ''}
         <p class="small muted">Cup strength: ${ev.mode === 'measured' ? 'from measured TDS — see Explore' : ev.mode === 'scenario' ? 'scenario only — see Explore' : '<b>unknown</b> (no refractometer reading). That is the truthful default.'}</p>
         <div class="row"><button class="btn primary grow" data-act="toTaste">Taste</button><button class="btn small ghost" data-act="restart">Restart mix</button></div>
-      </div>`;
+      </div>${positionCard(s, cup, C.cupInputFromSession(s, cup.id))}`;
     }
     return `<h1>Mix</h1>${cupSel}${current}
       <div class="card"><h3 style="margin-top:0">Pour log</h3>${steps.map((x, k) => `<div class="mixstep ${x.done ? 'done' : k === cur ? 'now' : ''}">
@@ -912,6 +912,7 @@
       ${cups.map(({ c, ev }) => `<div class="card"><h3 style="margin-top:0">${esc(c.label)}${c.code ? ` · code ${esc(c.code)}` : ''}${c.condition ? ` · ${esc(c.condition)}` : ''}</h3><dl class="kv">
         <dt>Cup mass (logged)</dt><dd>${g1(ev.masses.modelMass)} g</dd>${ev.masses.measuredFinalMass !== null ? `<dt>Weighed</dt><dd>${g1(ev.masses.measuredFinalMass)} g · ${esc(ev.masses.finalMassStatus)}</dd>` : ''}
         <dt>Strength</dt><dd>${ev.strength ? `${pct(ev.strength.cupTdsPercent, 3)} ${provTag(ev.strength.provenance)}` : 'unknown'}</dd></dl></div>`).join('')}
+      ${s.cups.filter((c) => c.blendedAt).map((c) => positionCard(s, c, C.cupInputFromSession(s, c.id))).join('')}
       <div class="card"><h3 style="margin-top:0">Tasting</h3>${s.tastings.length ? s.tastings.map((t) => `<p class="small">${t.fractionId ? 'Fraction ' + esc(t.fractionId) : esc((s.cups.find((c) => c.id === t.cupId) || {}).label || '')}${t.round ? ` · ~${t.round} °C` : ''}${isNum(t.measuredTempC) ? ` (measured ${t.measuredTempC} °C)` : ''} · liking <b>${t.liking ?? '–'}</b> · ${ATTRS.map(([a, l]) => isNum(t.intensity[a]) ? `${l.split(' ')[0].toLowerCase()} ${t.intensity[a]}` : '').filter(Boolean).join(', ')}${t.descriptors.length ? ' · ' + esc(t.descriptors.join(', ')) : ''}</p>`).join('') : '<p class="muted small">None recorded.</p>'}
         ${s.preferences.length ? `<p class="small">Preferences: ${s.preferences.map((p) => `~${p.round} °C → ${p.preferredCupId ? esc((s.cups.find((c) => c.id === p.preferredCupId) || {}).condition || p.preferredCupId) : 'none'}`).join('; ')}</p>` : ''}</div>
       <label class="field"><span>Notes</span><textarea data-field="notes" data-id="${s.id}">${esc(s.notes)}</textarea></label>`;
@@ -953,6 +954,114 @@
       <text x="${(W + L) / 2}" y="${H - 4}" text-anchor="middle">${esc(xLabel)}</text>
       <text x="9" y="${(H - B) / 2}" text-anchor="middle" transform="rotate(-90 9 ${(H - B) / 2})">${esc(yLabel)}</text></svg>`;
   }
+  /** Unified brewing-chart SVG: ratio line, model band, whole-brew → cup arrow, measured/scenario points. */
+  function brewChart({ ratioSlope = null, model = null, wholeBrew = null, points = [], envelope = null, paths = [] }) {
+    const W = 340, H = 250, L = 48, B = 32, T = 10, R = 10;
+    const xs = [22], ys = [1.35];
+    if (model) { xs.push(model.xHi); ys.push(model.yHi); }
+    if (wholeBrew) { xs.push(wholeBrew.x); ys.push(wholeBrew.y); }
+    points.forEach((p) => { xs.push(p.x); ys.push(p.y); });
+    paths.forEach((p) => p.pts.forEach((q) => { xs.push(q.x); ys.push(q.y); }));
+    const xMax = Math.max(25, Math.ceil(Math.max(...xs.filter(isNum)) / 5) * 5 + (Math.max(...xs.filter(isNum)) % 5 > 3.5 ? 5 : 0));
+    const yMax = Math.max(1.6, Math.ceil(Math.max(...ys.filter(isNum)) * 1.08 * 4) / 4);
+    const X = (x) => L + (x / xMax) * (W - L - R); const Y = (y) => H - B - (y / yMax) * (H - B - T);
+    const ticksX = []; for (let v = 0; v <= xMax + 1e-9; v += 5) ticksX.push(v);
+    const ticksY = []; const sy = yMax > 2 ? 0.5 : 0.25; for (let v = 0; v <= yMax + 1e-9; v += sy) ticksY.push(v);
+    const rr = C.REFERENCE_REGION;
+    const diamond = (x, y, r) => `${X(x)},${Y(y) - r} ${X(x) + r},${Y(y)} ${X(x)},${Y(y) + r} ${X(x) - r},${Y(y)}`;
+    let ratio = '';
+    if (isNum(ratioSlope) && ratioSlope > 0) {
+      const xEnd = Math.min(xMax, yMax / ratioSlope);
+      ratio = `<line class="ratio" x1="${X(0)}" y1="${Y(0)}" x2="${X(xEnd)}" y2="${Y(xEnd * ratioSlope)}"><title>Your cup, exact from scale masses: TDS = extraction × ${ratioSlope.toFixed(4)}</title></line>`;
+    }
+    const band = model ? `<line class="band" x1="${X(model.xLo)}" y1="${Y(model.yLo)}" x2="${X(model.xHi)}" y2="${Y(model.yHi)}"><title>Model range across plausible parameters — not a confidence interval</title></line>` : '';
+    const arrow = model && wholeBrew ? `<line class="arrow" x1="${X(wholeBrew.x)}" y1="${Y(wholeBrew.y)}" x2="${X(model.x)}" y2="${Y(model.y)}" marker-end="url(#arrowhead)"><title>Your blend design: reserve part of E, add bypass</title></line>` : '';
+    return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Brewing control chart: TDS percent against extraction percent">
+      <defs><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="6" stroke="var(--scenario)" stroke-width="1" opacity=".45"/></pattern>
+      <marker id="arrowhead" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="var(--model)"/></marker></defs>
+      ${ticksX.map((v) => `<line class="grid" x1="${X(v)}" x2="${X(v)}" y1="${T}" y2="${H - B}"/><text x="${X(v)}" y="${H - B + 12}" text-anchor="middle">${v}</text>`).join('')}
+      ${ticksY.map((v) => `<line class="grid" x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}"/><text x="${L - 4}" y="${Y(v) + 3}" text-anchor="end">${v.toFixed(2)}</text>`).join('')}
+      <line class="axis" x1="${L}" y1="${H - B}" x2="${W - R}" y2="${H - B}"/><line class="axis" x1="${L}" y1="${T}" x2="${L}" y2="${H - B}"/>
+      <rect class="ref" x="${X(rr.extractionPercent[0])}" y="${Y(rr.tdsPercent[1])}" width="${X(rr.extractionPercent[1]) - X(rr.extractionPercent[0])}" height="${Y(rr.tdsPercent[0]) - Y(rr.tdsPercent[1])}"><title>${esc(rr.label)}</title></rect>
+      ${ratio}
+      ${envelope && envelope.length > 2 ? `<polygon class="env" points="${envelope.map((p) => `${X(p.x)},${Y(p.y)}`).join(' ')}"/>` : ''}
+      ${paths.map((p) => `<polyline class="${p.cls}" points="${p.pts.map((q) => `${X(q.x)},${Y(q.y)}`).join(' ')}"><title>${esc(p.label)}</title></polyline>`).join('')}
+      ${band}${arrow}
+      ${wholeBrew ? `<polygon class="pt-model-sm" points="${diamond(wholeBrew.x, wholeBrew.y, 5)}"><title>Whole brew (all fractions, no bypass) — model</title></polygon>` : ''}
+      ${model ? `<polygon class="pt-model" points="${diamond(model.x, model.y, 7)}"><title>Your cup — theoretical model estimate</title></polygon>` : ''}
+      ${points.map((p) => `<circle class="${p.kind === 'scenario' ? 'pt-scn' : 'pt-meas'}" cx="${X(p.x)}" cy="${Y(p.y)}" r="${p.r || 5}"><title>${esc(p.label)}</title></circle>`).join('')}
+      <text x="${(W + L) / 2}" y="${H - 4}" text-anchor="middle">extraction yield (%) = coffee solids ÷ dose</text>
+      <text x="9" y="${(H - B) / 2}" text-anchor="middle" transform="rotate(-90 9 ${(H - B) / 2})">TDS (%)</text></svg>`;
+  }
+
+  /** Inputs for a cup: actual pours, or the planned blend before anything is poured. */
+  function cupInputFor(s, cup) {
+    const input = C.cupInputFromSession(s, cup.id);
+    const planned = !cup.steps.length && s.status !== 'brewing';
+    if (planned) {
+      const steps = mixSteps(s, cup);
+      input.selected = Object.fromEntries(steps.filter((x) => x.kind === 'fraction' && isNum(x.target)).map((x) => [x.ref, x.target]));
+      input.bypass = steps.filter((x) => x.kind === 'bypass').map((x) => ({ grams: x.target, label: x.label }));
+      input.fractions = input.fractions.map((f) => ({ ...f, allocatedElsewhere: 0 }));
+      input.measuredFinalMass = null; input.measuredCupTds = null;
+    }
+    return { input, planned };
+  }
+
+  const r2 = (x) => (isNum(x) ? x.toFixed(2) : '—');
+  const r1 = (x) => (isNum(x) ? x.toFixed(1) : '—');
+
+  /** "Where this brew sits" — theoretical position on the brewing chart, with an exact ratio line. */
+  function positionCard(s, cup, input, extras = {}) {
+    const est = C.modelCupEstimate(s, input);
+    const ev = C.evaluateCup(input);
+    const measured = ev.mode === 'measured' && ev.strength ? ev.strength : null;
+    const measuredCup = ev.measuredCup;
+    const D = gramsOf(s.dose);
+    const M = ev.masses.finalMass;
+    const slope = isNum(D) && M > 0 && ev.masses.finalMassStatus !== 'discrepancy' ? D / M : null;
+    const points = [...(extras.points || [])];
+    if (measured) points.push({ x: measured.servedYieldPercent, y: measured.cupTdsPercent, kind: 'measured', r: 6, label: `Measured: ${measured.cupTdsPercent.toFixed(3)} % TDS` });
+    else if (measuredCup) points.push({ x: measuredCup.servedYieldPercent, y: measuredCup.cupTdsPercent, kind: 'measured', r: 6, label: 'Measured cup TDS' });
+    let model = null, wholeBrew = null;
+    if (est.ok) {
+      const c = est.central;
+      model = { x: c.servedYieldPercent, y: c.cupTdsPercent, xLo: est.range.servedYieldPercent[0], xHi: est.range.servedYieldPercent[1],
+        yLo: est.range.cupTdsPercent[0], yHi: est.range.cupTdsPercent[1] };
+      if (isNum(c.wholeBrewTdsPercent)) wholeBrew = { x: c.recoveredYieldPercent, y: c.wholeBrewTdsPercent };
+    }
+    const chart = brewChart({ ratioSlope: slope, model, wholeBrew, points, envelope: extras.envelope || null, paths: extras.paths || [] });
+    const c = est.ok ? est.central : null;
+    const rg = est.ok ? est.range : null;
+    const fr = est.ok ? Object.entries(c.concentrations).map(([id, v]) => `${esc(id)} ${r2(100 * v)} % <span class="muted">(${r2(100 * est.fractionRange[id][0])}–${r2(100 * est.fractionRange[id][1])})</span>`).join(' · ') : '';
+    const check = est.ok && (measured || measuredCup) ? (() => {
+      const m = measured ? measured.cupTdsPercent : measuredCup.cupTdsPercent;
+      const inRange = m >= rg.cupTdsPercent[0] && m <= rg.cupTdsPercent[1];
+      return `<p class="small"><span class="tag measured">measured</span> ${r2(m)} % vs model ${r2(c.cupTdsPercent)} % (${m - c.cupTdsPercent >= 0 ? '+' : ''}${r2(m - c.cupTdsPercent)} pp) — ${inRange ? 'inside' : 'outside'} the model range. Measured readings are what count; they are the data a personal calibration needs.</p>`;
+    })() : '';
+    return `<div class="card position">
+      <h3 style="margin-top:0">Where this brew sits ${est.ok ? '<span class="tag model">theoretical · not measured</span>' : ''}</h3>
+      ${chart}
+      <p class="small legend"><span class="key k-model"></span> your cup (model) &nbsp;<span class="key k-band"></span> plausible range &nbsp;<span class="key k-whole"></span> whole brew before reserving / bypass &nbsp;<span class="key k-ratio"></span> exact mass line &nbsp;<span class="key k-ref"></span> historical SCA box</p>
+      ${est.ok ? `<div class="stats">
+        <div class="stat"><span class="lab">Cup strength</span><span class="val">≈ ${r2(c.cupTdsPercent)} %</span><span class="rng">TDS · range ${r2(rg.cupTdsPercent[0])}–${r2(rg.cupTdsPercent[1])}</span></div>
+        <div class="stat"><span class="lab">Extraction (served cup)</span><span class="val">≈ ${r1(c.servedYieldPercent)} %</span><span class="rng">range ${r1(rg.servedYieldPercent[0])}–${r1(rg.servedYieldPercent[1])}</span></div>
+        <div class="stat"><span class="lab">Whole brew, all of E/M/L</span><span class="val">≈ ${r2(c.wholeBrewTdsPercent)} %</span><span class="rng">TDS at ${r1(c.recoveredYieldPercent)} % extraction</span></div>
+        <div class="stat"><span class="lab">From grounds incl. bed liquid</span><span class="val">≈ ${r1(c.groundsExtractionPercent)} %</span><span class="rng">range ${r1(rg.groundsExtractionPercent[0])}–${r1(rg.groundsExtractionPercent[1])}</span></div>
+      </div>` : `<p class="small">Theoretical position unavailable: ${esc((est.reasons || []).join('; ') || 'not enough logged data')}.</p>`}
+      ${slope ? `<p class="small">Exact from your scale: this cup lies on the line <b>TDS = extraction × ${slope.toFixed(4)}</b> (${r1(D)} g dose ÷ ${r1(M)} g cup). Only the position along it is estimated.</p>` : ''}
+      ${check}
+      ${est.ok ? `<details class="sec"><summary>How this is estimated</summary><div class="body">
+        <p class="small">Your logged times, water and fraction weights run through a published full-immersion extraction model: at first wetting about half of the equilibrium amount dissolves at once (the "rinse"), the rest approaches equilibrium exponentially, each drain removes liquid at the bed's concentration, and the liquid left in the bed carries into the next stage. Bypass water adds no coffee.</p>
+        <p class="small">Model fraction strengths: ${fr}</p>
+        <ul class="small">${est.basis.map((b) => `<li>${esc(b)}</li>`).join('')}</ul>
+        <p class="small">Range = 27 combinations of equilibrium yield ${C.MODEL.grid.eEq.map((v) => r1(100 * v) + ' %').join(' / ')}, rinse fraction ${C.MODEL.grid.rinse.join(' / ')}, rate ${C.MODEL.grid.kPerMin.join(' / ')} min⁻¹ — a spread of plausible physics, not a confidence interval.</p>
+        ${est.assumptions.length ? `<p class="small"><b>Assumed for this brew:</b> ${est.assumptions.map(esc).join('; ')}.</p>` : ''}
+        <p class="small muted">${esc(est.validity)}</p>
+      </div></details>` : ''}
+    </div>`;
+  }
+
   function hull(pts) {
     const p = pts.filter((q) => isNum(q.x) && isNum(q.y)).slice().sort((a, b) => a.x - b.x || a.y - b.y);
     if (p.length < 3) return p;
@@ -966,36 +1075,25 @@
     const close = `<div class="sheethead"><h1 style="margin:0">Explore</h1><span class="spacer"></span><button class="btn small" data-act="close">Done</button></div>`;
     if (!s) return `<div class="sheet" role="dialog" aria-label="Explore"><div class="inner">${close}<p>No brews yet.</p>${libraryBlock()}</div></div>`;
     const cup = cupOf(s);
-    const input = C.cupInputFromSession(s, cup.id);
-    // Before anything is poured, preview the PLANNED blend so the chart has something honest to show.
-    const planned = !cup.steps.length && s.status !== 'brewing';
-    if (planned) {
-      const steps = mixSteps(s, cup);
-      input.selected = Object.fromEntries(steps.filter((x) => x.kind === 'fraction' && isNum(x.target)).map((x) => [x.ref, x.target]));
-      input.bypass = steps.filter((x) => x.kind === 'bypass').map((x) => ({ grams: x.target, label: x.label }));
-      input.fractions = input.fractions.map((f) => ({ ...f, allocatedElsewhere: 0 }));
-      input.measuredFinalMass = null; input.measuredCupTds = null;
-    }
+    const { input, planned } = cupInputFor(s, cup);
     const ev = C.evaluateCup(input);
     const inv = C.inventory(s);
     const collected = s.fractions.filter((f) => f.collected);
     const mb = C.massBalance({ doseGrams: s.dose.valueGrams, contactWater: s.stages.map((st) => (st.water ? st.water.valueGrams : st.waterTarget)),
       collected: collected.map((f) => f.collected.valueGrams) });
     const nominalWater = s.stages.some((st) => !st.water);
-    // chart
+    // overlays for the chart: scenario point, bypass / early-return paths, tutorial grid
     const pts = []; const paths = []; let envelope = null;
-    const cp = C.chartPoint(ev, state.chartMode);
-    if (cp.kind !== 'none') {
-      pts.push({ x: cp.x, y: cp.y, kind: cp.kind, label: `${cp.kind === 'scenario' ? 'SCENARIO' : 'Measured'}: ${cp.y.toFixed(3)} % TDS, ${cp.x.toFixed(2)} %`, r: 6 });
-      if (state.chartMode === 'fraction-aware' && isNum(cp.secondaryX)) pts.push({ x: cp.secondaryX, y: cp.y, kind: cp.kind, r: 3, label: `All recovered fractions ÷ dose: ${cp.secondaryX.toFixed(2)} %` });
-      if (ev.solids) {
-        const base = ev.masses.selectedGrams + ev.masses.otherGrams;
-        paths.push({ cls: 'path', label: 'Bypass dilution 0–90 g (physical identity)', pts: C.bypassPath({ solidsDelivered: ev.solids.solidsDelivered, doseGrams: s.dose.valueGrams, baseMassWithoutBypass: base, bypassFrom: 0, bypassTo: 90 }) });
-        const eRow = ev.masses.perFraction.find((p) => p.id === 'E'); const eSol = ev.solids.perFraction.find((p) => p.id === 'E');
-        if (eRow && eSol && isNum(eSol.concentration) && eRow.available) {
-          paths.push({ cls: 'path2', label: 'E returned 0 → 100 % (other streams fixed)', pts: C.earlyReturnPath({ doseGrams: s.dose.valueGrams, availableE: eRow.available, cE: eSol.concentration,
-            otherSolids: ev.solids.solidsDelivered - eSol.solidsSelected, otherMass: ev.masses.modelMass - eRow.selected }) });
-        }
+    if (ev.mode === 'scenario' && ev.strength) {
+      pts.push({ x: ev.strength.servedYieldPercent, y: ev.strength.cupTdsPercent, kind: 'scenario', r: 6, label: `SCENARIO: ${ev.strength.cupTdsPercent.toFixed(3)} % TDS` });
+    }
+    if (ev.solids && ev.strength) {
+      const base = ev.masses.selectedGrams + ev.masses.otherGrams;
+      paths.push({ cls: 'path', label: 'Bypass dilution 0–90 g (physical identity)', pts: C.bypassPath({ solidsDelivered: ev.solids.solidsDelivered, doseGrams: s.dose.valueGrams, baseMassWithoutBypass: base, bypassFrom: 0, bypassTo: 90 }) });
+      const eRow = ev.masses.perFraction.find((p) => p.id === 'E'); const eSol = ev.solids.perFraction.find((p) => p.id === 'E');
+      if (eRow && eSol && isNum(eSol.concentration) && eRow.available) {
+        paths.push({ cls: 'path2', label: 'E returned 0 → 100 % (other streams fixed)', pts: C.earlyReturnPath({ doseGrams: s.dose.valueGrams, availableE: eRow.available, cE: eSol.concentration,
+          otherSolids: ev.solids.solidsDelivered - eSol.solidsSelected, otherMass: ev.masses.modelMass - eRow.selected }) });
       }
     }
     let grid = null;
@@ -1004,11 +1102,6 @@
       envelope = hull(grid.map((g) => ({ x: g.servedYieldPercent, y: g.tdsPercent })));
       grid.forEach((g) => { if (isNum(g.tdsPercent)) pts.push({ x: g.servedYieldPercent, y: g.tdsPercent, kind: 'scenario', r: 3, label: `Tutorial: ${g.label}` }); });
     }
-    const allY = pts.map((p) => p.y).concat(paths.flatMap((p) => p.pts.map((q) => q.y)));
-    const allX = pts.map((p) => p.x).concat(paths.flatMap((p) => p.pts.map((q) => q.x)));
-    const yMax = Math.max(1.6, Math.ceil((Math.max(0, ...allY.filter(isNum)) * 1.1) * 4) / 4);
-    const xMax = Math.max(25, Math.ceil(Math.max(0, ...allX.filter(isNum)) / 5) * 5 + 5);
-    const xl = state.chartMode === 'traditional' ? 'apparent extraction of served cup (%)' : 'delivered solids ÷ dose (%)';
     const scnOn = s.scenario.enabled;
     const fid = s.fractions.find((f) => f.id === 'E') ? 'E' : (s.fractions[0] || {}).id;
     const temps = s.temps || {};
@@ -1022,12 +1115,10 @@
       ${planned ? '<div class="banner">Showing the <b>planned</b> blend — nothing has been poured into the cup yet.</div>' : ''}
 
       <details class="sec" open><summary>Strength &amp; Brewing Control Chart</summary><div class="body">
-        <div class="seg" role="group" aria-label="Chart mode"><button data-act="chartMode" data-v="fraction-aware" aria-pressed="${state.chartMode === 'fraction-aware'}">Fraction-aware</button><button data-act="chartMode" data-v="traditional" aria-pressed="${state.chartMode === 'traditional'}">Traditional</button></div>
-        ${cp.kind === 'none' && !grid ? '<div class="banner">Cup TDS unknown; chart point not identified. Enter measured TDS below, or opt in to a labelled scenario.</div>' : ''}
+        ${positionCard(s, cup, input, { points: pts, envelope, paths })}
         ${ev.mode === 'scenario' ? `<div class="banner scenario" role="note"><span class="tag scenario">scenario / not measured</span> ${esc((ev.notes[0] || '').replace(/^SCENARIO \/ NOT MEASURED\.\s*/, ''))}</div>` : ''}
         ${grid ? '<div class="banner scenario"><span class="tag scenario">tutorial</span> Nine deliberately different hypotheses (3 recovered yields × 3 E:M:L profiles). The hatched area is their envelope — not a confidence interval.</div>' : ''}
-        ${chartSVG({ points: pts, envelope, paths, xMax, yMax, xLabel: xl, yLabel: 'cup TDS (%)' })}
-        <p class="small muted">Dashed box: historical SCA/Lockhart region (context for conventional filter coffee, not your target). ${paths.length ? 'Solid line: adding 0–90 g bypass (pure dilution). Dashed line: returning 0–100 % of E.' : ''} Filled dot = measured; open dashed dot = scenario.</p>
+        ${paths.length ? '<p class="small muted">Solid line: adding 0–90 g bypass (pure dilution). Dashed line: returning 0–100 % of E.</p>' : ''}
         ${ev.strength ? `<dl class="kv"><dt>Cup TDS</dt><dd>${pct(ev.strength.cupTdsPercent, 4)} ${provTag(ev.strength.provenance)}</dd><dt>Delivered solids ÷ dose</dt><dd>${pct(ev.strength.servedYieldPercent, 3)}</dd><dt>All recovered fractions ÷ dose</dt><dd>${pct(ev.strength.recoveredYieldPercent, 3)}</dd><dt>Solids in cup</dt><dd>${ev.solids.solidsDelivered.toFixed(4)} g</dd></dl>` : ''}
         ${ev.measuredCup ? `<dl class="kv"><dt>Measured cup TDS</dt><dd>${pct(ev.measuredCup.cupTdsPercent, 3)} ${provTag('measured_tds')}</dd>${isNum(ev.measuredCup.residualPercentPoints) ? `<dt>Measured − mass-weighted prediction</dt><dd>${ev.measuredCup.residualPercentPoints.toFixed(3)} pp</dd>` : ''}</dl>` : ''}
         ${[...ev.issues, ...ev.warnings].map((i) => `<p class="small"><span class="tag ${i.severity === 'error' ? 'error' : 'warn'}">${i.severity}</span> ${esc(i.message)}</p>`).join('')}
@@ -1230,16 +1321,18 @@
   setInterval(() => {
     const s = active();
     root.querySelectorAll('[data-tick="since"]').forEach((el) => { el.textContent = Math.round((now() - Number(el.dataset.t)) / 60000); });
-    if (!s || s.status !== 'brewing' || state.tab !== 'brew' || state.sheet) return;
+    if (!s || s.status !== 'brewing') return;
     const st = curStage(s); if (!st) return;
     const tm = C.stageTiming(st, now(), s.brewStartAt);
     const key = `${s.id}:${st.id}:${tm.phase}`;
     if (key !== lastPhase) {
       const wasHold = lastPhase && lastPhase.endsWith(':hold') && lastPhase.startsWith(`${s.id}:${st.id}`);
       lastPhase = key;
-      if (wasHold && tm.phase === 'open-now') { beep(); announce('Hold complete. Open the valve.'); render(); return; }
-      if (tm.phase === 'open-now' || tm.phase === 'hold') render();
+      // The beep and announcement fire on any screen, even with Explore open.
+      if (wasHold && tm.phase === 'open-now') { beep(); announce('Hold complete. Open the valve.'); if (state.tab === 'brew' && !state.sheet) render(); else toast('Hold complete — open the valve'); return; }
+      if ((tm.phase === 'open-now' || tm.phase === 'hold') && state.tab === 'brew' && !state.sheet) render();
     }
+    if (state.tab !== 'brew' || state.sheet) return;
     const c = root.querySelector('[data-tick="clock"]');
     if (!c) return;
     if (tm.phase === 'hold') c.textContent = mmss(tm.holdRemainingSec);

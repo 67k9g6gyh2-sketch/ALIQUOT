@@ -157,6 +157,11 @@ struct SessionDetailView: View {
                         }
                     }
                 }
+                ForEach(s.cups.filter { $0.blendedAt != nil }, id: \.id) { c in
+                    if let inp = cupInput(from: s, cupId: c.id) {
+                        Section(c.label + " — position") { BrewPositionView(session: s, input: inp) }
+                    }
+                }
                 Section("Tasting") {
                     if s.tastings.isEmpty { Text("None recorded.").foregroundStyle(Theme.muted) }
                     ForEach(s.tastings, id: \.id) { t in

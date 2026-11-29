@@ -96,7 +96,15 @@ async function brewStage(page, grams, holdSec, label) {
     ok(/is mixed/.test(summary), 'cup mixed');
     ok(/E RESERVED 8\.00 g/.test(summary), 'E reserved 8.00 g shown');
     ok(/180\.0 g/.test(summary), 'cup mass 180.0 g from logged pours');
-    ok(/unknown/.test(summary), 'strength unknown without refractometer');
+    ok(/unknown/.test(summary), 'measured strength still reported unknown without refractometer');
+    ok(/Where this brew sits/.test(summary) && /theoretical · not measured/i.test(summary), 'post-brew theoretical position card shown');
+    ok(await page.locator('svg.chart polygon.pt-model').count() === 1, 'model point drawn');
+    ok(await page.locator('svg.chart line.ratio').count() === 1, 'exact mass ratio line drawn');
+    ok(await page.locator('svg.chart line.band').count() === 1, 'model range band drawn');
+    ok(/TDS = extraction × 0\.0833/.test(summary), 'ratio line equation uses 15 g ÷ 180 g');
+    const tdsTxt = (summary.match(/Cup strength≈ ([0-9.]+) %/) || [])[1];
+    ok(tdsTxt && +tdsTxt > 0.5 && +tdsTxt < 2.5, `model cup TDS plausible (${tdsTxt})`);
+    await page.locator('.position').first().screenshot({ path: path.join(SHOTS, '390-07b-position.png') });
     await page.screenshot({ path: path.join(SHOTS, '390-07-mixed.png'), fullPage: true });
 
     // over-pour guard: weighed cup discrepancy
@@ -117,7 +125,7 @@ async function brewStage(page, grams, holdSec, label) {
 
     // ------------------------------------------------------------- explore
     await act(page, 'open');
-    ok(await page.locator('.sheet').textContent().then((t) => /Cup TDS unknown; chart point not identified/.test(t)), 'chart empty-state banner');
+    ok(await page.locator('.sheet').textContent().then((t) => /Where this brew sits/.test(t)), 'Explore shows the brew position');
     await page.locator('details.sec summary', { hasText: 'Measured TDS' }).click();
     for (const [id, v] of [['E', '2.0'], ['M', '1.5'], ['L', '0.8']]) {
       await page.fill(`input[data-field="tds"][data-frac="${id}"]`, v);
@@ -127,6 +135,7 @@ async function brewStage(page, grams, holdSec, label) {
     // E actual 15.0 g (reading 135.0) and evaporation reconciliation to 170 g → solids 0.3+1.2+0.32 = 1.82 g / 170 g
     ok(/1\.0706 %/.test(sheet), 'measured-mode cup TDS shown with reconciled mass (1.0706 %)');
     ok(/measured TDS|derived/.test(sheet), 'measured provenance tag');
+    ok(/vs model/.test(sheet), 'measured value compared with the model estimate');
     await page.screenshot({ path: path.join(SHOTS, '390-09-explore-measured.png'), fullPage: false });
     await act(page, 'tutorial');
     ok(await page.locator('svg.chart polygon.env').count() === 1, 'tutorial envelope drawn');

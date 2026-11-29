@@ -62,6 +62,9 @@ struct ExploreView: View {
                     Text("\(s.bean.name.isEmpty ? "Unnamed bean" : s.bean.name) · \(cup.label). Nothing here is needed to brew.").font(.footnote).foregroundStyle(Theme.muted)
                     if planned { Text("Showing the **planned** blend — nothing has been poured into the cup yet.").font(.footnote) }
                 }
+                Section("Where this brew sits") {
+                    BrewPositionView(session: s, input: inp)
+                }
                 Section("Strength & Brewing Control Chart") {
                     Picker("Mode", selection: $traditional) { Text("Fraction-aware").tag(false); Text("Traditional").tag(true) }.pickerStyle(.segmented)
                     if point.kind == .none && grid.isEmpty {

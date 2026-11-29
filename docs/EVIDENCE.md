@@ -25,3 +25,9 @@ Basis codes: **DERIVED** = follows from mass/energy conservation with the stated
 | Canonical JSON + SHA-256 checksum identical in JS and Swift | DESIGN | `canonicalJSON`, `CanonicalJSON` | shared vectors, web-export interop test |
 | TIMEMORE framing and CRC variants | BLE-Timemore (official doc) | `ScaleProtocol.swift` | CRC catalogue values, 12 reference frames, fragmentation/corruption |
 | Grams only after user-confirmed scale factor | DESIGN (scale factor unstated) | `ScaleCalibration` | calibration tests |
+| Cup lies on TDS = EY × dose ÷ cup mass (exact) | DERIVED | `modelCupEstimate.ratioSlope`, chart | model ratio-line test |
+| Equilibrium: dissolved = K × extractable remaining; TDS = K·Emax/(R + K·Emax) | R03 (eqs. 11, 15) | `simulateStages` | reduces to eq. 11; within Liang's 1.36 ± 0.09 % at R = 15 |
+| Kinetics: C(t) = C0 + (Ceq − C0)(1 − e^(−kt)); k = 0.129 min⁻¹, C0/Ceq ≈ 0.51 | R03b (Liang 2023, Table 3-1) | `simulateStages` | reduces to the universal curve |
+| Sequential stages, perfect mixing at drain, bed liquid carries over | DERIVED + hypothesis | `simulateStages` | conservation across 27 runs; monotonic in k and K·Emax |
+| Model range from 3 × 3 × 3 parameter grid | R03, R03b (reported ranges) | `MODEL.grid` | range brackets central estimate |
+| Model never exported or shown as measured (`model` provenance) | DESIGN | `PROV.MODEL`, UI tags | E2E |

@@ -19,7 +19,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const CORE_VERSION = '1.0.0';
+  const CORE_VERSION = '1.1.0';
   const SCHEMA_VERSION = 1;
   const EPS = 1e-9;
 
@@ -33,6 +33,7 @@
     ASSUMED: 'assumed',                 // user-declared assumption (e.g. cp of coffee)
     DERIVED: 'derived',                 // computed from measured inputs only
     SCENARIO: 'scenario',               // computed from at least one assumption
+    MODEL: 'model',                     // theoretical physical model with published parameters
     MISSING: 'missing'
   });
 
@@ -596,6 +597,174 @@
     return out;
   }
 
+  // ------------------------------------- theoretical stagewise immersion model
+  /*
+   * Where would this brew sit on the chart, in theory?
+   *
+   * Physics (published, full-immersion coffee):
+   *  - Equilibrium desorption (Liang, Chan & Ristenpart 2021, Sci Rep 11:6904): of the total
+   *    extractable solubles in the system (Emax·dose ≈ 30 % of dose, minus anything already
+   *    drained), a fraction K is dissolved at equilibrium, independent of the liquid amount;
+   *    K·Emax = 0.215 ± 0.002 (measured mean E 20.70 ± 1.08 %).
+   *  - Approach to equilibrium (Liang 2023 dissertation, "universal brewing curve"):
+   *    C(t) = C0 + (Ceq − C0)(1 − e^(−k t)). At 94 °C, medium roast, x50 ≈ 972 µm:
+   *    k = 2.152 × 10⁻³ s⁻¹ (0.129 min⁻¹); rinse ratio C0/Ceq = 0.511 (R = 5) – 0.632 (R = 15).
+   *    k ∝ 1/r²; stirring ≈ 3× quiescent k; finer grind raises C0/Ceq and Ceq.
+   *
+   * Extension to V4.2 (DERIVED; perfect mixing is a HYPOTHESIS): stages run on the logged
+   * timestamps; at first wetting a rinse fraction ρ of the equilibrium amount dissolves; between
+   * events dissolved mass relaxes toward K·(extractable still in the bed) at rate k; each drain
+   * removes the logged mass at the bed's current concentration (evaluated at mid-drain); the
+   * retained liquid carries over. Fresh water never adds solids.
+   *
+   * Uncertainty: a 3 × 3 × 3 grid over (K·Emax, ρ, k) spanning the published values and the
+   * grind/agitation/temperature effects reported. Its spread is a PARAMETER RANGE, not a
+   * confidence interval. Every output is provenance "model" — never "measured".
+   */
+  const MODEL = Object.freeze({
+    emax: 0.30,
+    central: Object.freeze({ eEq: 0.215, rinse: 0.511, kPerMin: 0.129 }),
+    grid: Object.freeze({ eEq: [0.195, 0.215, 0.24], rinse: [0.40, 0.511, 0.70], kPerMin: [0.07, 0.129, 0.5] }),
+    assumedDrainSec: 30,
+    label: 'THEORETICAL ESTIMATE — not measured',
+    basis: Object.freeze([
+      'Liang, Chan & Ristenpart 2021 (Sci Rep 11:6904): equilibrium desorption, K·Emax = 0.215, Emax ≈ 0.30',
+      'Liang 2023 (UC Davis dissertation): C(t) = C0 + (Ceq − C0)(1 − e^(−kt)); 94 °C medium roast, 972 µm: k = 0.129 min⁻¹, C0/Ceq = 0.511–0.632',
+      'Liang 2023 ch. 4: k ∝ 1/r²; agitation ≈ 3× quiescent k; finer grind raises C0/Ceq and Ceq',
+      'Perfect mixing of bed liquid at each drain — hypothesis, not measured'
+    ]),
+    validity: 'Parameters come from beaker immersion brews (360–1319 µm, 80–99 °C, brew ratio 2–25). A Switch/UFO bed, paper filter, cooling slurry and your grinder are not part of that data. Treat the position as a physically reasoned guess until a refractometer reading checks it.'
+  });
+
+  /** Model input from a stored session. Requires closed (immersion) stages with logged times and weights. */
+  function modelInputFromSession(session) {
+    const reasons = [];
+    const assumptions = [];
+    const D = gramsOf(session.dose);
+    if (!isNum(D) || D <= 0) reasons.push('Dose missing');
+    const stages = [];
+    for (const st of session.stages || []) {
+      const e = st.events || {};
+      const fr = (session.fractions || []).filter((f) => f.stageId === st.id);
+      if (st.kind !== 'closed') { reasons.push(`${st.label}: open-valve (percolation) stages are outside this immersion model`); continue; }
+      if (!fr.length) { reasons.push(`${st.label}: stage collects no fraction`); continue; }
+      if (!isNum(e.pourEndAt) || !isNum(e.valveOpenAt)) { reasons.push(`${st.label}: pour-end and valve-open times are needed`); continue; }
+      if (fr.some((f) => !f.collected || !isNum(gramsOf(f.collected)))) { reasons.push(`${st.label}: fraction weight not saved`); continue; }
+      const water = st.water && isNum(st.water.valueGrams) ? st.water.valueGrams : st.waterTarget;
+      if (!(st.water && isNum(st.water.valueGrams))) assumptions.push(`${st.label}: water taken as the ${st.waterTarget} g target (actual not entered)`);
+      let stop = e.flowStopAt;
+      if (!isNum(stop)) { stop = e.valveOpenAt + MODEL.assumedDrainSec * 1000; assumptions.push(`${st.label}: drain end not logged — assumed ${MODEL.assumedDrainSec} s`); }
+      stages.push({ id: st.id, label: st.label, waterGrams: water, pourEndAt: e.pourEndAt, valveOpenAt: e.valveOpenAt, flowStopAt: stop,
+        fractions: fr.map((f) => ({ id: f.id, collected: gramsOf(f.collected) })) });
+    }
+    if (session.dose && session.dose.provenance !== PROV.OBSERVED_MANUAL && session.dose.provenance !== PROV.OBSERVED_BLE) {
+      assumptions.push('Dose is the recipe target (not marked as weighed)');
+    }
+    return { ok: reasons.length === 0 && stages.length > 0, input: { doseGrams: D, stages }, reasons, assumptions };
+  }
+
+  /** One deterministic simulation for one parameter set. */
+  function simulateStages(input, p) {
+    const issues = [];
+    const D = input.doseGrams;
+    const K = p.eEq / MODEL.emax;
+    const kPerMs = p.kPerMin / 60000;
+    let total = MODEL.emax * D;          // extractable still in the bed (adsorbed + dissolved in bed liquid)
+    let dissolved = 0;                   // dissolved solids in bed liquid (g)
+    let water = 0;                       // water in bed liquid (g)
+    let t = null;
+    let wetted = false;
+    let drained = 0;
+    const conc = {};
+    const stageConc = [];
+    const relax = (until) => {
+      if (t !== null && until > t) {
+        const target = K * total;
+        dissolved = target - (target - dissolved) * Math.exp(-kPerMs * (until - t));
+      }
+      t = until;
+    };
+    for (const st of input.stages) {
+      relax(st.pourEndAt);
+      water += st.waterGrams;
+      if (!wetted) { dissolved = Math.max(dissolved, p.rinse * K * total); wetted = true; }
+      const mid = (st.valveOpenAt + st.flowStopAt) / 2;
+      relax(Math.max(mid, st.pourEndAt));
+      const liquid = water + dissolved;
+      const c = liquid > 0 ? dissolved / liquid : 0;
+      const m = st.fractions.reduce((a, f) => a + f.collected, 0);
+      if (m > liquid + EPS) {
+        issue(issues, 'error', 'drain-exceeds-liquid', `${st.label}: collected ${m} g exceeds the ${liquid.toFixed(1)} g of liquid the model holds — check water and weights`, st.id);
+        return { ok: false, issues };
+      }
+      const solidsOut = c * m;
+      dissolved -= solidsOut; water -= (m - solidsOut); total -= solidsOut; drained += solidsOut;
+      for (const f of st.fractions) conc[f.id] = c;
+      stageConc.push({ stage: st.id, concentration: c, retainedLiquid: water + dissolved });
+      relax(Math.max(st.flowStopAt, t));
+    }
+    return { ok: true, concentrations: conc, stages: stageConc, drainedSolids: drained,
+      residualDissolved: dissolved, extractedFromGrounds: drained + dissolved, remainingExtractable: total, issues };
+  }
+
+  function modelGrid() {
+    const out = [];
+    for (const eEq of MODEL.grid.eEq) for (const rinse of MODEL.grid.rinse) for (const kPerMin of MODEL.grid.kPerMin) out.push({ eEq, rinse, kPerMin });
+    return out;
+  }
+
+  /**
+   * Theoretical position of a cup on the chart.
+   * cupInput: evaluateCup input (actual pours, or the planned blend before pouring).
+   * Returns the central estimate, the parameter-range envelope and the cup's exact ratio line.
+   */
+  function modelCupEstimate(session, cupInput) {
+    const mi = modelInputFromSession(session);
+    const out = { ok: false, label: MODEL.label, basis: MODEL.basis, validity: MODEL.validity, reasons: mi.reasons, assumptions: mi.assumptions };
+    if (!mi.ok) return out;
+    const base = evaluateCup({ ...cupInput, measuredCupTds: null, scenario: null,
+      fractions: cupInput.fractions.map((f) => ({ ...f, concentration: { value: null, provenance: PROV.MISSING } })) });
+    if (hasErrors(base.issues)) { out.reasons = base.issues.map((i) => i.message); return out; }
+    const D = mi.input.doseGrams;
+    const M = base.masses.finalMass;
+    if (!(M > 0)) { out.reasons = ['Cup has no mass yet']; return out; }
+    const factor = base.masses.finalMassStatus === 'reconciled:cup-loss' && base.masses.modelMass > 0 ? M / base.masses.modelMass : 1;
+    const otherSolids = (cupInput.other || []).reduce((a, o) => a + (o.solidsGrams || 0), 0);
+    const run = (p) => {
+      const sim = simulateStages(mi.input, p);
+      if (!sim.ok) return { p, ok: false, issues: sim.issues };
+      let sCup = 0, sAll = 0, mAll = 0;
+      for (const f of cupInput.fractions) {
+        const c = sim.concentrations[f.id];
+        if (!isNum(c)) continue;
+        sCup += ((cupInput.selected || {})[f.id] || 0) * c;
+        if (isNum(f.collected)) { sAll += f.collected * c; mAll += f.collected; }
+      }
+      sCup = sCup * factor + otherSolids;
+      return { p, ok: true, concentrations: sim.concentrations,
+        cupTdsPercent: 100 * sCup / M, servedYieldPercent: 100 * sCup / D, solidsInCup: sCup,
+        wholeBrewTdsPercent: mAll > 0 ? 100 * sAll / mAll : null, recoveredYieldPercent: 100 * sAll / D,
+        groundsExtractionPercent: 100 * sim.extractedFromGrounds / D };
+    };
+    const central = run(MODEL.central);
+    if (!central.ok) { out.reasons = central.issues.map((i) => i.message); return out; }
+    const runs = modelGrid().map(run).filter((r) => r.ok);
+    const keys = ['cupTdsPercent', 'servedYieldPercent', 'wholeBrewTdsPercent', 'recoveredYieldPercent', 'groundsExtractionPercent'];
+    const range = {};
+    for (const k of keys) {
+      const v = runs.map((r) => r[k]).filter(isNum);
+      range[k] = v.length ? [Math.min(...v), Math.max(...v)] : null;
+    }
+    const fractionRange = {};
+    for (const f of cupInput.fractions) {
+      const v = runs.map((r) => r.concentrations[f.id]).filter(isNum);
+      if (v.length) fractionRange[f.id] = [Math.min(...v), Math.max(...v)];
+    }
+    return { ...out, ok: true, provenance: PROV.MODEL, central, range, fractionRange, runs: runs.length,
+      cupMass: M, doseGrams: D, ratioSlope: D / M,   // cup TDS % = served yield % × D / M — exact from masses
+      note: 'All model points for this cup lie on its ratio line: the cup mass and dose are measured, only the dissolved coffee is estimated.' };
+  }
+
   // ------------------------------------------------ experiment planning
   /** Reservation feasibility across several planned cups. */
   function checkReservations(available, requests) {
@@ -734,6 +903,7 @@
       assumed: 'User-declared assumption',
       derived: 'Computed only from measured inputs',
       scenario: 'Computed from at least one assumption — NOT MEASURED',
+      model: 'Theoretical estimate from a published-parameter extraction model — NOT MEASURED',
       missing: 'Not recorded'
     },
     modes: { 'observed-mass-only': 'No coffee TDS known; masses only', scenario: 'Hypothetical solids allocation', measured: 'Every collected fraction has measured TDS' }
@@ -928,6 +1098,7 @@
     isNum, fractionInventory, inventory, resolveSelection, scenarioConcentrations,
     evaluateCup, cupInputFromSession, evaluateSessionCup, massBalance, stageTiming, mixTemperature,
     chartPoint, bypassPath, earlyReturnPath, sensitivityGrid, checkReservations, planEqualMassCups,
+    MODEL, modelInputFromSession, simulateStages, modelGrid, modelCupEstimate,
     mulberry32, shuffle, blindCodes, binomialTailAtLeast, preferenceSummary, triangleSummary,
     canonicalJSON, sha256Hex, buildExport, validateImport, planMerge, migrateSession,
     sessionsToCSV, csvDictionary

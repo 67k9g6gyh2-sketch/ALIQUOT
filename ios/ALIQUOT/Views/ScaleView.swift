@@ -18,6 +18,10 @@ struct ScaleView: View {
                     if let m = scale.message { Text(m).font(.footnote).foregroundStyle(Theme.warn) }
                 }
                 if !scale.isConnected {
+                    Section("Your scale") {
+                        Text("Label: TIMEMORE Black Mirror 2, model TES008 (2020). Two weighing platforms — Main up to 2,000 g and Slave up to 1,000 g, 0.1 g display. TIMEMORE's published Bluetooth protocol covers the newer TES017/TES016, so expect \"diagnostics only\" here until a decoder is written from a recorded trace of your scale.")
+                            .font(.footnote)
+                    }
                     Section("Find the scale") {
                         if scale.status == .looking {
                             HStack { ProgressView(); Text("Looking… (turn the scale on; close the TIMEMORE app so it isn't holding the connection)") }

@@ -4,7 +4,7 @@
 
 A private, offline brewing instrument for multi-fraction recombination — built around the V4.2 E/M/L protocol — with four destinations only: **Brew → Mix → Taste → Journal**. Science (charts, scenarios, A/B tests, diagnostics) stays behind one optional **Explore** button.
 
-Every number carries its provenance: *scale · manual*, *scale · bluetooth*, *measured TDS*, *nominal*, *scenario · not measured*, or *not recorded*. Without a refractometer, cup strength is reported as **unknown** — by design.
+Every number carries its provenance: *scale · manual*, *scale · bluetooth*, *measured TDS*, *nominal*, *theoretical · not measured*, *scenario · not measured*, or *not recorded*. Without a refractometer, measured strength stays **unknown**; after each brew a clearly labelled **theoretical position** on the brewing chart (published full-immersion extraction model + your logged times and weights, with a plausible range) shows where the cup probably sits.
 
 ## Editions
 
@@ -36,7 +36,7 @@ bibliography.json       sources with access status and what each does NOT establ
 
 ```bash
 node tools/make-fixtures.js          # regenerate shared fixtures from core.js
-node --test tests/core.test.js       # 28 tests incl. 2,000-case property checks
+node --test tests/core.test.js       # 35 tests incl. 2,000-case property checks and model validation
 python3 -m http.server 8765 &        # then:
 node tests/e2e.js http://127.0.0.1:8765/
 cd ios && swift test                 # on a Mac

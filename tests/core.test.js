@@ -417,3 +417,108 @@ test('recipes: V4.2 template matches the dossier protocol', () => {
   assert.equal(contact, 180);
   assert.equal(contact + 45, 225);
 });
+
+// ------------------------------------------------ theoretical stagewise model
+function modelSession({ hold = [30, 120, 30], collected = [23, 80, 40], kinds = ['closed', 'closed', 'closed'] } = {}) {
+  const t0 = 1.7e12;
+  const ids = ['E', 'M', 'L'], water = [60, 80, 40];
+  let t = t0;
+  const stages = ids.map((id, i) => {
+    const pourEndAt = t + 12e3; const valveOpenAt = pourEndAt + hold[i] * 1000; const flowStopAt = valveOpenAt + 30e3;
+    t = flowStopAt + 20e3;
+    return { id, label: id, kind: kinds[i], waterTarget: water[i], events: { pourEndAt, valveOpenAt, flowStopAt } };
+  });
+  return {
+    dose: { valueGrams: 15, provenance: 'observed_manual' }, stages,
+    fractions: ids.map((id, i) => ({ id, stageId: id, collected: { valueGrams: collected[i] }, transactions: [] })),
+    cups: [{ id: 'c', allocations: [{ fractionId: 'E', grams: collected[0] * 0.65 }, { fractionId: 'M', grams: collected[1] }, { fractionId: 'L', grams: collected[2] }], bypass: [{ grams: 15 }, { grams: 30 }] }]
+  };
+}
+
+test('model reduces to Liang 2021 equilibrium (eq. 11) for one long immersion', () => {
+  const D = 15, W = 225, t0 = 1e12;
+  const input = { doseGrams: D, stages: [{ id: 'S', label: 'S', waterGrams: W, pourEndAt: t0, valveOpenAt: t0 + 3 * 3600e3, flowStopAt: t0 + 3 * 3600e3, fractions: [{ id: 'S', collected: 100 }] }] };
+  const p = C.MODEL.central;
+  const sim = C.simulateStages(input, p);
+  const R = W / D;
+  near(sim.concentrations.S, p.eEq / (R + p.eEq), 1e-9);              // TDS = K·Emax / (R + K·Emax)
+  assert.ok(Math.abs(100 * sim.concentrations.S - 1.36) < 0.1);       // Liang measured 1.36 ± 0.09 % at R = 15
+});
+
+test('model reduces to the universal brewing curve for one immersion', () => {
+  const D = 20, W = 100, t0 = 1e12;
+  for (const tSec of [0, 30, 120, 600]) {
+    const input = { doseGrams: D, stages: [{ id: 'S', label: 'S', waterGrams: W, pourEndAt: t0, valveOpenAt: t0 + tSec * 1000, flowStopAt: t0 + tSec * 1000, fractions: [{ id: 'S', collected: 10 }] }] };
+    const p = C.MODEL.central;
+    const sim = C.simulateStages(input, p);
+    const K = p.eEq / C.MODEL.emax, eqMass = K * C.MODEL.emax * D;
+    const dissolved = p.rinse * eqMass + (eqMass - p.rinse * eqMass) * (1 - Math.exp(-p.kPerMin * tSec / 60));
+    near(sim.concentrations.S, dissolved / (W + dissolved), 1e-12);
+  }
+});
+
+test('model conserves extractable solubles and never lets water add solids', () => {
+  const s = modelSession();
+  const mi = C.modelInputFromSession(s);
+  assert.ok(mi.ok, mi.reasons.join('; '));
+  for (const p of C.modelGrid()) {
+    const sim = C.simulateStages(mi.input, p);
+    near(sim.drainedSolids + sim.remainingExtractable, C.MODEL.emax * 15, 1e-9);
+    assert.ok(sim.residualDissolved >= 0 && sim.remainingExtractable >= sim.residualDissolved);
+  }
+  const est = C.modelCupEstimate(s, C.cupInputFromSession(s, 'c'));
+  const more = JSON.parse(JSON.stringify(s)); more.cups[0].bypass.push({ grams: 50, tempC: 99 });
+  const est2 = C.modelCupEstimate(more, C.cupInputFromSession(more, 'c'));
+  near(est2.central.solidsInCup, est.central.solidsInCup, 1e-12);
+  assert.ok(est2.central.cupTdsPercent < est.central.cupTdsPercent);
+});
+
+test('model is monotonic in rate and equilibrium yield; E > M > L for V4.2 timings', () => {
+  const mi = C.modelInputFromSession(modelSession()).input;
+  const base = C.simulateStages(mi, C.MODEL.central);
+  const faster = C.simulateStages(mi, { ...C.MODEL.central, kPerMin: 0.5 });
+  const richer = C.simulateStages(mi, { ...C.MODEL.central, eEq: 0.24 });
+  for (const id of ['E', 'M', 'L']) {
+    assert.ok(faster.concentrations[id] >= base.concentrations[id]);
+    assert.ok(richer.concentrations[id] > base.concentrations[id]);
+  }
+  assert.ok(base.concentrations.E > base.concentrations.M && base.concentrations.M > base.concentrations.L);
+  const longer = C.simulateStages(C.modelInputFromSession(modelSession({ hold: [30, 240, 30] })).input, C.MODEL.central);
+  assert.ok(longer.concentrations.M > base.concentrations.M);
+});
+
+test('every model point for a cup lies on its mass-exact ratio line; range brackets the central estimate', () => {
+  const s = modelSession();
+  const est = C.modelCupEstimate(s, C.cupInputFromSession(s, 'c'));
+  assert.ok(est.ok);
+  assert.equal(est.provenance, C.PROV.MODEL);
+  near(est.central.cupTdsPercent / est.central.servedYieldPercent, 15 / 179.95, 1e-12);
+  for (const k of ['cupTdsPercent', 'servedYieldPercent', 'recoveredYieldPercent', 'groundsExtractionPercent']) {
+    assert.ok(est.range[k][0] <= est.central[k] && est.central[k] <= est.range[k][1], k);
+  }
+  assert.ok(est.central.groundsExtractionPercent >= est.central.recoveredYieldPercent);
+  assert.equal(est.runs, 27);
+});
+
+test('model refuses what it cannot represent', () => {
+  const open = modelSession({ kinds: ['closed', 'open', 'closed'] });
+  assert.equal(C.modelCupEstimate(open, C.cupInputFromSession(open, 'c')).ok, false);
+  const missing = modelSession(); delete missing.stages[1].events.valveOpenAt;
+  assert.equal(C.modelInputFromSession(missing).ok, false);
+  const absurd = modelSession({ collected: [80, 80, 40] });       // more out of E than the 60 g poured
+  const est = C.modelCupEstimate(absurd, C.cupInputFromSession(absurd, 'c'));
+  assert.equal(est.ok, false);
+  assert.match(est.reasons.join(' '), /exceeds/);
+  const nominal = modelSession(); nominal.dose.provenance = 'nominal';
+  assert.ok(C.modelInputFromSession(nominal).assumptions.some((a) => /Dose/.test(a)));
+});
+
+test('model fixture matches (shared with Swift)', () => {
+  const fx = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'fixtures', 'model.json'), 'utf8'));
+  const est = C.modelCupEstimate(fx.session, C.cupInputFromSession(fx.session, fx.session.cups[0].id));
+  near(est.central.cupTdsPercent, fx.expected.central.cupTdsPercent, 1e-12);
+  near(est.range.cupTdsPercent[0], fx.expected.range.cupTdsPercent[0], 1e-12);
+  near(est.range.cupTdsPercent[1], fx.expected.range.cupTdsPercent[1], 1e-12);
+  assert.ok(est.assumptions.some((a) => /Early: water taken as the 60 g target/.test(a)));
+  assert.ok(!est.assumptions.some((a) => /Middle: water/.test(a)));
+});

@@ -98,6 +98,9 @@ struct MixView: View {
                 }
             }
         }
+        if cur == nil, let full = cupInput(from: s, cupId: cup.id) {
+            Card { BrewPositionView(session: s, input: full) }
+        }
         Card {
             Text("Pour log").font(.headline)
             ForEach(steps) { x in

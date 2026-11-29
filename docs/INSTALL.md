@@ -23,11 +23,12 @@ There are two editions. They share the same calculation core and the same journa
 - **Brew**: type the bean, tap **Start V4.2**. For each fraction: tare, pour to the target, tap **I finished pouring** — the hold counts from that tap. When it reaches zero (the screen flashes, and beeps if the app is open), tap **Open valve**, then **Flow stopped** when the drain ends, and type the grams the scale shows.
 - **Mix**: put the empty carafe on the scale, tare, and follow each **scale target** (M → L → E → room water → hot water). Type the reading after each pour, or leave the suggested value if you hit it exactly.
 - **Taste**: rate at ~60 °C and ~45 °C. Intensity (how strong) and liking (how much you like it) are separate.
+- After the last pour of the mix you'll see **Where this brew sits**: a theoretical position on the brewing chart with a plausible range, built from your logged times and weights. It is labelled *theoretical · not measured*; only a refractometer can measure strength.
 - **Journal** saves everything automatically, including unfinished brews.
 
 **4. Back up.** Journal → **Export JSON** → *Save to Files*. Do this weekly; the app reminds you. Explore → Diagnostics → **Protect storage** asks Safari not to clear the data.
 
-**5. Update.** When a new version is pushed, close and reopen the Home Screen app twice (the first launch downloads the update, the second uses it).
+**5. Update.** When a new version is pushed, close and reopen the Home Screen app twice (the first launch downloads the update, the second uses it). Explore → Diagnostics shows the version.
 
 ---
 

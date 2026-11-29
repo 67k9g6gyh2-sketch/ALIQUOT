@@ -17,6 +17,7 @@ enum Theme {
     static let danger = dynamic(0xA43C2B, 0xEC8A78)
     static let scenario = dynamic(0x2F5A8F, 0x9DB8DF)
     static let mineral = dynamic(0x6C716C, 0x8F958F)
+    static let model = dynamic(0xA0522D, 0xE0976A)
 
     static let mono = Font.system(.body, design: .monospaced)
     static let bigDigits = Font.system(size: 64, weight: .regular, design: .monospaced)
@@ -41,6 +42,7 @@ struct ProvTag: View {
             case Prov.nominal: return ("nominal", Theme.mineral, false)
             case Prov.scenario: return ("scenario · not measured", Theme.scenario, true)
             case Prov.assumed: return ("assumed", Theme.scenario, true)
+            case "model": return ("theoretical · not measured", Theme.model, true)
             default: return ("not recorded", Theme.muted, true)
             }
         }()
