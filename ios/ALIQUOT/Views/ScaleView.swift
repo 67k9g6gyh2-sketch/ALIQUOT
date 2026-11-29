@@ -3,6 +3,7 @@ import SwiftUI
 /// Scale connection + diagnostics. Manual weighing always works; nothing here is required.
 struct ScaleView: View {
     @EnvironmentObject var scale: ScaleConnection
+    @EnvironmentObject var model: AppModel
     @Environment(\.dismiss) var dismiss
     @State var displayed = ""
     @State var calibrationMessage: String? = nil
@@ -75,6 +76,12 @@ struct ScaleView: View {
                             }
                             if let m = calibrationMessage { Text(m).font(.footnote) }
                             Text("Put something on the scale, wait for the display to settle, type what it shows. The protocol document does not state the weight unit or scale factor, so ALIQUOT will not show grams until you confirm them.")
+                                .font(.caption).foregroundStyle(Theme.muted)
+                        }
+                        Section("Pour detection") {
+                            Toggle("Start the clock and end each pour when the scale sees it", isOn: Binding(
+                                get: { model.settings.scaleAuto }, set: { model.settings.scaleAuto = $0; model.saveSettings() }))
+                            Text("Every reading during a brew is kept with it, so each pour is drawn afterwards. With a verified scale the pour end is taken when the flow has stopped for 2 s and at least 90 % of the water is in; Undo puts it back.")
                                 .font(.caption).foregroundStyle(Theme.muted)
                         }
                     }

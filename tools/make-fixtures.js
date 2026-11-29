@@ -219,4 +219,34 @@ console.log('extra fixtures written');
     benchmark: { input: medium, centralTdsPercent: 100 * C.simulatePercolation(medium, C.MODEL.percolation.central).concentrations.C }
   }, null, 2) + '\n');
   console.log('percolation fixture written');
+
+  // ---- pour detection: a simulated TIMEMORE trace of the same brew (Swift parity)
+  const SIM = require('./pour-sim.js');
+  const sc = SIM.hytracScenario();
+  const shift = t0 - sc.truth[0].startAt;
+  const trace = { startedAt: sc.startedAt + shift, source: 'ble', device: 'simulated TIMEMORE', divisor: 10, verified: true, samples: sc.samples };
+  const an = C.pourAnalysis(trace);
+  const vs = C.pourVsPulses(an, { startAt: t0, pulses: st.pulses });
+  const withTrace = JSON.parse(JSON.stringify(s)); withTrace.scaleTrace = trace;
+  const est2 = C.modelCupEstimate(withTrace, C.cupInputFromSession(withTrace, cup.id));
+  if (!est2.ok) throw new Error('pour fixture not evaluable: ' + est2.reasons.join('; '));
+  const T = 1795824000000;
+  const v42 = SIM.simulate({ startedAt: T, seed: 11, durationSec: 280, start: 520, events: [
+    { at: 2, pour: { grams: 60, rate: 6 } }, { at: 60, add: -200, over: 0.3 }, { at: 63, add: 190, over: 0.3 },
+    { at: 66, pour: { grams: 80, rate: 5 } }, { at: 220, add: -250, over: 0.3 }, { at: 223, add: 185, over: 0.3 }, { at: 226, pour: { grams: 40, rate: 4 } }] });
+  const v42Stages = { stages: [
+    { id: 'E', label: 'Early', kind: 'closed', waterTarget: 60, events: { pourStartAt: T + 2000, pourEndAt: T + 12000, valveOpenAt: T + 42000, flowStopAt: T + 58000 } },
+    { id: 'M', label: 'Middle', kind: 'closed', waterTarget: 80, events: { pourStartAt: T + 66000, pourEndAt: T + 82000, valveOpenAt: T + 202000, flowStopAt: T + 218000 } },
+    { id: 'L', label: 'Late', kind: 'closed', waterTarget: 40, events: { pourStartAt: T + 226000, pourEndAt: T + 236000, valveOpenAt: T + 266000, flowStopAt: null } }] };
+  const v42Trace = { startedAt: v42.startedAt, samples: v42.samples };
+  const strip = (x) => JSON.parse(JSON.stringify(x));
+  fs.writeFileSync(path.join(out, 'pour.json'), JSON.stringify({
+    description: 'Pour detection parity: simulated TIMEMORE traces (tools/pour-sim.js) and what core.js pourAnalysis finds. The HyTrac trace sits on the clock of the percolation.json session; attach it as session.scaleTrace for the model check.',
+    params: C.POUR,
+    hytrac: { trace, analysis: { pours: an.pours, steps: an.steps, summary: an.summary, live: an.live, seriesLength: an.series.length,
+      seriesHead: an.series.slice(0, 3), seriesTail: an.series.slice(-2), pouredAt: [t0 - 5000, t0 + 20000, t0 + 64000, t0 + 200000].map((x) => [x, an.pouredAt(x)]) },
+      vsPulses: strip(vs), assumptions: est2.assumptions, central: est2.central },
+    v42: { trace: v42Trace, session: v42Stages, byStage: C.pourByStage(C.pourAnalysis(v42Trace), v42Stages) },
+  }) + '\n');
+  console.log('pour fixture written');
 }

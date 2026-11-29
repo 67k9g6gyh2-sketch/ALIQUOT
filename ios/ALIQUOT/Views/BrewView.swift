@@ -194,6 +194,7 @@ struct StageView: View {
                 .padding(16)
                 .background(Theme.card, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Theme.text, lineWidth: 1.5))
+                if scale.isConnected && tm.phase != .drained { PourLiveRow(session: s, stage: st) }
                 if !sw.isEmpty && tm.phase != .drained {
                     Text("Switch vessels by time: " + sw.enumerated().compactMap { j, t in j + 1 < fracs.count ? "\(fracs[j + 1].id) at \(clock(t))" : nil }.joined(separator: ", ") + ". The model uses the times you actually tap.")
                         .font(.footnote).foregroundStyle(Theme.muted)
@@ -291,6 +292,7 @@ struct StageView: View {
                 .padding(16)
                 .background(Theme.card, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Theme.text, lineWidth: 1.5))
+                if scale.isConnected && tm.phase != .drained { PourLiveRow(session: s, stage: st) }
                 DisclosureGroup("Water actually added") {
                     HStack {
                         TextField("\(fmt1(st.waterTarget)) (nominal)", text: $waterText).keyboardType(.decimalPad).textFieldStyle(.roundedBorder)

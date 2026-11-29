@@ -89,10 +89,11 @@ struct AppSettings: Codable, Equatable {
     var lastBackupAt: Double? = nil
     var holdAlerts = true
     var bleRawLogging = false
+    var scaleAuto = true           // start the clock and end pours from the scale
 
     init() {}
 
-    enum CodingKeys: String, CodingKey { case seenWalkthrough, beans, waters, lastBackupAt, holdAlerts, bleRawLogging }
+    enum CodingKeys: String, CodingKey { case seenWalkthrough, beans, waters, lastBackupAt, holdAlerts, bleRawLogging, scaleAuto }
 
     /// Missing keys (older settings files) fall back to defaults instead of discarding everything.
     init(from decoder: Decoder) throws {
@@ -103,5 +104,6 @@ struct AppSettings: Codable, Equatable {
         lastBackupAt = try c.decodeIfPresent(Double.self, forKey: .lastBackupAt)
         holdAlerts = try c.decodeIfPresent(Bool.self, forKey: .holdAlerts) ?? true
         bleRawLogging = try c.decodeIfPresent(Bool.self, forKey: .bleRawLogging) ?? false
+        scaleAuto = try c.decodeIfPresent(Bool.self, forKey: .scaleAuto) ?? true
     }
 }

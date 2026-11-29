@@ -30,7 +30,7 @@ struct ImportPreview {
 
 @MainActor
 final class AppModel: ObservableObject {
-    static let appVersion = "1.5.0"
+    static let appVersion = "1.6.0"
     enum Tab: Hashable { case brew, mix, taste, journal }
 
     @Published var sessions: [Session] = []
@@ -151,21 +151,111 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func pourDone() {
+    /// Ends the current pour — at a tap (now) or where the scale saw the flow stop (`at`, `auto`).
+    func pourDone(at: Double? = nil, water: Double? = nil, auto: Bool = false) {
         guard let id = activeId else { return }
         var scheduled: (String, Double)? = nil
+        var w = water
+        if w == nil, scaleVerified, let an = pour, let cur = active, cur.stageIndex < cur.stages.count,
+           let from = cur.stages[cur.stageIndex].events.pourStartAt ?? armed?.at {
+            let v = PourAnalysis.stageWater(an, from: from, to: nowMs()); if v > 0 { w = v }
+        }
+        let device = scaleDevice
         mutate(id) { s in
-            let i = s.stageIndex; let t = nowMs()
+            let i = s.stageIndex; let t = at ?? nowMs()
             s.stages[i].events.pourEndAt = t
             if s.brewStartAt == nil { s.brewStartAt = s.stages[i].events.pourStartAt ?? t }
             if s.stages[i].kind == "open" { s.stages[i].events.valveOpenAt = t }
+            if let w, w > 0, s.stages[i].water?.provenance != Prov.observedManual {
+                s.stages[i].water = WeightRecord(valueGrams: (w * 10).rounded() / 10, provenance: Prov.observedBLE, recordedAt: nowMs(), origin: "ble",
+                                                 deviceIdentifier: device, sensorChannel: "pour-trace", stabilityQuality: "sum of detected pours",
+                                                 confirmationStatus: "auto-detected")
+            }
             log(&s, "pour-end", .string(s.stages[i].id))
+            if auto { log(&s, "scale-auto", .string("pour-end")) }
             let tm = stageTiming(s.stages[i], nowMs: t, brewStartAt: s.brewStartAt)
             if tm.phase == .hold, let rem = tm.holdRemainingSec { scheduled = ("\(s.id)-\(s.stages[i].id)", rem) }
             advance(&s)
         }
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         if let sch = scheduled, settings.holdAlerts { HoldNotifier.schedule(id: sch.0, after: sch.1) }
+        if auto { flash("Pour end detected: \(fmt1(w)) g. Tap Undo if you were still pouring.") }
+    }
+
+    // MARK: scale trace and pour detection (same rules as the web edition)
+    private var traceRec: (sessionId: String, startedAt: Double, samples: [[Double]])? = nil
+    private var traceFlushedAt = 0.0
+    private var analysisAt = 0.0
+    private var armed: (key: String, at: Double)? = nil
+    @Published private(set) var pour: PourAnalysis.Result? = nil
+    private(set) var scaleDevice = "Scale"
+    private var scaleDivisor: Double? = nil
+    private(set) var scaleVerified = false
+
+    func scaleSample(tMs: Double, grams: Double, device: String, divisor: Double, verified: Bool) {
+        scaleDevice = device; scaleDivisor = divisor; scaleVerified = verified
+        guard let s = active, s.status == "brewing" else { finishTrace(); return }
+        if traceRec?.sessionId != s.id { startTrace(s) }
+        guard let startedAt = traceRec?.startedAt else { return }
+        let t = (tMs - startedAt).rounded()
+        if let last = traceRec?.samples.last, t <= last[0] { return }
+        if (traceRec?.samples.count ?? 0) >= 12000 { return }        // ≈ 20 min at 10 Hz
+        traceRec?.samples.append([t, (grams * 100).rounded() / 100])
+        if tMs - traceFlushedAt >= 3000 { flushTrace() }
+        if tMs - analysisAt >= 250, let r = traceRec {
+            analysisAt = tMs
+            let an = PourAnalysis.analyze(ScaleTrace(startedAt: r.startedAt, samples: r.samples))
+            pour = an
+            if an.ok { autoDetect(s, an, now: tMs) }
+        }
+    }
+
+    /// Water in the current stage so far (pours since the stage's first water), for the live row.
+    func liveStageWater(_ st: Stage) -> Double? {
+        guard let an = pour, an.ok, let from = st.events.pourStartAt ?? armed?.at else { return nil }
+        return PourAnalysis.stageWater(an, from: from, to: nowMs())
+    }
+
+    private func startTrace(_ s: Session) {
+        traceRec = (s.id, s.scaleTrace?.startedAt ?? nowMs().rounded(), s.scaleTrace?.samples ?? [])
+        pour = nil; armed = nil
+    }
+
+    private func flushTrace() {
+        guard let r = traceRec, !r.samples.isEmpty else { return }
+        traceFlushedAt = nowMs()
+        let tr = ScaleTrace(startedAt: r.startedAt, device: scaleDevice, divisor: scaleDivisor, verified: scaleVerified, samples: r.samples)
+        mutate(r.sessionId, undoable: false) { $0.scaleTrace = tr }
+    }
+
+    private func finishTrace() {
+        guard traceRec != nil else { return }
+        flushTrace(); traceRec = nil; armed = nil; pour = nil
+    }
+
+    private func autoDetect(_ s: Session, _ an: PourAnalysis.Result, now t: Double) {
+        guard s.stageIndex < s.stages.count else { return }
+        let st = s.stages[s.stageIndex]
+        let key = "\(s.id):\(st.id)"
+        if armed?.key != key { armed = (key, t - 1500) }
+        guard settings.scaleAuto, scaleVerified, let armedAt = armed?.at else { return }
+        guard stageTiming(st, nowMs: t, brewStartAt: s.brewStartAt).phase == .pour else { return }
+        guard let first = an.pours.first(where: { $0.startAt >= armedAt }) else { return }
+        guard let start = st.events.pourStartAt else {
+            mutate(s.id) { x in
+                let i = x.stageIndex
+                x.stages[i].events.pourStartAt = first.startAt
+                if x.brewStartAt == nil { x.brewStartAt = first.startAt }
+                log(&x, "pour-start", .string(x.stages[i].id)); log(&x, "scale-auto", .string("pour-start"))
+            }
+            flash(st.kind == "percolation" ? "Pour detected — clock started" : "Pour start detected by the scale")
+            return
+        }
+        guard let last = an.pours.last, !last.ongoing, last.endAt >= start, t - last.endAt >= 2000 else { return }
+        if st.kind == "percolation", let lastPulse = st.pulses?.last, (t - start) / 1000 < lastPulse.atSec { return }
+        let water = PourAnalysis.stageWater(an, from: start, to: last.endAt)
+        guard water >= 0.9 * st.waterTarget else { return }
+        pourDone(at: last.endAt, water: water, auto: true)
     }
 
     func valveOpen() {

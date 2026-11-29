@@ -115,6 +115,7 @@ struct MixView: View {
         }
         if cur == nil, let full = cupInput(from: s, cupId: cup.id) {
             Card { BrewPositionView(session: s, input: full, cupId: cup.id) }
+            PourCardView(session: s)
         }
         Card {
             Text("Pour log").font(.headline)

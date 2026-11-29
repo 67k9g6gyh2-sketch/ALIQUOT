@@ -11,6 +11,12 @@ struct ALIQUOTApp: App {
                 .environmentObject(model)
                 .environmentObject(scale)
                 .tint(Theme.accent)
+                .onAppear {
+                    let m = model
+                    scale.onWeight = { [weak m] t, g, name, divisor, verified in
+                        MainActor.assumeIsolated { m?.scaleSample(tMs: t, grams: g, device: name, divisor: divisor, verified: verified) }
+                    }
+                }
         }
     }
 }

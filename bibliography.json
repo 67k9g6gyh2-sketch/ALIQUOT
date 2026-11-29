@@ -268,7 +268,7 @@
       "accessedOn": "2026-11-28",
       "supports": "Service 0xFFF0, notify 0xFFF1, write 0xFFF2; frames A5 5A, opcode, cmd, 2-byte big-endian length, payload, CRC-16 (poly 0x8005, init 0xFFFF); weight notify Int32 BE every 100 ms; tare cmd 0x0D; timer cmd 0x02.",
       "notEstablished": "Weight scale factor/unit, CRC reflection settings, or that legacy Black Mirror 2 / TES008 uses this protocol.",
-      "usedFor": "Experimental read-only driver in the native app."
+      "usedFor": "Experimental read-only driver in the native app; from v1.6 also the web edition's live scale (Bluefy), whose readings drive pour detection."
     },
     {
       "id": "BLE-BrewOS",
@@ -410,6 +410,18 @@
       "supports": "Suspended body so the drip can be watched; filter paper sits against the wall so nearly all water passes through the bed (no-bypass); grooved short ribs; V01 cone filters.",
       "notEstablished": "Flow rate, bed retention or extraction for any recipe; any claim of higher extraction is the maker's.",
       "usedFor": "Equipment fields and brew-screen tip for the HyTrac P1 recipe (v1.5)."
+    },
+    {
+      "id": "PARK-2025",
+      "short": "Park, Young, … Mathijssen 2025 — Pour-over coffee: mixing by a water jet impinging on a granular bed with avalanche dynamics (Physics of Fluids 37:4)",
+      "doi": "https://doi.org/10.1063/5.0257924",
+      "access": "abstract and press releases",
+      "dossierStatus": "not in dossier",
+      "rereadThisBuild": true,
+      "accessedOn": "2026-11-29",
+      "supports": "In model beds, a laminar jet from a greater height stirs the grounds by avalanches; with real coffee, higher pours and slower flow gave higher TDS from the same dose.",
+      "notEstablished": "An optimal flow rate or height for the HyTrac, a Switch, or any specific recipe; effects on taste beyond strength.",
+      "usedFor": "Why the pour graph shows flow rate and steadiness (v1.6)."
     }
   ]
 }

@@ -54,3 +54,10 @@ Basis codes: **DERIVED** = follows from mass/energy conservation with the stated
 | HyTrac P1: E/M/L by time, 35 % of E held back, 15 g bypass | DESIGN (model-guided; R01 for early-fraction strength) | recipe `hytrac-p1` | recipe parity JS↔Swift; E2E HyTrac brew |
 | No-bypass cone, V01 paper, suspended body | MAVO-HYTRAC (product pages) | recipe equipment, tip text | — |
 | Scale trace recorder: listen-only capture of all notify channels with user marks | DESIGN (to decode TES008) | `traceConnect`, `traceSave` | E2E simulated scale, no writes |
+| Scale raw counts → grams only after the display check; divisor 1/10/100/1000 that alone matches within 0.15 g; verified after two checks ≥ 10 g apart | BLE-Timemore (unit not stated) + DESIGN | `inferScaleDivisor`, `scaleCheck`; `ScaleCalibration` | divisor tests; E2E |
+| Pour detection: falls and > 30 g/s rises are steps (tare, vessel move), settled 0.5 s and removed; pour = rate ≥ 1 g/s for 0.3 s until < 0.4 g/s for 0.6 s; 1 s least-squares rate | DESIGN (PROVISIONAL thresholds; physics: water into a dripper on the scale only adds weight) | `pourAnalysis`, `PourAnalysis.analyze` | HyTrac trace, 300-brew property test, still-scale test; JS↔Swift parity |
+| Auto pour start (back-dated to the rise) and pour end (flow stopped 2 s and ≥ 90 % of the water in) | DESIGN | `autoDetect` (web and native) | E2E simulated scale |
+| Steady reading for "Use scale": within 0.2 g for 1 s | DESIGN (same provisional rule as the native app) | `stableReading`, `StableWeightDetector` | stable/moving/stale tests; E2E |
+| Pours compared with the HyTrac schedule (match within −15…+25 s) and with V4.2 stages by time | DESIGN | `pourVsPulses`, `pourByStage` | lateness and stage tests; parity |
+| Percolation model takes measured pours (scaled to the water used) when the trace covers the stage | DERIVED | `scalePours` | model-with-trace test; parity |
+| Pour height and flow rate affect pour-over strength (reason to show rate and steadiness) | PARK-2025 | How you poured card | — |

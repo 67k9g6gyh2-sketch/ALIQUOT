@@ -382,6 +382,94 @@ async function brewStage(page, grams, holdSec, label) {
     ok(await sc.evaluate(() => !window.__scaleWrites), 'nothing written to the scale');
     ok(p5.errors.length === 0, 'no console errors in the trace recorder: ' + p5.errors.join(' | '));
     await p5.ctx.close();
+    // ------------------------------------------- live TIMEMORE scale: checks, auto pour start/end, pour graph
+    const p6 = await newPage(browser, 390);
+    await p6.ctx.addInitScript(() => {
+      const crc = (bytes) => { let c = 0xffff; for (const b of bytes) { c ^= b; for (let i = 0; i < 8; i++) c = (c & 1) ? (c >>> 1) ^ 0xa001 : c >>> 1; } return c & 0xffff; };
+      const frame = (raw) => { const w = raw | 0; const body = [0xa5, 0x5a, 1, 1, 0, 9, (w >>> 24) & 255, (w >>> 16) & 255, (w >>> 8) & 255, w & 255, 0, 0, 0, 0, 0]; const c = crc(body); return new Uint8Array([...body, c >> 8, c & 255]); };
+      const S = window.__tm = { raw: 4123, rate: 0, writes: 0 };       // raw counts (÷10 = grams); rate in g/s
+      const fns = [];
+      const notify = { uuid: '0000fff1-0000-1000-8000-00805f9b34fb', properties: { notify: true }, addEventListener: (t, fn) => fns.push(fn),
+        startNotifications: async () => { setInterval(() => { S.raw += Math.round(S.rate); const b = frame(S.raw); fns.forEach((fn) => fn({ target: { value: new DataView(b.buffer) } })); }, 100); return notify; } };
+      const write = { uuid: '0000fff2-0000-1000-8000-00805f9b34fb', properties: { writeWithoutResponse: true }, writeValueWithoutResponse: async () => { S.writes++; } };
+      Object.defineProperty(navigator, 'bluetooth', { configurable: true, value: { requestDevice: async () => ({
+        id: 'tm-1', name: 'TIMEMORE Black Mirror 2', addEventListener() {}, gatt: { connect: async () => ({ getPrimaryServices: async () => [{ uuid: '0000fff0-0000-1000-8000-00805f9b34fb', getCharacteristics: async () => [notify, write] }] }), disconnect() {} } }) } });
+    });
+    const k = p6.page;
+    const tmSet = (o) => k.evaluate((x) => Object.assign(window.__tm, x), o);
+    const run = async (ms) => { await k.clock.runFor(ms); await k.waitForTimeout(40); };
+    const sess = () => k.evaluate(() => JSON.parse(JSON.stringify(window.__aliquot.state.sessions[0])));
+    await k.goto(BASE); await k.waitForSelector('.walk'); await act(k, 'walkDone');
+    await act(k, 'scale');
+    await act(k, 'scaleConnect'); await run(1000);
+    ok(/4123/.test(await k.locator('.scale-live').textContent()), 'raw counts shown before any check');
+    await k.fill('#scale-check', '412.3'); await act(k, 'scaleCheck');
+    ok(/1 of 2 checks/.test(await k.locator('.sheet').textContent()), 'first check against the display accepted');
+    await tmSet({ raw: 2340 }); await run(1500);
+    await k.fill('#scale-check', '234'); await act(k, 'scaleCheck'); await run(300);
+    ok(/checked/.test(await k.locator('.sheet').textContent()) && /234\.0 g/.test(await k.locator('header .pill.live').textContent()), 'two checks: scale verified, live grams in the header');
+    await k.screenshot({ path: path.join(SHOTS, '390-39-scale-sheet.png') });
+    await act(k, 'close');
+    await k.locator('details.sec summary', { hasText: 'Recipe' }).click();
+    await k.selectOption('select[data-key="recipeId"]', 'hytrac-p1'); await k.waitForTimeout(150);
+    await act(k, 'start');
+    await tmSet({ raw: 4123 }); await run(2000);            // dripper + vessel set on the scale (not tared)
+    ok(await k.locator('.pourlive').count() === 1, 'live pour panel on the brew screen');
+    const pourAt = await k.evaluate(() => Date.now());
+    await tmSet({ rate: 5 }); await run(2500);
+    let ss = await sess();
+    ok(Math.abs(ss.stages[0].events.pourStartAt - pourAt) < 400 && /Pouring/.test(await k.locator('.pl-r').textContent()), 'first water detected: clock started at the pour, not at a tap');
+    await run(2500);
+    ok(/g in/.test(await k.locator('.pl-inline').textContent()), 'water in shown on the brew card while pouring');
+    await k.screenshot({ path: path.join(SHOTS, '390-40-scale-live.png') });
+    await k.locator('.pourlive').scrollIntoViewIfNeeded();
+    await k.screenshot({ path: path.join(SHOTS, '390-40b-scale-live-chart.png') });
+    await run(4000); await tmSet({ rate: 0 });           // 45 g bloom
+    const at = async (sec) => { const t = await k.evaluate(() => Date.now()); if (pourAt + sec * 1000 > t) await run(pourAt + sec * 1000 - t); };
+    await at(35); await tmSet({ rate: 5 }); await at(52); await tmSet({ rate: 0 });            // to 130 g
+    await at(55); await tmSet({ raw: 0 }); await at(56.5); await tmSet({ raw: 4400 }); await act(k, 'vesselSwitch');   // lift, swap to M
+    await at(64); await tmSet({ raw: 0 });               // tare
+    await at(66); await tmSet({ rate: 5 }); await at(82); await tmSet({ rate: 0 });            // last 80 g
+    ok(await k.locator('[data-act="pourDone"]').count() === 1, 'still pouring phase right after the flow stops');
+    await run(3000);
+    ss = await sess();
+    const pst = ss.stages[0];
+    ok(isFinite(pst.events.pourEndAt) && Math.abs(pst.events.pourEndAt - (pourAt + 82000)) < 600, 'last pour end detected by the scale and back-dated to when the flow stopped');
+    ok(pst.water && pst.water.provenance === 'observed_ble' && Math.abs(pst.water.valueGrams - 210) < 2, `water poured taken from the scale (${pst.water && pst.water.valueGrams} g)`);
+    ok(/Draining into/.test(await k.locator('.phase').first().textContent()), 'moved on to the drain without a tap');
+    await at(105); await tmSet({ raw: 0 }); await at(106); await tmSet({ raw: 3900 }); await act(k, 'vesselSwitch');
+    await at(155); await act(k, 'flowStop');
+    for (const [id, g] of [['E', 49.6], ['M', 79.3], ['L', 49.1]]) {
+      await tmSet({ raw: Math.round(g * 10) }); await run(1500);
+      await act(k, 'useScale', `[data-target="w-${id}"]`);
+      ok(await k.inputValue(`#w-${id}`) === g.toFixed(1), `${id}: steady scale reading filled in`);
+      await act(k, 'saveFraction', `[data-frac="${id}"]`);
+    }
+    ss = await sess();
+    ok(ss.fractions.every((f) => f.collected.provenance === 'observed_ble' && f.collected.origin === 'ble'), 'fraction weights stored as Bluetooth readings');
+    ok(ss.scaleTrace && ss.scaleTrace.samples.length > 1500 && ss.scaleTrace.divisor === 10 && ss.scaleTrace.verified === true, 'the whole brew trace is kept with the session');
+    ok(await k.locator('h1').first().textContent().then((t) => t === 'Mix'), 'on to Mix');
+    let cum6 = 0;
+    for (const x of [79.3, 49.1, Math.round(49.6 * 0.65 * 10) / 10, 15]) {
+      cum6 = Math.round((cum6 + x) * 10) / 10; await tmSet({ raw: Math.round(cum6 * 10) }); await run(1500);
+      await act(k, 'useScale', '[data-target="mix-reading"]'); await act(k, 'record');
+    }
+    ss = await sess();
+    ok(ss.cups[0].steps.length === 4 && ss.cups[0].steps.every((x) => x.provenance === 'observed_ble'), 'mix readings taken from the scale');
+    const card = k.locator('.pourcard');
+    ok(await card.count() === 1 && await card.locator('svg.pourchart polyline.pc-water').count() === 1, 'How you poured: chart drawn after the brew');
+    const ct = await card.textContent();
+    ok(/3 pours/.test(ct) && (await card.locator('.pourlist li').count()) === 3 && /reached 4[4-7]\.\d g/.test(ct) && /reached 2(09|10|11)\.\d g/.test(ct), 'each scheduled pour matched with what reached the bed');
+    ok(/jumps in the reading/.test(ct), 'tare and vessel moves recognised and left out');
+    const est6 = await k.evaluate(() => { const s = window.__aliquot.state.sessions[0]; const C = window.AliquotCore; return C.modelCupEstimate(s, C.cupInputFromSession(s, s.cups[0].id)).assumptions; });
+    ok(est6.some((a) => /Pour timing from the scale: 3 pours/.test(a)), 'percolation estimate uses the measured pours');
+    await card.scrollIntoViewIfNeeded();
+    await k.screenshot({ path: path.join(SHOTS, '390-41-pour-card.png'), fullPage: true });
+    ok(await k.evaluate(() => window.__tm.writes === 0), 'nothing written to the scale');
+    await act(k, 'tab', '[data-v="journal"]'); await act(k, 'openEntry');
+    ok(await k.locator('.pourcard svg.pourchart').count() === 1, 'pour graph kept in the journal entry');
+    ok(p6.errors.length === 0, 'no console errors with the live scale: ' + p6.errors.join(' | '));
+    await p6.ctx.close();
     console.log(`E2E OK — ${checks} checks passed. Screenshots in test-results/`);
   } catch (e) {
     console.error('E2E FAILED after', checks, 'checks:', e.message);

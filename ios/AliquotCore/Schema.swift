@@ -14,7 +14,7 @@ public enum Prov {
 }
 
 public enum CoreInfo {
-    public static let coreVersion = "1.4.0"
+    public static let coreVersion = "1.5.0"
     public static let schemaVersion = 1
     public static let eps = 1e-9
 }
@@ -289,10 +289,12 @@ public struct Session: Codable, Equatable, Identifiable {
     public var log: [LogEntry]
     public var notes: String
     public var experiment: JSONValue?
+    /// Every scale reading taken while the brew ran (Bluetooth scale), for pour detection. Absent without a scale.
+    public var scaleTrace: ScaleTrace? = nil
 
     enum CodingKeys: String, CodingKey {
         case id, schemaVersion, edition, appVersion, coreVersion, createdAt, updatedAt, status, starred, recipe, bean, dose,
-             equipment, brewStartAt, stages, stageIndex, fractions, cups, scenario, tastings, preferences, temps, log, notes, experiment
+             equipment, brewStartAt, stages, stageIndex, fractions, cups, scenario, tastings, preferences, temps, log, notes, experiment, scaleTrace
     }
 
     public init(id: String, schemaVersion: Int, edition: String?, appVersion: String?, coreVersion: String?, createdAt: Double,
@@ -337,5 +339,22 @@ public struct Session: Codable, Equatable, Identifiable {
         log = try c.decodeIfPresent([LogEntry].self, forKey: .log) ?? []
         notes = try c.decodeIfPresent(String.self, forKey: .notes) ?? ""
         experiment = try c.decodeIfPresent(JSONValue.self, forKey: .experiment)
+        scaleTrace = try c.decodeIfPresent(ScaleTrace.self, forKey: .scaleTrace)
+    }
+}
+
+/// Raw weight stream of a brew: samples are [milliseconds from startedAt, grams]. Same shape as the web edition.
+public struct ScaleTrace: Codable, Equatable {
+    public var startedAt: Double
+    public var source: String?
+    public var device: String?
+    public var `protocol`: String?
+    public var divisor: Double?
+    public var verified: Bool?
+    public var samples: [[Double]]
+    public init(startedAt: Double, source: String? = "ble", device: String? = nil, protocol p: String? = "timemore-open", divisor: Double? = nil,
+                verified: Bool? = nil, samples: [[Double]] = []) {
+        self.startedAt = startedAt; self.source = source; self.device = device; self.protocol = p; self.divisor = divisor
+        self.verified = verified; self.samples = samples
     }
 }

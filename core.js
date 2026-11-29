@@ -19,7 +19,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const CORE_VERSION = '1.4.0';
+  const CORE_VERSION = '1.5.0';
   const SCHEMA_VERSION = 1;
   const EPS = 1e-9;
 
@@ -699,6 +699,16 @@
    * Percolation stage → model input. Hydraulics come from your own data: water poured, the weight of
    * each fraction and the times you switched vessels; only the chemistry comes from the model.
    */
+  /** Pours seen by the scale during this percolation stage, scaled to the water used; null when the trace can't say. */
+  function scalePours(session, e, water) {
+    if (!session.scaleTrace) return null;
+    const an = pourAnalysis(session.scaleTrace);
+    if (!an.ok) return null;
+    const ps = an.pours.filter((p) => !p.ongoing && p.endAt >= e.pourStartAt - 10000 && p.startAt <= e.flowStopAt);
+    const g = sum(ps.map((p) => p.grams));
+    if (!ps.length || !(g >= 0.5 * water) || !(g <= 1.5 * water)) return null;
+    return ps.map((p) => ({ startAt: p.startAt, endAt: Math.max(p.endAt, p.startAt + 1), grams: p.grams * water / g }));
+  }
   function percolationInput(session, st, D, reasons, assumptions) {
     const e = st.events || {};
     const fr = (session.fractions || []).filter((f) => f.stageId === st.id);
@@ -708,18 +718,24 @@
     if (sw.length !== fr.length - 1) { reasons.push(`${st.label}: ${fr.length - 1} vessel switches expected, ${sw.length} logged`); return null; }
     const water = st.water && isNum(st.water.valueGrams) ? st.water.valueGrams : st.waterTarget;
     if (!(st.water && isNum(st.water.valueGrams))) assumptions.push(`${st.label}: water taken as the ${st.waterTarget} g target (actual not entered)`);
-    const pulses = (st.pulses && st.pulses.length ? st.pulses : [{ atSec: 0, toGrams: st.waterTarget }]);
-    const scale = water / pulses[pulses.length - 1].toGrams;
-    const rate = MODEL.percolation.pourRateGPerS;
-    const pours = [];
-    let prevTo = 0;
-    pulses.forEach((pu, i) => {
-      const g = (pu.toGrams - prevTo) * scale; prevTo = pu.toGrams;
-      let start = e.pourStartAt + pu.atSec * 1000, end = start + 1000 * g / rate;
-      if (i === pulses.length - 1) { end = Math.max(e.pourEndAt, start + 1); start = Math.max(pours.length ? pours[pours.length - 1].endAt : e.pourStartAt, end - 1000 * g / rate); }
-      pours.push({ startAt: start, endAt: Math.max(end, start + 1), grams: g });
-    });
-    assumptions.push(`Pours follow the recipe schedule at about ${rate} g/s; the last one ends when you tapped`);
+    let pours = scalePours(session, e, water);
+    if (pours) {
+      const secs = sum(pours.map((p) => (p.endAt - p.startAt) / 1000));
+      assumptions.push(`Pour timing from the scale: ${pours.length} pour${pours.length === 1 ? '' : 's'} at ${(water / secs).toFixed(1)} g/s on average`);
+    } else {
+      const pulses = (st.pulses && st.pulses.length ? st.pulses : [{ atSec: 0, toGrams: st.waterTarget }]);
+      const scale = water / pulses[pulses.length - 1].toGrams;
+      const rate = MODEL.percolation.pourRateGPerS;
+      pours = [];
+      let prevTo = 0;
+      pulses.forEach((pu, i) => {
+        const g = (pu.toGrams - prevTo) * scale; prevTo = pu.toGrams;
+        let start = e.pourStartAt + pu.atSec * 1000, end = start + 1000 * g / rate;
+        if (i === pulses.length - 1) { end = Math.max(e.pourEndAt, start + 1); start = Math.max(pours.length ? pours[pours.length - 1].endAt : e.pourStartAt, end - 1000 * g / rate); }
+        pours.push({ startAt: start, endAt: Math.max(end, start + 1), grams: g });
+      });
+      assumptions.push(`Pours follow the recipe schedule at about ${rate} g/s; the last one ends when you tapped`);
+    }
     const collected = fr.map((f) => gramsOf(f.collected));
     const out = sum(collected);
     if (out > water + EPS) { reasons.push(`${st.label}: ${out.toFixed(1)} g collected exceeds the ${water.toFixed(1)} g poured — check weights and water`); return null; }
@@ -1325,6 +1341,208 @@
     return { weightRaw: w, flowRaw: fl & 0x8000 ? fl - 0x10000 : fl, timerSec: (p[6] << 8) | p[7], overload: p[8] ? 1 : 0 };
   }
 
+  /** Raw counts → grams: the divisor (1, 10, 100 or 1000) whose conversion matches the display, if exactly one does. */
+  const SCALE_DIVISORS = [1, 10, 100, 1000];
+  function inferScaleDivisor(raw, displayedGrams, toleranceGrams = 0.15) {
+    if (!isNum(raw) || !isNum(displayedGrams) || Math.abs(displayedGrams) < 1) return null;
+    const m = SCALE_DIVISORS.filter((d) => Math.abs(raw / d - displayedGrams) <= toleranceGrams);
+    return m.length === 1 ? m[0] : null;
+  }
+  /** Stable-weight state from recent [tMs, grams] samples (same provisional rule as the native app). */
+  function stableReading(samples, nowMs, { windowMs = 1000, toleranceGrams = 0.2, minSamples = 5, staleMs = 2000 } = {}) {
+    if (!samples || !samples.length) return { state: 'none', grams: null };
+    const last = samples[samples.length - 1];
+    if (nowMs - last[0] > staleMs) return { state: 'stale', grams: last[1] };
+    const w = samples.filter((p) => p[0] >= last[0] - windowMs);
+    if (w.length < minSamples || w[w.length - 1][0] - w[0][0] < windowMs * 0.8) return { state: 'moving', grams: last[1] };
+    const gs = w.map((p) => p[1]);
+    if (Math.max(...gs) - Math.min(...gs) <= toleranceGrams) return { state: 'stable', grams: sum(gs) / gs.length };
+    return { state: 'moving', grams: last[1] };
+  }
+
+  // ------------------------------------------------ pour detection from a scale trace
+  /**
+   * How you poured, from the weight stream of a scale under the dripper. PROVISIONAL thresholds for a
+   * gooseneck pour sampled at ~10 Hz (TIMEMORE sends every 100 ms), to be tuned on real traces.
+   *  - Water poured into a dripper standing on the scale can only add weight, and no kettle pours
+   *    30 g/s. A fall, or a rise that fast, is a step (tare, vessel lifted or set down); the reading
+   *    is allowed 0.5 s to settle and the step is taken out of the running total ("water in").
+   *  - Flow rate = least-squares slope of water-in over a centred 1 s window.
+   *  - A pour starts when the rate stays ≥ 1 g/s for 0.3 s and ends when it stays < 0.4 g/s for 0.6 s;
+   *    pauses under 1.5 s are one pour; edges are placed where water-in moves by 0.3 g.
+   */
+  const POUR = Object.freeze({
+    minDtMs: 50, stepRiseGrams: 2.0, stepRiseRateGPerS: 30, stepDropGrams: 0.8, settleMs: 500,
+    rateWindowMs: 1000, onRateGPerS: 1.0, offRateGPerS: 0.4, onHoldMs: 300, offHoldMs: 600,
+    edgeGrams: 0.3, mergeGapMs: 1500, minPourGrams: 2, minPourMs: 500, tareZeroGrams: 1.0, maxSeriesPoints: 400,
+    planMatchWindowSec: [-15, 25],
+  });
+  const median3 = (a, b, c) => Math.max(Math.min(a, b), Math.min(Math.max(a, b), c));
+  function lsSlope(x, y, a, b) {
+    const m = b - a + 1; if (m < 2) return 0;
+    let sx = 0, sy = 0; for (let q = a; q <= b; q++) { sx += x[q]; sy += y[q]; }
+    const mx = sx / m, my = sy / m; let num = 0, den = 0;
+    for (let q = a; q <= b; q++) { const dx = x[q] - mx; num += dx * (y[q] - my); den += dx * dx; }
+    return den > 0 ? num / den : 0;
+  }
+  /**
+   * @param trace { startedAt: ms epoch, samples: [[msFromStart, grams], …] }
+   * @returns { ok, reason, pours[], steps[], series[], summary, live, pouredAt(ms) }
+   */
+  function pourAnalysis(trace) {
+    const K = POUR;
+    const out = { ok: false, reason: null, pours: [], steps: [], series: [], summary: null, live: null, pouredAt: () => 0 };
+    const base = trace && isNum(trace.startedAt) ? trace.startedAt : 0;
+    const pts = ((trace && trace.samples) || []).map((p, i) => [p && p[0], p && p[1], i]).filter((p) => isNum(p[0]) && isNum(p[1]))
+      .sort((a, b) => a[0] - b[0] || a[2] - b[2]);
+    const sm = [];
+    for (const p of pts) { if (sm.length && sm[sm.length - 1][0] === p[0]) sm[sm.length - 1] = p; else sm.push(p); }
+    const n = sm.length;
+    if (n < 5) { out.reason = 'Not enough scale readings'; return out; }
+    const t = sm.map((p) => p[0]);
+    const g = sm.map((p, i) => (i === 0 || i === n - 1) ? p[1] : median3(sm[i - 1][1], p[1], sm[i + 1][1]));
+    // 1. steps
+    const fast = new Array(n).fill(false);
+    for (let i = 1; i < n; i++) {
+      const d = g[i] - g[i - 1], dt = Math.max(t[i] - t[i - 1], K.minDtMs);
+      if (d <= -K.stepDropGrams || (d >= K.stepRiseGrams && d * 1000 / dt >= K.stepRiseRateGPerS)) fast[i] = true;
+    }
+    const absorb = new Array(n).fill(false);
+    for (let i = 1; i < n;) {
+      if (!fast[i]) { i++; continue; }
+      const a = i - 1; let until = t[i] + K.settleMs; let j = i + 1;
+      while (j < n && t[j] <= until) { if (fast[j]) until = t[j] + K.settleMs; j++; }
+      for (let k = a + 1; k < j; k++) absorb[k] = true;
+      const before = g[a], after = g[j - 1], delta = after - before;
+      out.steps.push({ at: base + t[i], endAt: base + t[j - 1], before, after, delta,
+        kind: Math.abs(after) <= K.tareZeroGrams && Math.abs(before) > 3 ? 'tare' : delta < 0 ? 'lifted' : 'placed' });
+      i = j;
+    }
+    // 2. water in (steps removed)
+    const P = new Array(n); P[0] = 0;
+    for (let k = 1; k < n; k++) P[k] = P[k - 1] + (absorb[k] ? 0 : g[k] - g[k - 1]);
+    // 3. flow rate
+    const ts = t.map((x) => (x - t[0]) / 1000);
+    const half = K.rateWindowMs / 2000;
+    const rate = new Array(n);
+    for (let k = 0, lo = 0, hi = 0; k < n; k++) {
+      while (ts[lo] < ts[k] - half) lo++;
+      if (hi < k) hi = k;
+      while (hi + 1 < n && ts[hi + 1] <= ts[k] + half) hi++;
+      rate[k] = lsSlope(ts, P, lo, hi);
+    }
+    // 4. pours (hysteresis), then edges, merging and filtering
+    const segs = [];
+    let on = false, above = -1, below = -1, startIdx = -1, lastEnd = 0;
+    for (let k = 0; k < n; k++) {
+      const r = rate[k];
+      if (!on) {
+        if (r >= K.onRateGPerS) {
+          if (above < 0) above = k;
+          if (t[k] - t[above] >= K.onHoldMs) {
+            let s0 = above; while (s0 > lastEnd && rate[s0 - 1] >= K.offRateGPerS) s0--;
+            on = true; startIdx = s0; below = -1;
+          }
+        } else above = -1;
+      } else if (r < K.offRateGPerS) {
+        if (below < 0) below = k;
+        if (t[k] - t[below] >= K.offHoldMs) { segs.push([startIdx, below, false]); lastEnd = below; on = false; above = -1; below = -1; }
+      } else below = -1;
+    }
+    if (on) segs.push([startIdx, below >= 0 ? below : n - 1, true]);
+    const edged = segs.map(([a, b, ongoing]) => {
+      let s0 = a; for (let k = a; k <= b; k++) if (P[k] - P[a] > K.edgeGrams) { s0 = Math.max(a, k - 1); break; }
+      let e0 = b; if (!ongoing) for (let k = b; k >= s0; k--) if (P[b] - P[k] > K.edgeGrams) { e0 = Math.min(b, k + 1); break; }
+      return [s0, e0, ongoing];
+    });
+    const merged = [];
+    for (const sg of edged) {
+      const last = merged[merged.length - 1];
+      if (last && t[sg[0]] - t[last[1]] < K.mergeGapMs) { last[1] = sg[1]; last[2] = sg[2]; } else merged.push(sg.slice());
+    }
+    for (const [a, b, ongoing] of merged) {
+      const grams = P[b] - P[a], ms = t[b] - t[a];
+      if (ongoing ? grams < 0.5 : (grams < K.minPourGrams || ms < K.minPourMs)) continue;
+      let peak = 0; for (let k = a; k <= b; k++) peak = Math.max(peak, rate[k]);
+      const mid = []; for (let k = a; k <= b; k++) if (ts[k] >= ts[a] + 0.5 && ts[k] <= ts[b] - 0.5) mid.push(rate[k]);
+      let steadiness = null;
+      if (mid.length >= 4) {
+        const mu = sum(mid) / mid.length;
+        if (mu > 0) steadiness = 100 * Math.sqrt(sum(mid.map((r) => (r - mu) * (r - mu))) / mid.length) / mu;
+      }
+      out.pours.push({ startAt: base + t[a], endAt: base + t[b], grams, seconds: ms / 1000, meanRate: ms > 0 ? grams * 1000 / ms : 0,
+        peakRate: peak, steadinessPercent: steadiness, ongoing });
+    }
+    // 5. summary, live state, series
+    const pouringSec = sum(out.pours.map((p) => p.seconds));
+    const poured = sum(out.pours.map((p) => p.grams));
+    const pauses = out.pours.slice(1).map((p, j) => (p.startAt - out.pours[j].endAt) / 1000);
+    out.summary = { pours: out.pours.length, pouredGrams: poured, waterInGrams: P[n - 1], pouringSec,
+      meanRate: pouringSec > 0 ? poured / pouringSec : null, peakRate: out.pours.length ? Math.max(...out.pours.map((p) => p.peakRate)) : null,
+      pausesSec: pauses, steps: out.steps.length, durationSec: ts[n - 1], samples: n };
+    let lo = n - 1; while (lo > 0 && ts[lo - 1] >= ts[n - 1] - 1) lo--;
+    const lastPour = out.pours[out.pours.length - 1];
+    out.live = { at: base + t[n - 1], reading: sm[n - 1][1], waterIn: P[n - 1], rate: lsSlope(ts, P, lo, n - 1),
+      pouring: !!(lastPour && lastPour.ongoing), settling: absorb[n - 1] };
+    const stride = Math.max(1, Math.ceil(n / K.maxSeriesPoints));
+    for (let k = 0; k < n; k += stride) out.series.push({ at: base + t[k], waterIn: P[k], rate: rate[k], reading: g[k] });
+    if ((n - 1) % stride !== 0) out.series.push({ at: base + t[n - 1], waterIn: P[n - 1], rate: rate[n - 1], reading: g[n - 1] });
+    out.pouredAt = (at) => {
+      const x = at - base;
+      if (!(x > t[0])) return P[0];
+      if (x >= t[n - 1]) return P[n - 1];
+      let a = 0, b = n - 1; while (b - a > 1) { const m = (a + b) >> 1; if (t[m] <= x) a = m; else b = m; }
+      return P[a] + (P[b] - P[a]) * (x - t[a]) / (t[b] - t[a]);
+    };
+    out.ok = true;
+    return out;
+  }
+
+  /** Detected pours against a percolation pour schedule (pulses on the brew clock). */
+  function pourVsPulses(an, { startAt, pulses }) {
+    if (!an || !an.ok || !isNum(startAt) || !pulses || !pulses.length) return null;
+    const [w0, w1] = POUR.planMatchWindowSec;
+    const first = an.pours.find((p) => p.startAt >= startAt + w0 * 1000);
+    const zeroAt = first ? Math.min(first.startAt, startAt) : startAt;
+    const baseline = an.pouredAt(zeroAt);
+    let from = 0;
+    const rows = pulses.map((pu, j) => {
+      const planned = startAt + pu.atSec * 1000;
+      let best = -1, bestD = Infinity;
+      for (let q = from; q < an.pours.length; q++) {
+        const d = (an.pours[q].startAt - planned) / 1000;
+        if (d < w0 || d > w1) continue;
+        if (Math.abs(d) < bestD) { bestD = Math.abs(d); best = q; }
+      }
+      if (best < 0) return { index: j, label: pu.label || null, plannedAtSec: pu.atSec, plannedToGrams: pu.toGrams, matched: false };
+      from = best + 1;
+      const p = an.pours[best];
+      return { index: j, label: pu.label || null, plannedAtSec: pu.atSec, plannedToGrams: pu.toGrams, matched: true,
+        actualAtSec: (p.startAt - startAt) / 1000, lateSec: (p.startAt - planned) / 1000, actualToGrams: an.pouredAt(p.endAt) - baseline,
+        grams: p.grams, meanRate: p.meanRate, ongoing: p.ongoing };
+    });
+    return { zeroAt, baseline, rows, unmatchedPours: an.pours.length - rows.filter((r) => r.matched).length };
+  }
+
+  /** Detected pours assigned to brew stages by time (immersion stages and percolation alike). */
+  function pourByStage(an, session) {
+    if (!an || !an.ok) return [];
+    const st = session.stages || [];
+    return st.map((x, i) => {
+      const e = x.events || {};
+      const prev = st[i - 1] && st[i - 1].events || {};
+      const next = st[i + 1] && st[i + 1].events || {};
+      const fromRaw = isNum(e.pourStartAt) ? e.pourStartAt : isNum(prev.flowStopAt) ? prev.flowStopAt : isNum(prev.valveOpenAt) ? prev.valveOpenAt : -Infinity;
+      const from = fromRaw - 3000;
+      const to = x.kind === 'percolation' ? (isNum(e.flowStopAt) ? e.flowStopAt : Infinity)
+        : isNum(e.valveOpenAt) ? e.valveOpenAt : isNum(e.flowStopAt) ? e.flowStopAt : isNum(next.pourStartAt) ? next.pourStartAt - 3000 : Infinity;
+      const ps = an.pours.filter((p) => { const m = (p.startAt + p.endAt) / 2; return m >= from && m <= to; });
+      const grams = sum(ps.map((p) => p.grams)), secs = sum(ps.map((p) => p.seconds));
+      return { stageId: x.id, label: x.label, kind: x.kind, targetGrams: x.waterTarget, pours: ps.length, grams,
+        meanRate: secs > 0 ? grams / secs : null, startAt: ps.length ? ps[0].startAt : null, endAt: ps.length ? ps[ps.length - 1].endAt : null };
+    });
+  }
+
   // ------------------------------------------------ experiment planning
   /** Reservation feasibility across several planned cups. */
   function checkReservations(available, requests) {
@@ -1694,6 +1912,7 @@
     canonicalJSON, sha256Hex, buildExport, validateImport, planMerge, migrateSession,
     sessionsToCSV, csvDictionary,
     crc16Modbus, crc16Cms, timemoreParser, timemoreWeight,
+    SCALE_DIVISORS, inferScaleDivisor, stableReading, POUR, pourAnalysis, pourVsPulses, pourByStage,
     R2, R2_COMMANDS, r2Frame, r2Parser, r2Session, refractometerSummary, refractometerRecord, extractionUncertainty, refractometerCheck
   };
 });

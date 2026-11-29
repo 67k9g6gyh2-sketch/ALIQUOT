@@ -6,7 +6,7 @@
   'use strict';
   const C = window.AliquotCore;
   const PROV = C.PROV;
-  const APP_VERSION = '1.5.0';
+  const APP_VERSION = '1.6.0';
   const root = document.getElementById('app');
   const announcer = document.getElementById('announce');
 
@@ -19,6 +19,7 @@
   const gramsOf = (rec) => (rec && typeof rec === 'object' ? rec.valueGrams : rec);
   const g1 = (x) => (isNum(x) ? x.toFixed(1) : '—');
   const g2 = (x) => (isNum(x) ? x.toFixed(2) : '—');
+  const sum = (a) => a.reduce((x, y) => x + y, 0);
   const pct = (x, d = 2) => (isNum(x) ? x.toFixed(d) + ' %' : '—');
   const mmss = (sec) => { if (!isNum(sec)) return '--:--'; const s = Math.max(0, Math.round(sec)); return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`; };
   const when = (t) => (isNum(t) ? new Date(t).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—');
@@ -214,16 +215,10 @@
     },
     async pourDone() {
       const s = active(); const st = curStage(s); unlockAudio();
-      await mutate(s, () => {
-        const t = now();
-        st.events.pourEndAt = t;
-        if (!isNum(s.brewStartAt)) s.brewStartAt = isNum(st.events.pourStartAt) ? st.events.pourStartAt : t;
-        if (st.kind === 'open') st.events.valveOpenAt = t;
-        logEvent(s, 'pour-end', st.id);
-        advanceIfComplete(s);
-      });
-      const tm = C.stageTiming(st, now(), s.brewStartAt);
-      if (tm.phase === 'hold') announce(`Pour ended. Holding ${Math.round(tm.holdRemainingSec)} seconds.`);
+      const an = scaleLive() && scaleVerified() ? liveAnalysis() : null;
+      const from = isNum(st.events.pourStartAt) ? st.events.pourStartAt : scale.armed ? scale.armed.at : null;
+      const water = an && isNum(from) ? stageWater(an, from, now()) : null;
+      await finishPour(s, st, now(), water > 0 ? water : null, null);
     },
     async valveOpen() {
       const s = active(); const st = curStage(s);
@@ -253,8 +248,12 @@
       const f = s.fractions.find((x) => x.id === d.frac);
       await mutate(s, () => {
         const prev = f.collected ? { valueGrams: f.collected.valueGrams, recordedAt: f.collected.recordedAt } : null;
-        f.collected = { valueGrams: v, recordedAt: now(), origin: 'manual', provenance: PROV.OBSERVED_MANUAL, deviceIdentifier: null,
-          sensorChannel: 'unknown', streamSequence: null, stabilityQuality: 'user-read', confirmationStatus: 'confirmed', correctedFrom: prev };
+        const c = scale.candidate;
+        const ble = !!(c && c.target === 'w-' + d.frac && c.grams === v && now() - c.at < 120000);
+        f.collected = ble ? { valueGrams: v, recordedAt: now(), origin: 'ble', provenance: PROV.OBSERVED_BLE, deviceIdentifier: c.device || null,
+          sensorChannel: 'weight', streamSequence: null, stabilityQuality: 'steady 1 s window (provisional)', confirmationStatus: 'confirmed', correctedFrom: prev }
+          : { valueGrams: v, recordedAt: now(), origin: 'manual', provenance: PROV.OBSERVED_MANUAL, deviceIdentifier: null,
+            sensorChannel: 'unknown', streamSequence: null, stabilityQuality: 'user-read', confirmationStatus: 'confirmed', correctedFrom: prev };
         logEvent(s, prev ? 'fraction-corrected' : 'fraction-saved', { id: f.id, grams: v, from: prev && prev.valueGrams });
         if (s.status === 'brewing') advanceIfComplete(s);
       });
@@ -344,7 +343,8 @@
         state.overpour = { i, available: st.available, reading, prev };
         render(); return;
       }
-      await logMixStep(s, cup, st, i, reading, actual);
+      const c = scale.candidate;
+      await logMixStep(s, cup, st, i, reading, actual, c && c.target === 'mix-reading' && c.grams === reading && now() - c.at < 120000 ? { provenance: PROV.OBSERVED_BLE } : {});
     },
     async allOf(d) {
       const s = active() || byId(state.journalId); const cup = cupOf(s);
@@ -745,12 +745,164 @@
     } catch (e) { trace.status = 'idle'; trace.error = /cancel/i.test(e.message) ? null : e.message; render(); }
   }
 
+  /*
+   * Live TIMEMORE scale (Web Bluetooth browsers such as Bluefy). Reads TIMEMORE's published open
+   * protocol (service FFF0, notify FFF1) and never writes to the scale. Raw counts become grams only
+   * after you check them against the scale's own display; two checks at least 10 g apart verify it.
+   * While a brew runs every reading is kept with the brew (scaleTrace), so pours can be detected,
+   * drawn and used by the percolation model.
+   */
+  const scale = { status: 'idle', device: null, key: null, name: '', parser: null, frames: 0, lastRaw: null, lastAt: null, overload: false,
+    error: null, services: [], recent: [], rec: null, lastFlush: 0, an: null, anLen: -1, anAt: 0, uiAt: 0, armed: null, candidate: null };
+  const scaleCal = () => (scale.key && (state.settings.scaleCal || {})[scale.key]) || null;
+  const scaleDivisor = () => { const c = scaleCal(); return c ? c.divisor : null; };
+  const scaleVerified = () => { const c = scaleCal(); return !!(c && c.confirmations.length >= 2 && Math.max(...c.confirmations) - Math.min(...c.confirmations) >= 10); };
+  const scaleLive = () => scale.status === 'connected' && isNum(scaleDivisor());
+  const scaleAuto = () => state.settings.scaleAuto !== false;
+  const scaleGrams = () => (scaleLive() && isNum(scale.lastRaw) ? scale.lastRaw / scaleDivisor() : null);
+  const scaleStable = () => C.stableReading(scale.recent, now());
+  async function scaleConnect() {
+    const req = navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: SCALE_SERVICES });
+    Object.assign(scale, { status: 'connecting', error: null }); render();
+    try {
+      const dev = await req;
+      Object.assign(scale, { device: dev, key: dev.id || dev.name || 'scale', name: dev.name || 'Scale', parser: C.timemoreParser(), frames: 0,
+        lastRaw: null, lastAt: null, recent: [], services: [] });
+      dev.addEventListener('gattserverdisconnected', () => { if (scale.device !== dev) return; flushTrace(true); scale.status = 'disconnected'; render(); });
+      const server = await dev.gatt.connect();
+      const services = await server.getPrimaryServices();
+      scale.services = services.map((x) => x.uuid);
+      const svc = services.find((x) => /^0000fff0/i.test(x.uuid));
+      const chars = svc ? await svc.getCharacteristics() : [];
+      const ch = chars.find((c) => /^0000fff1/i.test(c.uuid) && (c.properties.notify || c.properties.indicate));
+      if (!ch) { scale.status = 'no-protocol'; try { dev.gatt.disconnect(); } catch (e) { /* gone */ } render(); return; }
+      ch.addEventListener('characteristicvaluechanged', onScalePacket);
+      await ch.startNotifications();
+      scale.status = 'connected'; render();
+    } catch (e) { scale.status = 'idle'; scale.error = /cancel/i.test(e.message) ? null : e.message; render(); }
+  }
+  function onScalePacket(ev) {
+    const v = ev.target.value; const bytes = new Uint8Array(v.buffer.slice(v.byteOffset, v.byteOffset + v.byteLength));
+    const t = now(); const first = !isNum(scale.lastRaw);
+    for (const f of scale.parser.push(bytes)) {
+      scale.frames++;
+      const w = C.timemoreWeight(f); if (!w) continue;
+      scale.lastRaw = w.weightRaw; scale.lastAt = t; scale.overload = !!w.overload;
+      const d = scaleDivisor(); if (!isNum(d)) continue;
+      const g = w.weightRaw / d;
+      scale.recent.push([t, g]); while (scale.recent.length && scale.recent[0][0] < t - 3000) scale.recent.shift();
+      recordSample(t, g);
+    }
+    if (first && isNum(scale.lastRaw)) render();
+    scaleTick();
+  }
+  function recordSample(t, g) {
+    const s = active();
+    if (!s || s.status !== 'brewing') { if (scale.rec) finishTrace(); return; }
+    if (!scale.rec || scale.rec.sessionId !== s.id) startTrace(s);
+    const r = scale.rec; const tMs = Math.round(t - r.startedAt);
+    const last = r.samples[r.samples.length - 1];
+    if ((last && tMs <= last[0]) || r.samples.length >= 12000) return;     // 12,000 readings ≈ 20 min at 10 Hz
+    r.samples.push([tMs, Math.round(g * 100) / 100]);
+  }
+  function startTrace(s) {
+    const old = s.scaleTrace;
+    scale.rec = old && Array.isArray(old.samples) ? { sessionId: s.id, startedAt: old.startedAt, samples: old.samples.slice() }
+      : { sessionId: s.id, startedAt: Math.round(now()), samples: [] };
+    scale.an = null; scale.anLen = -1;
+  }
+  async function flushTrace(force) {
+    const r = scale.rec; if (!r || !r.samples.length) return;
+    if (!force && now() - scale.lastFlush < 3000) return;
+    const s = byId(r.sessionId); if (!s) { scale.rec = null; return; }
+    scale.lastFlush = now();
+    s.scaleTrace = { startedAt: r.startedAt, source: 'ble', device: scale.name || null, protocol: 'timemore-open', divisor: scaleDivisor(),
+      verified: scaleVerified(), samples: r.samples.slice() };
+    await save(s);
+  }
+  function finishTrace() { flushTrace(true); scale.rec = null; scale.armed = null; scale.an = null; }
+  function liveAnalysis() {
+    const r = scale.rec; if (!r || r.samples.length < 5) return null;
+    if (scale.an && (scale.anLen === r.samples.length || now() - scale.anAt < 250)) return scale.an;
+    scale.an = C.pourAnalysis({ startedAt: r.startedAt, samples: r.samples }); scale.anLen = r.samples.length; scale.anAt = now();
+    return scale.an;
+  }
+  /** Grams poured in pours that began after `from` (1 s grace) and by `to`. */
+  const stageWater = (an, from, to) => sum(an.pours.filter((p) => p.startAt >= from - 1000 && p.startAt <= to).map((p) => p.grams));
+  function scaleWaterRecord(g) {
+    return { valueGrams: Math.round(g * 10) / 10, provenance: PROV.OBSERVED_BLE, origin: 'ble', recordedAt: now(), deviceIdentifier: scale.name || null,
+      sensorChannel: 'pour-trace', stabilityQuality: 'sum of detected pours', confirmationStatus: 'auto-detected' };
+  }
+  function scaleTick() {
+    const t = now(); if (t - scale.uiAt < 200) return; scale.uiAt = t;
+    flushTrace(false);
+    const an = liveAnalysis();
+    const s = active();
+    if (an && s && s.status === 'brewing') autoDetect(s, an);
+    paintScale(an);
+  }
+  /** Pour start and end from the scale, so the clock and the hold timer start without a tap. */
+  function autoDetect(s, an) {
+    const st = curStage(s); if (!st) return;
+    const key = `${s.id}:${st.id}`;
+    if (!scale.armed || scale.armed.key !== key) scale.armed = { key, at: now() - 1500 };
+    if (!scaleAuto() || !scaleVerified()) return;
+    const e = st.events;
+    const tm = C.stageTiming(st, now(), s.brewStartAt);
+    if (tm.phase !== 'pour') return;
+    const mine = an.pours.filter((p) => p.startAt >= scale.armed.at);
+    if (!mine.length) return;
+    if (!isNum(e.pourStartAt)) {
+      const p = mine[0];
+      mutate(s, () => { e.pourStartAt = p.startAt; if (!isNum(s.brewStartAt)) s.brewStartAt = p.startAt; logEvent(s, 'pour-start', st.id); logEvent(s, 'scale-auto', 'pour-start'); });
+      announce(st.kind === 'percolation' ? 'Pour detected. Clock started.' : 'Pour detected.');
+      toast(st.kind === 'percolation' ? 'Pour detected — clock started' : 'Pour start detected by the scale');
+      return;
+    }
+    const last = an.pours[an.pours.length - 1];
+    if (!last || last.ongoing || last.endAt < e.pourStartAt || now() - last.endAt < 2000) return;
+    if (st.kind === 'percolation' && percState(st, (now() - e.pourStartAt) / 1000).next) return;
+    const water = stageWater(an, e.pourStartAt, last.endAt);
+    if (water < 0.9 * st.waterTarget) return;
+    finishPour(s, st, last.endAt, water, 'scale');
+  }
+  async function finishPour(s, st, at, water, source) {
+    await mutate(s, () => {
+      st.events.pourEndAt = at;
+      if (!isNum(s.brewStartAt)) s.brewStartAt = isNum(st.events.pourStartAt) ? st.events.pourStartAt : at;
+      if (st.kind === 'open') st.events.valveOpenAt = at;
+      if (isNum(water) && water > 0 && !(st.water && st.water.provenance === PROV.OBSERVED_MANUAL)) st.water = scaleWaterRecord(water);
+      logEvent(s, 'pour-end', st.id); if (source) logEvent(s, 'scale-auto', 'pour-end');
+      advanceIfComplete(s);
+    });
+    const tm = C.stageTiming(st, now(), s.brewStartAt);
+    if (source) { beep(); toast(`Pour end detected: ${g1(water)} g. Tap Undo if you were still pouring.`); }
+    if (tm.phase === 'hold') announce(`Pour ended${source ? ` at ${Math.round(water)} grams` : ''}. Holding ${Math.round(tm.holdRemainingSec)} seconds.`);
+    else if (source) announce(`Pour end detected: ${Math.round(water)} grams.`);
+  }
+  function paintScale(an) {
+    const g = scaleGrams();
+    const txt = isNum(g) ? `${g1(g)} g` : isNum(scale.lastRaw) ? String(scale.lastRaw) : '—';
+    root.querySelectorAll('[data-tick="scale-g"]').forEach((el) => { el.textContent = txt; });
+    const stab = scaleStable(); const ok = scaleVerified() && stab.state === 'stable';
+    root.querySelectorAll('[data-scale-fill]').forEach((el) => {
+      el.disabled = !ok; el.textContent = ok ? `Use scale: ${g1(stab.grams)} g` : scaleVerified() ? 'Scale settling…' : 'Check the scale first';
+    });
+    const panel = root.querySelector('[data-tick="pourlive"]');
+    const s = active();
+    if (panel && s && s.status === 'brewing') panel.innerHTML = pourLiveInner(s, an);
+    const row = root.querySelector('[data-tick="pourrow"]');
+    if (row && s && s.status === 'brewing') row.innerHTML = pourRow(s, an);
+  }
+
   // ============================================================== views
   function header() {
     return `<header class="top">
       <div class="wordmark" aria-label="ALIQUOT Coffee Lab"><svg class="mark" viewBox="0 0 26 22" aria-hidden="true"><rect class="fe" x="1" y="7" width="6" height="14" rx="1.5"/><rect class="fm" x="10" y="2" width="6" height="19" rx="1.5"/><rect class="fl" x="19" y="11.5" width="6" height="9.5" rx="1.5"/></svg><span>Aliquot</span></div>
       <div class="spacer"></div>
-      <button class="pill" data-act="scale" aria-label="Scale connection: Manual. Tap for details."><span class="dot" aria-hidden="true"></span>Manual<span class="pfx"> scale</span></button>
+      ${scale.status === 'connected'
+        ? `<button class="pill live" data-act="scale" aria-label="Scale connected. Tap for details."><span class="dot on" aria-hidden="true"></span><span data-tick="scale-g">${isNum(scaleGrams()) ? `${g1(scaleGrams())} g` : 'Check scale'}</span></button>`
+        : '<button class="pill" data-act="scale" aria-label="Scale connection: Manual. Tap for details."><span class="dot" aria-hidden="true"></span>Manual<span class="pfx"> scale</span></button>'}
       <button class="pill" data-act="open" aria-label="Explore: fraction data, charts, research">Explore</button>
     </header>`;
   }
@@ -849,7 +1001,7 @@
         ${r2Device() ? '<p class="small muted">After the brew, Mix offers R2 readings for each fraction and for the cup.</p>' : ''}
         <datalist id="waters">${state.settings.waters.map((w) => `<option value="${esc(w.name)}">`).join('')}</datalist>
       </div></details>
-      <p class="small muted">Holds are timed from the end of each pour. Every weight is what you read on the scale; the app never fills one in for you.</p>`;
+      <p class="small muted">${scaleLive() ? `Scale connected: ${scaleAuto() && scaleVerified() ? 'the clock starts and each pour ends when the scale sees it, and ' : ''}every pour is drawn${scaleVerified() ? '; steady weights can be taken from it' : ''}. You can always type weights instead.` : 'Holds are timed from the end of each pour. Every weight is what you read on the scale; the app never fills one in for you.'}</p>`;
   }
   function lastBrewCard() {
     const last = [...state.sessions].filter((x) => x.cups.some((c) => c.blendedAt)).sort((a, b) => b.createdAt - a.createdAt)[0];
@@ -891,7 +1043,8 @@
     } else if (tm.phase === 'pour') {
       phase = 'perc-pour';
       body = `<div class="clock" data-tick="clock">${mmss(tm.elapsedSec)}</div>
-        <p class="phase">${ps.next ? `Next at <b>${clockText(ps.next.atSec)}</b>: ${esc(pulseText(ps.next, ps.pulses[ps.due - 1] ? ps.pulses[ps.due - 1].toGrams : 0))}` : 'All water is in. Tap when the last pour ends.'}</p>
+        <p class="phase">${ps.next ? `Next at <b>${clockText(ps.next.atSec)}</b>: ${esc(pulseText(ps.next, ps.pulses[ps.due - 1] ? ps.pulses[ps.due - 1].toGrams : 0))}` : scaleLive() && scaleAuto() && scaleVerified() ? 'All pours are due. The scale ends the pour when the flow stops.' : 'All water is in. Tap when the last pour ends.'}</p>
+        ${pourRowSlot(s)}
         <ol class="pulses">${sched}</ol>
         <p class="collect"><span class="sw" style="background:${col}" aria-hidden="true"></span>Collecting <b>${esc(fracName(fracs[k].label))}</b>.</p>
         ${switchBtn}
@@ -908,15 +1061,16 @@
       body = `<p class="phase">The brew took ${clockText(tm.brewSec)}; the drawdown after the last pour took ${Math.round(tm.drawdownSec)} s.</p>
         ${fracs.map((f) => `<div class="weigh"><label class="field"><span>Weigh ${esc(fracName(f.label))} in its tared vessel</span>
           <div class="row"><input id="w-${esc(f.id)}" class="bignum grow" inputmode="decimal" placeholder="0.0" value="${f.collected ? f.collected.valueGrams : ''}" aria-label="${esc(f.label)} grams"><span class="unit">g</span></div></label>
-          <button class="btn primary block" data-act="saveFraction" data-frac="${esc(f.id)}">${f.collected ? 'Update' : 'Save'} ${esc(f.id)} weight</button></div>`).join('')}`;
+          ${scaleFill('w-' + f.id)}<button class="btn primary block" data-act="saveFraction" data-frac="${esc(f.id)}">${f.collected ? 'Update' : 'Save'} ${esc(f.id)} weight</button></div>`).join('')}`;
     }
     return `
       ${rack(s, 'brew')}
       <div class="stagehead"><h1><span class="sw" style="background:${col}" aria-hidden="true"></span>${esc(st.label)}</h1><span class="count">${esc(s.recipe.name.split(' ')[0])}, no valve</span></div>
       <section class="now" data-phase="${phase}" style="--frac:${col}">${body}</section>
+      ${phase !== 'weigh' ? pourLivePanel(s) : ''}
       ${hints && phase !== 'weigh' ? `<p class="next">Switch vessels by time: ${(st.switchAtSec || []).map((t, j) => `${esc(fracs[j + 1].id)} at ${clockText(t)}`).join(', ')}. The model uses the times you actually tap.</p>` : ''}
       <div class="row tools"><button class="btn small ghost" data-act="undo">Undo</button><button class="btn small ghost" data-act="pause">Save &amp; leave</button><span class="grow"></span><button class="btn small ghost danger" data-act="discard">Discard</button></div>
-      <details class="sec"><summary>Water actually poured <span class="small muted">${st.water ? 'entered' : `using the ${st.waterTarget} g target`}</span></summary><div class="body">
+      <details class="sec"><summary>Water actually poured <span class="small muted">${st.water ? (st.water.provenance === PROV.OBSERVED_BLE ? `${g1(st.water.valueGrams)} g from the scale` : 'entered') : `using the ${st.waterTarget} g target`}</span></summary><div class="body">
         <label class="field"><span>Total grams poured. Leave blank to keep the ${st.waterTarget} g recipe target.</span>
         <input inputmode="decimal" data-field="water" data-stage="${esc(st.id)}" value="${st.water ? st.water.valueGrams : ''}" placeholder="${st.waterTarget}"></label>
       </div></details>
@@ -936,6 +1090,7 @@
       body = `
         ${isNum(st.events.pourStartAt) ? `<div class="clock small-clock" data-tick="clock">${mmss((now() - st.events.pourStartAt) / 1000)}</div>` : ''}
         <p class="phase">${st.kind === 'closed' ? 'Valve closed. ' : 'Valve open. '}Tare, then pour ${st.waterTarget} g.</p>
+        ${pourRowSlot(s)}
         ${needStart ? `<button class="btn primary giant" data-act="pourStart">Start pouring</button>` :
           `<button class="btn primary giant" data-act="pourDone">I finished pouring</button>
            ${isNum(st.events.pourStartAt) ? '' : `<button class="btn ghost block small" data-act="pourStart">Tap when you start pouring (optional)</button>`}`}`;
@@ -962,7 +1117,7 @@
       body = `<p class="phase">Drawdown took ${Math.round(tm.drawdownSec)} s; the hold was ${Math.round(tm.actualHoldSec)} s.</p>
         ${fracs.map((f) => `<div class="weigh"><label class="field"><span>Weigh ${esc(fracName(f.label))} in its tared vessel</span>
           <div class="row"><input id="w-${esc(f.id)}" class="bignum grow" inputmode="decimal" placeholder="0.0" value="${f.collected ? f.collected.valueGrams : ''}" aria-label="${esc(f.label)} grams"><span class="unit">g</span></div></label>
-          <button class="btn primary block" data-act="saveFraction" data-frac="${esc(f.id)}">${f.collected ? 'Update' : 'Save'} ${esc(f.id)} weight</button></div>`).join('')}`;
+          ${scaleFill('w-' + f.id)}<button class="btn primary block" data-act="saveFraction" data-frac="${esc(f.id)}">${f.collected ? 'Update' : 'Save'} ${esc(f.id)} weight</button></div>`).join('')}`;
     }
     return `
       ${rack(s, 'brew')}
@@ -972,9 +1127,10 @@
         ${phase === 'pour' && kettle ? `<p class="kettle">${kettle}</p>` : ''}
         ${body}
       </section>
+      ${phase !== 'weigh' ? pourLivePanel(s) : ''}
       <p class="next">Next: ${nextSt ? `${nextSt.kind === 'closed' ? 'close the valve, then ' : ''}add ${nextSt.waterTarget} g for ${esc(nextSt.label)}` : 'mix the cup'}.</p>
       <div class="row tools"><button class="btn small ghost" data-act="undo">Undo</button><button class="btn small ghost" data-act="pause">Save &amp; leave</button><span class="grow"></span><button class="btn small ghost danger" data-act="discard">Discard</button></div>
-      <details class="sec"><summary>Water actually added <span class="small muted">${st.water ? 'entered' : `using the ${st.waterTarget} g target`}</span></summary><div class="body">
+      <details class="sec"><summary>Water actually added <span class="small muted">${st.water ? (st.water.provenance === PROV.OBSERVED_BLE ? `${g1(st.water.valueGrams)} g from the scale` : 'entered') : `using the ${st.waterTarget} g target`}</span></summary><div class="body">
         <label class="field"><span>Grams added in ${esc(st.label)}. Leave blank to keep the ${st.waterTarget} g recipe target.</span>
         <input inputmode="decimal" data-field="water" data-stage="${esc(st.id)}" value="${st.water ? st.water.valueGrams : ''}" placeholder="${st.waterTarget}"></label>
       </div></details>
@@ -1034,6 +1190,7 @@
         <span class="lab sub">This pour</span><span class="val pour">${g1(st.target)} g</span></div>
         ${st.kind === 'fraction' && st.ref === 'E' && st.target > 0 ? '<p class="small muted">E is the most concentrated part. Pour slowly near the end.</p>' : ''}
         <label class="field"><span>The scale now reads</span><div class="row"><input id="mix-reading" class="bignum grow" inputmode="decimal" value="${g1(target)}" aria-label="Scale reading after this pour, grams"><span class="unit">g</span></div></label>
+        ${scaleFill('mix-reading')}
         <button class="btn primary giant" data-act="record" data-i="${cur}">Record</button>
       </div>`;
     } else {
@@ -1051,7 +1208,7 @@
         ${(() => { const e = C.modelCupEstimate(s, C.cupInputFromSession(s, cup.id)); const m = ev.measuredCup || (ev.mode === 'measured' && ev.strength);
           return e.ok ? `<p class="teaser"><span class="tag model">theoretical</span> ${m ? 'The model estimated' : ''} ≈ <b>${r2(e.central.cupTdsPercent)} % TDS</b> at <b>${r1(e.central.servedYieldPercent)} %</b> extraction. The chart and expected taste are below.</p>` : ''; })()}
         <div class="row"><button class="btn primary grow" data-act="toTaste">Taste</button><button class="btn small ghost" data-act="restart">Restart mix</button></div>
-      </div>${positionCard(s, cup, C.cupInputFromSession(s, cup.id))}`;
+      </div>${positionCard(s, cup, C.cupInputFromSession(s, cup.id))}${pourCard(s)}`;
     }
     return `<h1>Mix</h1>${cupSel}${rack(s, 'mix', cup)}${r2Card}${current}
       <div class="card"><h3 style="margin-top:0">Pour order</h3>${steps.map((x, k) => `<div class="mixstep ${x.done ? 'done' : k === cur ? 'now' : ''}">
@@ -1227,6 +1384,7 @@
         <dt>Cup mass (logged)</dt><dd>${g1(ev.masses.modelMass)} g</dd>${ev.masses.measuredFinalMass !== null ? `<dt>Weighed</dt><dd>${g1(ev.masses.measuredFinalMass)} g · ${esc(ev.masses.finalMassStatus)}</dd>` : ''}
         <dt>Measured strength</dt><dd>${ev.measuredCup ? `${ev.measuredCup.cupTdsPercent.toFixed(2)} % ${provTag(PROV.MEASURED_TDS)}` : ev.strength && ev.mode === 'measured' ? `${pct(ev.strength.cupTdsPercent, 3)} ${provTag(ev.strength.provenance)}` : 'unknown'}</dd>
         ${c.measuredCupTds && c.measuredCupTds.reading ? `<dt>Cup reading</dt><dd class="txt">${readingText(c.measuredCupTds)}</dd>` : ''}</dl></div>`).join('')}
+      ${pourCard(s)}
       ${s.cups.filter((c) => c.blendedAt).map((c) => positionCard(s, c, C.cupInputFromSession(s, c.id))).join('')}
       <div class="card"><h3 style="margin-top:0">Tasting</h3>${s.tastings.length ? s.tastings.map((t) => `<div class="tasting"><p><b>${t.fractionId ? 'Fraction ' + esc(t.fractionId) : esc((s.cups.find((c) => c.id === t.cupId) || {}).label || '')}${t.round ? ` at ~${t.round} °C` : ''}</b>${isNum(t.measuredTempC) ? ` <span class="muted">(measured ${t.measuredTempC} °C)</span>` : ''}<span class="like">${isNum(t.liking) ? `♥ ${t.liking}` : ''}</span></p>
           <p class="small muted">${ATTRS.map(([a, l]) => isNum(t.intensity[a]) ? `${l.split(' ')[0].toLowerCase()} ${t.intensity[a]}` : '').filter(Boolean).join(', ')}${t.descriptors.length ? `. ${esc(t.descriptors.join(', '))}` : ''}</p></div>`).join('') : '<p class="muted small">None recorded.</p>'}
@@ -1269,6 +1427,161 @@
       ${points.map((p) => `<circle class="${p.kind === 'scenario' ? 'pt-scn' : 'pt-meas'}" cx="${X(p.x)}" cy="${Y(p.y)}" r="${p.r || 5}"><title>${esc(p.label)}</title></circle>`).join('')}
       <text x="${(W + L) / 2}" y="${H - 4}" text-anchor="middle">${esc(xLabel)}</text>
       <text x="9" y="${(H - B) / 2}" text-anchor="middle" transform="rotate(-90 9 ${(H - B) / 2})">${esc(yLabel)}</text></svg>`;
+  }
+  // ---- how you poured (scale trace)
+  const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+  const pourMemo = new Map();
+  function pourOf(s) {
+    const tr = s.scaleTrace; if (!tr || !Array.isArray(tr.samples)) return null;
+    if (scale.rec && scale.rec.sessionId === s.id && scale.an) return scale.an;
+    const key = `${tr.startedAt}:${tr.samples.length}`;
+    const hit = pourMemo.get(s.id); if (hit && hit.key === key) return hit.an;
+    const an = C.pourAnalysis(tr); pourMemo.set(s.id, { key, an }); return an;
+  }
+  /** Time zero, baseline, recipe plan, vessel bands and marks for the pour chart. */
+  function pourChartOpts(s, an, live) {
+    const st0 = s.stages[0];
+    const perc = s.stages.length === 1 && st0.kind === 'percolation';
+    const zeroAt = isNum(s.brewStartAt) ? s.brewStartAt : an.pours.length ? an.pours[0].startAt : an.live.at;
+    const baseline = an.pouredAt(zeroAt - 500);
+    const plan = []; let planEnd = 0; const rate = C.MODEL.percolation.pourRateGPerS;
+    if (perc && st0.pulses) {
+      const off = ((isNum(st0.events.pourStartAt) ? st0.events.pourStartAt : zeroAt) - zeroAt) / 1000;
+      let prev = 0; plan.push([off, 0]);
+      for (const pu of st0.pulses) { const x0 = off + pu.atSec; plan.push([x0, prev], [x0 + (pu.toGrams - prev) / rate, pu.toGrams]); prev = pu.toGrams; }
+      planEnd = plan[plan.length - 1][0] + 20; plan.push([Math.max(planEnd, (st0.switchAtSec || [0]).slice(-1)[0] + 50), prev]);
+    } else {
+      let cum = 0; plan.push([0, 0]);
+      for (const st of s.stages) {
+        if (!isNum(st.events.pourStartAt) && !isNum(st.events.pourEndAt)) break;
+        const x0 = ((isNum(st.events.pourStartAt) ? st.events.pourStartAt : st.events.pourEndAt) - zeroAt) / 1000;
+        plan.push([x0, cum], [x0 + st.waterTarget / rate, cum + st.waterTarget]); cum += st.waterTarget; planEnd = x0 + st.waterTarget / rate + 20;
+      }
+    }
+    const lastEv = Math.max(...s.stages.map((st) => Math.max(...[st.events.flowStopAt, st.events.valveOpenAt, st.events.pourEndAt].filter(isNum), -Infinity)));
+    const lastPour = an.pours.length ? an.pours[an.pours.length - 1].endAt : zeroAt;
+    const endAt = live ? Math.max(now() + 10000, zeroAt + planEnd * 1000) : Math.max(isFinite(lastEv) ? lastEv : lastPour + 15000, lastPour + 5000) + 5000;
+    if (plan.length) plan.push([(endAt - zeroAt) / 1000, plan[plan.length - 1][1]]);
+    const bands = [];
+    if (perc) {
+      const fr = stageFractions(s, st0); const sw = st0.vesselSwitches || [];
+      const start = isNum(st0.events.pourStartAt) ? st0.events.pourStartAt : null;
+      if (start) {
+        const stop = isNum(st0.events.flowStopAt) ? st0.events.flowStopAt : live ? now() : endAt;
+        const edges = [start, ...sw.slice(0, fr.length - 1), stop];
+        for (let i = 0; i + 1 < edges.length; i++) bands.push({ from: edges[i], to: edges[i + 1], color: fracColor(s, fr[i].id), label: fr[i].id });
+      }
+    } else {
+      for (const st of s.stages) {
+        const fr = stageFractions(s, st); const a = isNum(st.events.pourStartAt) ? st.events.pourStartAt : st.events.pourEndAt;
+        if (!isNum(a) || !fr.length) continue;
+        const b = isNum(st.events.flowStopAt) ? st.events.flowStopAt : live ? now() : endAt;
+        bands.push({ from: a, to: b, color: fracColor(s, fr[0].id), label: st.id });
+      }
+    }
+    return { zeroAt, endAt, baseline, plan, bands, live };
+  }
+  function pourChart(an, o) {
+    const W = 340, L = 38, R = 10, T = 14, H1 = 120, GAP = 12, H2 = 40, B = 22;
+    const top2 = T + H1 + GAP, H = top2 + H2 + B + 4;
+    const xs = (at) => (at - o.zeroAt) / 1000;
+    const pts = an.series.filter((p) => p.at >= o.zeroAt - 1000 && p.at <= o.endAt);
+    const xMax0 = Math.max(30, xs(o.endAt));
+    const xStep = xMax0 > 240 ? 60 : xMax0 > 90 ? 30 : 15;
+    const xMax = Math.ceil(xMax0 / xStep) * xStep;
+    const ys = pts.map((p) => p.waterIn - o.baseline);
+    const yTop0 = Math.max(20, ...ys, ...o.plan.map((q) => q[1]));
+    const yStep = yTop0 > 160 ? 50 : yTop0 > 60 ? 25 : 10;
+    const yMax = Math.ceil(yTop0 * 1.04 / yStep) * yStep;
+    const rMax = Math.max(6, Math.ceil(Math.max(0, ...pts.map((p) => p.rate)) / 2) * 2);
+    const X = (x) => (L + (Math.max(0, Math.min(xMax, x)) / xMax) * (W - L - R)).toFixed(1);
+    const Y = (y) => (T + H1 - (Math.max(0, Math.min(yMax, y)) / yMax) * H1).toFixed(1);
+    const Yr = (r) => (top2 + H2 - (Math.max(0, Math.min(rMax, r)) / rMax) * H2).toFixed(1);
+    let gx = ''; for (let x = 0; x <= xMax + 1e-9; x += xStep) gx += `<line class="grid" x1="${X(x)}" x2="${X(x)}" y1="${T}" y2="${T + H1}"/><line class="grid" x1="${X(x)}" x2="${X(x)}" y1="${top2}" y2="${top2 + H2}"/><text x="${X(x)}" y="${top2 + H2 + 15}" text-anchor="middle">${clockText(x)}</text>`;
+    let gy = ''; for (let y = 0; y <= yMax + 1e-9; y += yStep) gy += `<line class="grid" x1="${L}" x2="${W - R}" y1="${Y(y)}" y2="${Y(y)}"/><text x="${L - 4}" y="${+Y(y) + 3}" text-anchor="end">${y}</text>`;
+    const bands = o.bands.map((b) => { const x0 = +X(xs(b.from)), x1 = +X(xs(b.to)); return x1 - x0 < 1 ? '' : `<rect class="pc-band" x="${x0}" y="${T}" width="${(x1 - x0).toFixed(1)}" height="${H1}" style="fill:${b.color}"/><text class="pc-bl" x="${(x0 + 4).toFixed(1)}" y="${T + 11}">${esc(b.label)}</text>`; }).join('');
+    const plan = o.plan.length > 1 ? `<polyline class="pc-plan" points="${o.plan.map(([x, y]) => `${X(x)},${Y(y)}`).join(' ')}"><title>Recipe schedule at ${C.MODEL.percolation.pourRateGPerS} g/s</title></polyline>` : '';
+    const water = pts.length > 1 ? `<polyline class="pc-water" points="${pts.map((p) => `${X(xs(p.at))},${Y(p.waterIn - o.baseline)}`).join(' ')}"><title>Water in, from the scale</title></polyline>` : '';
+    const area = pts.length > 1 ? `<path class="pc-rate" d="M${X(xs(pts[0].at))},${Yr(0)} ${pts.map((p) => `L${X(xs(p.at))},${Yr(p.rate)}`).join(' ')} L${X(xs(pts[pts.length - 1].at))},${Yr(0)} Z"><title>Flow rate (g/s)</title></path>` : '';
+    const bars = an.pours.filter((p) => p.endAt >= o.zeroAt - 1000 && p.startAt <= o.endAt).map((p) => `<rect class="pc-pour" x="${X(xs(p.startAt))}" y="${top2 + H2 + 1}" width="${Math.max(1.5, +X(xs(p.endAt)) - +X(xs(p.startAt))).toFixed(1)}" height="3"><title>Pour: ${g1(p.grams)} g at ${p.meanRate.toFixed(1)} g/s</title></rect>`).join('');
+    const steps = an.steps.filter((x) => x.at >= o.zeroAt && x.at <= o.endAt).map((x) => `<g class="pc-step"><line x1="${X(xs(x.at))}" x2="${X(xs(x.at))}" y1="${T - 4}" y2="${T + H1}"/><title>${x.kind === 'tare' ? 'Tare' : x.kind === 'lifted' ? 'Vessel lifted' : 'Vessel set down'} (${x.delta > 0 ? '+' : ''}${g1(x.delta)} g on the display) — left out of the water count</title></g>`).join('');
+    const lastP = pts[pts.length - 1];
+    const dot = o.live && lastP ? `<circle class="pc-now" cx="${X(xs(lastP.at))}" cy="${Y(lastP.waterIn - o.baseline)}" r="3.5"/>` : '';
+    return `<svg class="chart pourchart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Water poured and flow rate against time from first water">
+      ${bands}${gx}${gy}
+      <line class="axis" x1="${L}" y1="${T + H1}" x2="${W - R}" y2="${T + H1}"/><line class="axis" x1="${L}" y1="${T}" x2="${L}" y2="${T + H1}"/>
+      <line class="axis" x1="${L}" y1="${top2 + H2}" x2="${W - R}" y2="${top2 + H2}"/>
+      <text x="${L - 4}" y="${top2 + 8}" text-anchor="end">${rMax}</text><text x="${L - 4}" y="${top2 + H2}" text-anchor="end">0</text>
+      <text x="${L - 4}" y="${top2 + H2 / 2 + 3}" text-anchor="end">g/s</text>
+      ${plan}${water}${area}${bars}${steps}${dot}
+      <text x="9" y="${T + H1 / 2}" text-anchor="middle" transform="rotate(-90 9 ${T + H1 / 2})">water in (g)</text></svg>`;
+  }
+  const pourLegend = '<p class="pc-legend small muted"><span class="k water"></span>water in, from the scale <span class="k plan"></span>recipe schedule <span class="k pour"></span>pour detected</p>';
+  /** One line for the brew card: water in, pouring or not, grams to the current target. */
+  function pourRow(s, an) {
+    const st = curStage(s); if (!st) return '';
+    if (!an || !an.ok) return '<div class="pl-row"><span class="pl-r">Scale ready — start pouring</span></div>';
+    const e = st.events; const lv = an.live;
+    const from = isNum(e.pourStartAt) ? e.pourStartAt : scale.armed ? scale.armed.at : lv.at;
+    const inStage = stageWater(an, from, now());
+    let target = `${g1(inStage)} of ${st.waterTarget} g`;
+    if (st.kind === 'percolation' && isNum(e.pourStartAt) && st.pulses) {
+      const ps = percState(st, (now() - e.pourStartAt) / 1000);
+      const goal = ps.pulses[Math.max(0, ps.due - 1)].toGrams;
+      target = inStage < goal - 0.5 ? `${g1(goal - inStage)} g to ${goal} g` : `at ${goal} g`;
+    }
+    const rate = lv.settling ? 'Scale settling' : lv.pouring ? `Pouring ${Math.max(0, lv.rate).toFixed(1)} g/s` : 'Not pouring';
+    return `<div class="pl-row"><span class="pl-w"><b>${g1(inStage)}</b> g in</span><span class="pl-r${lv.pouring ? ' on' : ''}">${rate}</span><span class="pl-t">${target}</span></div>`;
+  }
+  function pourLiveInner(s, an) {
+    if (!an || !an.ok) return '<p class="small muted">Scale connected. Pour and the graph starts here.</p>';
+    return pourChart(an, pourChartOpts(s, an, true));
+  }
+  const pourRowSlot = (s) => (scaleLive() && s.status === 'brewing' ? `<div class="pl-inline" data-tick="pourrow">${pourRow(s, liveAnalysis())}</div>` : '');
+  /** "Use scale: 49.6 g" next to a grams field, once the scale is checked and steady (kept current by paintScale). */
+  function scaleFill(target) {
+    if (!scaleLive()) return '';
+    const st = scaleStable(); const ok = scaleVerified() && st.state === 'stable';
+    return `<button class="btn small block scalefill" data-act="useScale" data-target="${esc(target)}" data-scale-fill ${ok ? '' : 'disabled'}>${ok ? `Use scale: ${g1(st.grams)} g` : scaleVerified() ? 'Scale settling…' : 'Check the scale first'}</button>`;
+  }
+  function pourLivePanel(s) {
+    if (!scaleLive() || s.status !== 'brewing') return '';
+    return `<section class="pourlive" aria-label="Live pour from the scale"><div data-tick="pourlive">${pourLiveInner(s, liveAnalysis())}</div>${pourLegend}</section>`;
+  }
+  function pourCard(s) {
+    if (!s.scaleTrace) return '';
+    const an = pourOf(s);
+    if (!an || !an.ok || !an.pours.length) return '<div class="card"><h3 style="margin-top:0">How you poured</h3><p class="small muted">The scale was connected, but no pour shows in its readings.</p></div>';
+    const o = pourChartOpts(s, an, false);
+    const st0 = s.stages[0];
+    let rows = '';
+    if (s.stages.length === 1 && st0.kind === 'percolation' && st0.pulses && isNum(st0.events.pourStartAt)) {
+      const vs = C.pourVsPulses(an, { startAt: st0.events.pourStartAt, pulses: st0.pulses });
+      rows = vs.rows.map((r, j) => {
+        const plan = `<b>${clockText(r.plannedAtSec)}</b> ${esc(r.label || (j ? 'Pour' : 'Bloom'))} to ${r.plannedToGrams} g`;
+        if (!r.matched) return `<li>${plan}<span class="pv miss">no matching pour</span></li>`;
+        const late = Math.abs(r.lateSec) >= 2 ? `${Math.round(Math.abs(r.lateSec))} s ${r.lateSec > 0 ? 'late' : 'early'}` : 'on time';
+        const off = r.actualToGrams - r.plannedToGrams;
+        return `<li>${plan}<span class="pv">reached ${g1(r.actualToGrams)} g at ${r.meanRate.toFixed(1)} g/s · ${late}${Math.abs(off) >= 3 ? ` · ${g1(Math.abs(off))} g ${off > 0 ? 'over' : 'short'}` : ''}</span></li>`;
+      }).join('') + (vs.unmatchedPours ? `<li><span class="pv">${plural(vs.unmatchedPours, 'extra pour')} outside the schedule</span></li>` : '');
+    } else {
+      rows = C.pourByStage(an, s).map((x) => `<li><b>${esc(x.stageId)}</b> ${esc(x.label)}<span class="pv">${x.pours ? `${g1(x.grams)} g of ${x.targetGrams} g in ${clockText((x.endAt - x.startAt) / 1000)} at ${x.meanRate.toFixed(1)} g/s${x.pours > 1 ? `, ${x.pours} pours` : ''}` : 'no pour found'}</span></li>`).join('');
+    }
+    const sm = an.summary;
+    const steady = an.pours.map((p) => p.steadinessPercent).filter(isNum);
+    const facts = [`${plural(sm.pours, 'pour')}, ${g1(sm.pouredGrams)} g in all`, `${sm.meanRate.toFixed(1)} g/s on average while pouring, fastest ${sm.peakRate.toFixed(1)} g/s`];
+    if (steady.length) facts.push(`flow stayed within ±${Math.max(1, Math.round(Math.max(...steady)))} % inside each pour`);
+    if (sm.pausesSec.length) facts.push(`pauses of ${sm.pausesSec.map((p) => Math.round(p) + ' s').join(', ')}`);
+    const jumps = an.steps.filter((x) => x.at >= o.zeroAt - 5000 && x.at <= o.endAt).length;
+    return `<div class="card pourcard"><h3 style="margin-top:0">How you poured</h3>
+      ${pourChart(an, o)}${pourLegend}
+      <ul class="pourlist">${rows}</ul>
+      <p class="small">${facts.join(' · ')}.</p>
+      ${jumps ? `<p class="small muted">${jumps === 1 ? 'One jump' : `${jumps} jumps`} in the reading (tare, vessel lifted or set down) recognised and left out of the water count.</p>` : ''}
+      <details class="sec"><summary>How this is read</summary><div class="body small">
+        <p>The scale sits under the dripper and its vessel, so water you pour can only add weight. A rise faster than about 30 g/s, or any fall, is a tare or a vessel being moved; it is taken out of the count. A pour starts when the weight climbs at 1 g/s or more for 0.3 s and ends when the climb drops below 0.4 g/s for 0.6 s; flow rate is the slope over 1 s. These thresholds are first settings, to be tuned on your own traces.</p>
+        <p>Why it matters: in pour-over, the falling stream stirs the bed. In Park et al. (Physics of Fluids, 2025) higher, smooth pours and slower flow gave stronger brews. ${s.stages[0].kind === 'percolation' ? 'The percolation estimate on this brew uses these measured pours instead of an assumed 5 g/s schedule.' : 'Your pour-end times set the start of each hold.'}</p></div></details>
+    </div>`;
   }
   /** Unified brewing-chart SVG: ratio line, model band, whole-brew → cup arrow, measured/scenario points. */
   function brewChart({ ratioSlope = null, model = null, wholeBrew = null, points = [], envelope = null, paths = [] }) {
@@ -1572,20 +1885,45 @@
     </div></details>`;
   }
   function viewScaleSheet() {
+    const bt = btAvailable();
     return `<div class="sheet" role="dialog" aria-label="Scale connection"><div class="inner">
       <div class="sheethead"><h1 style="margin:0">Scale</h1><span class="spacer"></span><button class="btn small" data-act="close">Done</button></div>
-      <div class="card"><p><span class="pill"><span class="dot"></span>Manual</span></p>
-      <p>This web edition doesn't connect to the scale. Your Black Mirror 2's Bluetooth protocol isn't published, and Safari on iPhone has no Web Bluetooth.</p>
-      <p>Read the number on the scale display and type it in. Each weight is stored as <span class="tag measured">weighed</span> with the time you entered it.</p>
-      <p class="small muted">Bluetooth lives in the native ALIQUOT iPhone project (in this repository). It stays labelled experimental until it has been tested against your actual scale.</p></div>
-      ${btAvailable() ? traceCard() : ''}
+      ${bt ? liveScaleCard() : `<div class="card"><p><span class="pill"><span class="dot"></span>Manual</span></p>
+        <p>Safari on iPhone has no Web Bluetooth, so here you read the scale display and type the number. Each weight is stored as <span class="tag measured">weighed</span> with the time you entered it.</p>
+        <p>To connect a TIMEMORE scale, open this page in <b>Bluefy</b>. There the app weighs for you, detects each pour and draws it. Bluefy keeps its own journal; move brews with Export and Import.</p></div>`}
+      ${bt && scale.status !== 'connected' ? traceCard() : ''}
     </div></div>`;
+  }
+  function liveScaleCard() {
+    const cal = scaleCal();
+    const head = '<h3 style="margin-top:0">TIMEMORE scale</h3>';
+    if (scale.status === 'connecting') return `<div class="card">${head}<p>Connecting…</p></div>`;
+    if (scale.status === 'no-protocol') return `<div class="card">${head}
+      <p><b>${esc(scale.name)}</b> doesn't use TIMEMORE's published Bluetooth format (it has no FFF0 service${scale.services.length ? `; found ${scale.services.map((u) => esc(u.slice(4, 8))).join(', ')}` : ''}). Record a trace below so its format can be decoded.</p>
+      <button class="btn block" data-act="scaleConnect">Try another scale</button></div>`;
+    if (scale.status !== 'connected') return `<div class="card">${head}
+      <p>Connect the scale and the app weighs for you: it notices when you start and stop pouring, draws every pour against the recipe, and fills in weights when the reading is steady.</p>
+      <p class="small muted">Reads TIMEMORE's published format (service FFF0). Nothing is ever sent to the scale.${scale.status === 'disconnected' ? ' <b>Disconnected.</b>' : ''}</p>
+      <button class="btn primary block" data-act="scaleConnect">Connect scale</button>
+      ${scale.error ? `<p class="small" style="color:var(--danger)">${esc(scale.error)}</p>` : ''}</div>`;
+    const g = scaleGrams();
+    const live = `<div class="scale-live"><span data-tick="scale-g">${isNum(g) ? `${g1(g)} g` : isNum(scale.lastRaw) ? String(scale.lastRaw) : '—'}</span>${isNum(g) ? '' : '<small>raw</small>'}</div>`;
+    const checkForm = `<div class="row"><input id="scale-check" inputmode="decimal" placeholder="grams on the display" style="max-width:180px"><button class="btn small" data-act="scaleCheck">Check</button></div>`;
+    let body;
+    if (!scale.frames) body = '<p>Connected. Waiting for weight data…</p>';
+    else if (!cal) body = `<p class="small">These are raw numbers from the scale. Put something on it, type what the display shows and tap <b>Check</b>.</p>${checkForm}`;
+    else if (!scaleVerified()) body = `<p class="small"><span class="tag measured">1 of 2 checks</span> Pours are drawn now. Check once more with something at least 10 g heavier or lighter, and weights will be filled in for you too.</p>${checkForm}`;
+    else body = `<p class="small"><span class="tag measured">checked</span> Matches the display (${cal.confirmations.map((x) => g1(x) + ' g').join(', ')}).</p>
+      <label class="field row"><input type="checkbox" data-field="scaleAuto" ${scaleAuto() ? 'checked' : ''} style="width:24px;height:24px"> <span style="margin:0">Start the clock and end each pour when the scale sees it</span></label>
+      <p class="small muted">The pour end is taken when the flow has stopped for 2 s and at least 90 % of the water is in. Undo puts it back.</p>`;
+    return `<div class="card">${head}<p class="small"><b>${esc(scale.name)}</b>${scale.overload ? ' · <span style="color:var(--danger)">overload</span>' : ''}</p>${live}${body}
+      <div class="row"><button class="btn small ghost" data-act="scaleDisconnect">Disconnect</button>${cal ? '<button class="btn small ghost" data-act="scaleRecheck">Check again from scratch</button>' : ''}</div></div>`;
   }
   function traceCard() {
     const tmLine = trace.tmFrames ? `<p class="small"><span class="tag measured">recognised</span> ${trace.tmFrames} frames in TIMEMORE's published format (CRC ${esc(trace.tm.variant)}). Last raw weight value: <b>${trace.lastRaw}</b>. Raw counts are not grams until checked against the display.</p>`
       : trace.frames.length ? '<p class="small"><span class="tag missing">unknown format</span> Data is arriving but not in TIMEMORE\'s published framing. The trace is what decodes it.</p>' : '';
     return `<div class="card"><h3 style="margin-top:0">Record a Bluetooth trace</h3>
-      <p class="small">This browser can listen to Bluetooth. A short recording lets the Black Mirror 2's data format be decoded, so weights could later be read automatically. Nothing is sent to the scale.</p>
+      <p class="small">If your scale isn't recognised above, a short recording of its Bluetooth data lets the format be decoded. Nothing is sent to the scale.</p>
       ${trace.status === 'recording' || trace.status === 'disconnected' ? `
         <p class="small"><b>${esc(trace.info.name || 'Device')}</b>: ${trace.chars.length} characteristics, ${trace.chars.filter((c) => c.props.includes('notify') || c.props.includes('indicate')).length} sending. <b>${trace.frames.length}</b> packets recorded${trace.status === 'disconnected' ? ' (disconnected)' : ''}.</p>
         ${tmLine}
@@ -1722,6 +2060,29 @@
     importApply: journalActions.importApply, importCancel: journalActions.importCancel, help: journalActions.help,
     ...exploreActions, water: exploreActions.water,
     traceConnect: () => traceConnect(),
+    scaleConnect: () => scaleConnect(),
+    scaleDisconnect: () => { flushTrace(true); scale.rec = null; const d = scale.device; scale.status = 'idle'; scale.device = null; try { d && d.gatt.disconnect(); } catch (e) { /* gone */ } render(); },
+    scaleRecheck: async () => { const all = { ...(state.settings.scaleCal || {}) }; delete all[scale.key]; state.settings.scaleCal = all; await saveSettings(); scale.recent = []; render(); },
+    scaleCheck: async () => {
+      const el = document.getElementById('scale-check'); const g = parseNum(el && el.value);
+      if (!isNum(g)) { toast('Type the grams the scale display shows'); return; }
+      if (!isNum(scale.lastRaw)) { toast('No reading from the scale yet'); return; }
+      const d = C.inferScaleDivisor(scale.lastRaw, g);
+      if (!isNum(d)) { toast(`The scale sent ${scale.lastRaw}, which doesn't match ${g} g at any scale factor. Nothing saved.`); return; }
+      const all = { ...(state.settings.scaleCal || {}) };
+      let rec = all[scale.key];
+      if (!rec || rec.divisor !== d) rec = { divisor: d, confirmations: [], firstConfirmedAt: now() };
+      all[scale.key] = { ...rec, confirmations: [...rec.confirmations, g] };
+      state.settings.scaleCal = all; await saveSettings(); scale.recent = [];
+      toast(scaleVerified() ? 'Scale checked — it will weigh for you' : 'First check saved');
+    },
+    useScale: (d) => {
+      const st = scaleStable();
+      if (!scaleVerified() || st.state !== 'stable') { toast('Wait for a steady reading'); return; }
+      const el = document.getElementById(d.target); if (!el) return;
+      const v = Math.round(st.grams * 10) / 10; el.value = v.toFixed(1);
+      scale.candidate = { target: d.target, grams: v, at: now(), device: scale.name };
+    },
     traceMark: (d) => {
       const g = d.empty ? 0 : parseNum((document.getElementById('trace-g') || {}).value);
       if (!isNum(g) || g < 0) { toast('Type the grams the scale display shows'); return; }
@@ -1803,6 +2164,7 @@
     setup: brewActions.setup, water: brewActions.water, plan: mixActions.plan, finalMass: mixActions.finalMass, bypassTemp: mixActions.bypassTemp,
     taste: tasteActions.field, notes: journalActions.notes,
     r2f: (d, el) => { if (state.r2) { const v = parseNum(el.value); state.r2[d.k] = isNum(v) ? v : null; render(); } },
+    scaleAuto: async (d, el) => { state.settings.scaleAuto = !!el.checked; await saveSettings(); render(); },
     refr: async (d, el) => { state.settings.refractometer = el.value ? { ...(state.settings.refractometer || {}), device: el.value } : null; await saveSettings(); render(); }, scn: exploreActions.scnField, tds: exploreActions.tds, temp: exploreActions.temp
   };
   root.addEventListener('focusout', () => setTimeout(() => { if (renderPending && !fieldFocused() && !holdRender) render(); }, 0));

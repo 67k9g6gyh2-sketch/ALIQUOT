@@ -1,6 +1,6 @@
-# Verification and limitations report — ALIQUOT 1.5.0
+# Verification and limitations report — ALIQUOT 1.6.0
 
-**Date:** 29 November 2026 · **App:** 1.5.0 · **Core:** 1.4.0 · **Schema:** 1 (unchanged; earlier journals open as-is)
+**Date:** 29 November 2026 · **App:** 1.6.0 · **Core:** 1.5.0 · **Schema:** 1 (unchanged; earlier journals open as-is)
 
 This report separates what was actually checked from what was only written. Nothing below claims an iPhone or a scale was tested.
 
@@ -10,11 +10,37 @@ This report separates what was actually checked from what was only written. Noth
 |---|---|---|
 | Golden fixture (dossier §07) | `tests/core.test.js` | Every value matches: 14.95 g E, 179.95 g cup, 1.819 g solids, 1.0108363434…% TDS, 12.1266666667…% served yield, 13.20% recovered, 8.05 g / 0.161 g E reserved |
 | Property invariants P1–P14 | 2,000 random cases each (seeded) | Conservation, no phantom solutes, dilution, equal-concentration recombination, served ≤ collected, invalid inputs blocked, tare flags, weight-scaling invariance and yield linearity, time semantics, three-cup shortfall, temperature identity, provenance in exports, lossless export/import with tamper detection |
-| Web edition end-to-end | `tests/e2e.js`, headless Chrome at 390 px and 320 px | 113 checks: full V4.2 brew with simulated clock, **reload mid-hold resumes from timestamps**, overrun prompt, scale-guided mix, E reserved, final-mass discrepancy blocks strength until reconciled, measured-TDS mode, scenario chart, A/B planner with blind codes and compensation water, JSON/CSV export, re-import dry run, tampered import rejected, theoretical position and ratio line, expected taste hidden before tasting and opened after, tasted-vs-expected line, journal rows with model position, last-brew card, no horizontal overflow, no console errors, HyTrac percolation brew (schedule advances, switch turns due, rack follows the vessel, weigh three fractions, percolation estimate), Bluefy scale trace recorder against a simulated scale (recognised TIMEMORE frame, saved trace, no writes) |
+| Web edition end-to-end | `tests/e2e.js`, headless Chrome at 390 px and 320 px | 137 checks: full V4.2 brew with simulated clock, **reload mid-hold resumes from timestamps**, overrun prompt, scale-guided mix, E reserved, final-mass discrepancy blocks strength until reconciled, measured-TDS mode, scenario chart, A/B planner with blind codes and compensation water, JSON/CSV export, re-import dry run, tampered import rejected, theoretical position and ratio line, expected taste hidden before tasting and opened after, tasted-vs-expected line, journal rows with model position, last-brew card, no horizontal overflow, no console errors, HyTrac percolation brew (schedule advances, switch turns due, rack follows the vessel, weigh three fractions, percolation estimate), Bluefy scale trace recorder against a simulated scale (recognised TIMEMORE frame, saved trace, no writes), live TIMEMORE scale against a simulated scale (two display checks, first water starts the clock, last pour ended by the scale and back-dated, water and every weight taken from the scale, the whole trace kept, How you poured chart with each scheduled pour matched, percolation estimate on measured pours, nothing written to the scale) |
+| Pour detection | `tests/core.test.js`, simulated scale traces (`tools/pour-sim.js`) | HyTrac trace with two vessel swaps and a tare: 3 pours, starts within 0.3 s, grams within 1 g, total within 1.5 g. 300 random brews (1–5 pours at 2–10 g/s, tares and vessel moves in the pauses, ±0.1 g noise, ±40 ms timing jitter): every pour found, start within 0.35 s, end within 0.5 s, grams within 2 % or 0.8 g. A separate 2,000-brew run with wider settings (1.5–14 g/s, ±0.2 g noise): no pour missed or invented. A still, noisy scale shows no pour. |
 | CRC implementations | Catalogue check values for "123456789" | CRC-16/MODBUS = 0x4B37, CRC-16/CMS = 0xAEE7 |
 | TIMEMORE protocol layout | Official repository document, read 28 Nov 2026 | Service FFF0, notify FFF1, write FFF2, A5 5A framing, Int32 big-endian weight every 100 ms |
-| Swift core (`swift test`, GitHub Actions macOS 15, Xcode 16.4, Swift 6.1) | Same fixtures as the JS tests | 42/42: golden fixture, model, percolation-model and HyTrac-recipe parity with JS (Lee & Chang benchmark included), expected-taste and R2-reading parity with JS, scenario grid parity with JS, properties, a real web-edition export decoded and re-encoded losslessly with matching checksum, recipe parity, 12 reference BLE frames, fragmentation/corruption, calibration, stable-weight logic |
+| Swift core (`swift test`, GitHub Actions macOS 15, Xcode 16.4, Swift 6.1) | Same fixtures as the JS tests | 48/48: golden fixture, pour-detection parity with JS (simulated TIMEMORE traces), scale trace kept through a journal round trip, model, percolation-model and HyTrac-recipe parity with JS (Lee & Chang benchmark included), expected-taste and R2-reading parity with JS, scenario grid parity with JS, properties, a real web-edition export decoded and re-encoded losslessly with matching checksum, recipe parity, 12 reference BLE frames, fragmentation/corruption, calibration, stable-weight logic |
 | Native app compiles | `xcodebuild` for iOS Simulator and for device (unsigned) | Both `BUILD SUCCEEDED`; unsigned `.ipa` published as the `ios-build` artifact |
+
+## New in 1.6 — the TIMEMORE scale weighs, sees how you pour and draws it
+
+Open the app in **Bluefy**, tap the scale pill, **Connect scale**.
+
+- **What it reads:** TIMEMORE's published Bluetooth format (service FFF0, weight every 100 ms). Nothing is ever sent to the scale.
+- **Checking it:** the scale sends raw numbers. Type what its display shows once and pours are drawn; check a second weight at least 10 g different and the app also starts the clock, ends pours and fills in weights. A number that matches no scale factor is refused.
+- **During a brew:** every reading (about ten a second, up to 20 min) is kept with the brew. The brew card shows water in, *Pouring 5.0 g/s* or *Not pouring*, and the grams left to the current target; below it a live graph against the recipe's schedule.
+  - First water starts the clock, set to the moment the weight began to rise rather than when you tapped.
+  - A pour ends when the flow has stopped for 2 s and at least 90 % of the stage's water is in; the hold or drain is timed from the moment the flow stopped. The water poured is filled in from the scale. **Undo** reverts either; the Scale sheet has a switch to turn this off.
+- **How a pour is recognised:** the scale stands under the dripper and its vessel, so pouring can only add weight. Any fall, or a rise faster than 30 g/s, is a tare or a vessel being lifted or set down. The app waits 0.5 s for the reading to settle and leaves the jump out of the water count. A pour starts when the weight climbs at ≥ 1 g/s for 0.3 s and ends when it climbs at < 0.4 g/s for 0.6 s; pauses under 1.5 s count as one pour. Flow rate is the slope over 1 s. These are first settings, checked on simulated traces (table above), to be tuned on yours.
+- **After the brew — *How you poured*** (Mix and Journal) shows:
+  - the graph, with vessel bands E/M/L and the detected pours;
+  - for the HyTrac, each scheduled pour with the grams reached, its flow rate and whether it was early or late; for V4.2, each stage's grams against its target;
+  - average and fastest flow, how steady the flow was inside each pour, and the pauses.
+- **What the numbers feed:**
+  - The percolation estimate uses your measured pours instead of an assumed 5 g/s schedule.
+  - *Use scale: 49.6 g* appears beside fraction weights and mix readings once the reading has held within 0.2 g for 1 s. Those weights are stored as Bluetooth readings.
+- **Why the pour is worth seeing:** the falling stream is what stirs a pour-over bed. In Park et al. (Physics of Fluids, 2025), higher, unbroken streams and slower flow gave stronger brews from the same coffee. The graph shows your rate and steadiness; it does not yet score your pour against an optimum, because none has been established for your setup.
+- **Limits:**
+  - **Not yet run against your Black Mirror 2.** TIMEMORE published this format for newer models (TES017/TES016); whether the TES008 uses it is unknown. If it doesn't, the sheet says so, and the trace recorder below it captures the data so a decoder can be written.
+  - The scale sees water going in, not coffee coming out: dripping into a vessel on the same scale doesn't change the weight.
+  - A vessel set down more slowly than 30 g/s would be counted as water, and a pour faster than that would be taken as a jump.
+  - If the phone locks, Bluefy may stop receiving; keep the screen on during the brew (the app already asks iOS to keep it awake).
+- **Native app:** the same recording and detection (Swift port, matched to the web results in tests), live row and charts. It compiles in CI but has not been run on a phone.
 
 ## New in 1.5 — MAVO HyTrac as pure percolation, same E/M/L idea
 

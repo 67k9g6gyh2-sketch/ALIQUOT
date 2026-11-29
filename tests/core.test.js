@@ -773,3 +773,130 @@ test('TIMEMORE frames: the web parser decodes the same reference frames as the n
   const bad = C.timemoreParser(); bad.push([0xa5, 0x5a, 1, 1, 0, 9, 0, 0, 9, 0x24, 0, 0x0f, 0, 0x2a, 0, 0x00, 0x00]);
   assert.equal(bad.failures > 0, true);
 });
+
+// ------------------------------------------------------------------ pour detection (scale traces)
+const SIM = require('../tools/pour-sim.js');
+const sum = (a) => a.reduce((x, y) => x + y, 0);
+const rel = (sc, at) => (at - sc.startedAt) / 1000;
+
+test('pours: HyTrac trace with vessel swaps and a tare — three pours, steps taken out of the total', () => {
+  const sc = SIM.hytracScenario();
+  const an = C.pourAnalysis(sc);
+  assert.ok(an.ok);
+  assert.equal(an.pours.length, 3);
+  an.pours.forEach((p, i) => {
+    const tr = sc.truth[i];
+    near(rel(sc, p.startAt), rel(sc, tr.startAt), 0.3, `pour ${i} start`);
+    near(rel(sc, p.endAt), rel(sc, tr.endAt), 0.4, `pour ${i} end`);
+    near(p.grams, tr.grams, 1.0, `pour ${i} grams`);
+  });
+  assert.deepEqual(an.steps.map((s) => s.kind), ['lifted', 'placed', 'tare', 'lifted', 'placed']);
+  near(an.summary.waterInGrams, 210, 1.5, 'water in');
+  near(an.pours[1].meanRate, 4.6, 0.15, 'second pour rate');
+  assert.ok(an.pours.every((p) => p.steadinessPercent < 10), 'steady synthetic pours read as steady');
+});
+
+test('pours: 300 random brews — every pour found, timed and weighed (property)', () => {
+  const rnd = SIM.lcg(20261129);
+  const u = (a, b) => a + (b - a) * rnd();
+  for (let c = 0; c < 300; c++) {
+    const events = []; let t = u(1, 5); const nPours = 1 + Math.floor(rnd() * 5);
+    for (let k = 0; k < nPours; k++) {
+      const grams = u(10, 100), rate = u(2, 10);
+      events.push({ at: t, pour: { grams, rate } });
+      t += grams / rate;
+      const pause = u(3, 30);
+      if (rnd() < 0.5 && pause > 5) {          // a step somewhere in the pause, clear of both pours
+        const at = t + 1.5 + rnd() * (pause - 3.5);
+        if (rnd() < 0.4) events.push({ at, set: 0 });
+        else { const v = u(50, 400); events.push({ at, add: -v, over: u(0, 0.25) }); events.push({ at: at + 1.2, add: v + u(-60, 60), over: u(0, 0.25) }); }
+      }
+      t += pause;
+    }
+    const sc = SIM.simulate({ seed: c + 1, events, durationSec: t + 2, start: u(0, 500), jitterMs: u(0, 40) });
+    const an = C.pourAnalysis(sc);
+    assert.equal(an.pours.length, sc.truth.length, `case ${c}: pours`);
+    an.pours.forEach((p, i) => {
+      const tr = sc.truth[i];
+      assert.ok(Math.abs(rel(sc, p.startAt) - rel(sc, tr.startAt)) <= 0.35, `case ${c} pour ${i}: start ${rel(sc, p.startAt)} vs ${rel(sc, tr.startAt)}`);
+      assert.ok(Math.abs(rel(sc, p.endAt) - rel(sc, tr.endAt)) <= 0.5, `case ${c} pour ${i}: end`);
+      assert.ok(Math.abs(p.grams - tr.grams) <= Math.max(0.8, 0.02 * tr.grams), `case ${c} pour ${i}: ${p.grams} g vs ${tr.grams} g`);
+    });
+    const truthTotal = sum(sc.truth.map((p) => p.grams));
+    assert.ok(Math.abs(an.summary.waterInGrams - truthTotal) <= 1 + 0.3 * an.steps.length, `case ${c}: water in ${an.summary.waterInGrams} vs ${truthTotal}`);
+  }
+});
+
+test('pours: a still scale with noise shows no pour; short hesitations stay one pour', () => {
+  const still = SIM.simulate({ seed: 5, events: [], durationSec: 60, start: 300, noise: 0.2, jitterMs: 40 });
+  assert.equal(C.pourAnalysis(still).pours.length, 0);
+  const hes = SIM.simulate({ seed: 6, durationSec: 40, events: [{ at: 2, pour: { grams: 30, rate: 5 } }, { at: 9, pour: { grams: 30, rate: 5 } }] });
+  const an = C.pourAnalysis(hes);
+  assert.equal(an.pours.length, 1, '1 s hesitation is not a new pour');
+  near(an.pours[0].grams, 60, 1);
+});
+
+test('pours: live state reports an ongoing pour and its rate', () => {
+  const sc = SIM.simulate({ seed: 9, durationSec: 12, events: [{ at: 2, pour: { grams: 200, rate: 6 } }] });
+  const an = C.pourAnalysis(sc);
+  assert.ok(an.live.pouring && an.pours[0].ongoing);
+  near(an.live.rate, 6, 0.6, 'live rate');
+  near(an.live.waterIn, 60, 1.5, 'water in so far');
+});
+
+test('pours: compared with the HyTrac schedule, lateness and running totals are reported', () => {
+  const sc = SIM.hytracScenario({ late: -3 });
+  const an = C.pourAnalysis(sc);
+  const r = C.RECIPES.find((x) => x.id === 'hytrac-p1');
+  const vs = C.pourVsPulses(an, { startAt: an.pours[0].startAt, pulses: r.stages[0].pulses });
+  assert.equal(vs.rows.filter((x) => x.matched).length, 3);
+  near(vs.rows[1].lateSec, -3, 0.4, 'second pour 3 s early');   // started at 35 s vs 3 + 35 = 38 s
+  near(vs.rows[1].actualToGrams, 130, 1.5);
+  near(vs.rows[2].actualToGrams, 210, 2);
+  assert.equal(vs.unmatchedPours, 0);
+});
+
+test('pours: assigned to V4.2 stages by time', () => {
+  const T = 1795824000000;
+  const sc = SIM.simulate({ startedAt: T, seed: 11, durationSec: 280, start: 520, events: [
+    { at: 2, pour: { grams: 60, rate: 6 } }, { at: 60, add: -200, over: 0.3 }, { at: 63, add: 190, over: 0.3 },
+    { at: 66, pour: { grams: 80, rate: 5 } }, { at: 220, add: -250, over: 0.3 }, { at: 223, add: 185, over: 0.3 }, { at: 226, pour: { grams: 40, rate: 4 } }] });
+  const an = C.pourAnalysis(sc);
+  const s = { stages: [
+    { id: 'E', label: 'Early', kind: 'closed', waterTarget: 60, events: { pourStartAt: T + 2000, pourEndAt: T + 12000, valveOpenAt: T + 42000, flowStopAt: T + 58000 } },
+    { id: 'M', label: 'Middle', kind: 'closed', waterTarget: 80, events: { pourStartAt: T + 66000, pourEndAt: T + 82000, valveOpenAt: T + 202000, flowStopAt: T + 218000 } },
+    { id: 'L', label: 'Late', kind: 'closed', waterTarget: 40, events: { pourStartAt: T + 226000, pourEndAt: T + 236000, valveOpenAt: T + 266000, flowStopAt: null } }] };
+  const by = C.pourByStage(an, s);
+  assert.deepEqual(by.map((x) => x.pours), [1, 1, 1]);
+  near(by[0].grams, 60, 1); near(by[1].grams, 80, 1); near(by[2].grams, 40, 1);
+  near(by[1].meanRate, 5, 0.2);
+});
+
+test('pours: the percolation model uses the scale trace instead of the assumed schedule', () => {
+  const fx = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'fixtures', 'percolation.json'), 'utf8'));
+  const s = JSON.parse(JSON.stringify(fx.session));
+  const st = s.stages[0];
+  const sc = SIM.hytracScenario();
+  const shift = st.events.pourStartAt - sc.truth[0].startAt;     // put the trace on the session's clock
+  s.scaleTrace = { startedAt: sc.startedAt + shift, source: 'ble', device: 'test', divisor: 10, verified: true, samples: sc.samples };
+  const mi = C.modelInputFromSession(s);
+  assert.ok(mi.ok, mi.reasons.join('; '));
+  assert.ok(mi.assumptions.some((a) => /from the scale: 3 pours/.test(a)), mi.assumptions.join(' | '));
+  assert.ok(!mi.assumptions.some((a) => /about 5 g\/s/.test(a)));
+  near(sum(mi.input.percolation.pours.map((p) => p.grams)), mi.input.percolation.waterGrams, 1e-9, 'pours scaled to the water used');
+  const est = C.modelCupEstimate(s, C.cupInputFromSession(s, s.cups[0].id));
+  assert.ok(est.ok && est.mode === 'percolation');
+});
+
+test('scale: divisor confirmed against the display; stable reading needs a quiet second', () => {
+  assert.equal(C.inferScaleDivisor(2340, 234.0), 10);
+  assert.equal(C.inferScaleDivisor(23400, 234.0), 100);
+  assert.equal(C.inferScaleDivisor(2340, 0.5), null, 'too small to tell');
+  assert.equal(C.inferScaleDivisor(2340, 200), null, 'no divisor matches');
+  const st = []; for (let k = 0; k <= 12; k++) st.push([k * 100, 49.6 + (k % 2) * 0.1]);
+  assert.equal(C.stableReading(st, 1250).state, 'stable');
+  near(C.stableReading(st, 1250).grams, 49.65, 0.05);
+  assert.equal(C.stableReading(st, 4000).state, 'stale');
+  const mv = st.map(([t, g], k) => [t, g + k * 0.3]);
+  assert.equal(C.stableReading(mv, 1250).state, 'moving');
+});

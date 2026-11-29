@@ -4,14 +4,14 @@
 
 A private, offline brewing instrument for multi-fraction recombination — built around the V4.2 E/M/L protocol — with four destinations only: **Brew → Mix → Taste → Journal**. Science (charts, scenarios, A/B tests, diagnostics) stays behind one optional **Explore** button.
 
-Every number carries its provenance: *weighed*, *weighed by Bluetooth*, *measured TDS*, *recipe target*, *theoretical*, *scenario*, or *not recorded*. Measured values are drawn in ink, theoretical ones in dashed pencil, and E, M and L in their own coffee colours, dark to pale. Without a refractometer, measured strength stays **unknown**; after each brew a clearly labelled **theoretical position** on the brewing chart (published full-immersion extraction model + your logged times and weights, with a plausible range) shows where the cup probably sits. Below it, **expected taste** gives the direction of eight attributes versus a classic drip cup, from published sensory maps — hidden until you have tasted, then compared with what you rated. With a **DiFluid R2 Extract** refractometer, log readings for each fraction and the cup (typed anywhere, or over Bluetooth in a Web Bluetooth browser); strength and extraction then become measured, with their uncertainty, and the cup is checked against its fractions by mass balance. A second recipe runs the same E/M/L idea as **pure percolation on a MAVO HyTrac** (pour clock, timed vessel switches, percolation model calibrated on published pour-over data).
+Every number carries its provenance: *weighed*, *weighed by Bluetooth*, *measured TDS*, *recipe target*, *theoretical*, *scenario*, or *not recorded*. Measured values are drawn in ink, theoretical ones in dashed pencil, and E, M and L in their own coffee colours, dark to pale. Without a refractometer, measured strength stays **unknown**; after each brew a clearly labelled **theoretical position** on the brewing chart (published full-immersion extraction model + your logged times and weights, with a plausible range) shows where the cup probably sits. Below it, **expected taste** gives the direction of eight attributes versus a classic drip cup, from published sensory maps — hidden until you have tasted, then compared with what you rated. With a **DiFluid R2 Extract** refractometer, log readings for each fraction and the cup (typed anywhere, or over Bluetooth in a Web Bluetooth browser); strength and extraction then become measured, with their uncertainty, and the cup is checked against its fractions by mass balance. A second recipe runs the same E/M/L idea as **pure percolation on a MAVO HyTrac** (pour clock, timed vessel switches, percolation model calibrated on published pour-over data). In a Web Bluetooth browser (Bluefy) a **TIMEMORE scale** can weigh for you: the app detects each pour, starts and stops the timers from the weight, and draws how you poured against the recipe.
 
 ## Editions
 
 | Folder | What | Status |
 |---|---|---|
 | repo root (`index.html`, `app.js`, `core.js`, `sw.js`) | Web edition, manual scale, installable from Safari via GitHub Pages | Tested in headless Chrome (390/320 px) |
-| `ios/` | Native SwiftUI + CoreBluetooth app (`ALIQUOT.xcodeproj`) and the `AliquotCore` Swift package | Builds for Simulator and device in GitHub Actions; core 42/42 tests pass. Not yet run on an iPhone or a scale |
+| `ios/` | Native SwiftUI + CoreBluetooth app (`ALIQUOT.xcodeproj`) and the `AliquotCore` Swift package | Builds for Simulator and device in GitHub Actions; core 48/48 tests pass. Not yet run on an iPhone or a scale |
 
 Both editions read and write the same journal file (`aliquot-journal`, schema 1, SHA-256 checksum over canonical JSON).
 
@@ -24,7 +24,7 @@ styles.css, sw.js
 fixtures/               shared test data: golden fixture, scenario grid, canonical-JSON vectors,
                         recipes, TIMEMORE reference frames, a real web-edition export
 tests/                  node unit/property tests + Playwright end-to-end run
-tools/                  fixture generator, TIMEMORE reference framing (JS)
+tools/                  fixture generator, TIMEMORE reference framing, scale-trace simulator (JS)
 ios/AliquotCore/        Swift port of the core + scale protocol parser
 ios/AliquotCoreTests/   XCTest: same fixtures as the JS tests
 ios/ALIQUOT/            SwiftUI app, persistence, Bluetooth
@@ -36,7 +36,7 @@ bibliography.json       sources with access status and what each does NOT establ
 
 ```bash
 node tools/make-fixtures.js          # regenerate shared fixtures from core.js
-node --test tests/core.test.js       # 54 tests incl. 2,000-case property checks and model validation
+node --test tests/core.test.js       # 62 tests incl. pour detection on simulated scale traces, 2,000-case property checks and model validation
 python3 -m http.server 8765 &        # then:
 node tests/e2e.js http://127.0.0.1:8765/
 cd ios && swift test                 # on a Mac

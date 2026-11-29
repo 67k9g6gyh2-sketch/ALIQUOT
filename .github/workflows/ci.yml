@@ -17,7 +17,7 @@ jobs:
       - name: Fixtures are in sync with the JS reference
         run: |
           node tools/make-fixtures.js
-          git diff --exit-code -- fixtures/golden.json fixtures/scenario.json fixtures/canonical-vectors.json fixtures/recipes.json fixtures/timemore-frames.json
+          git diff --exit-code -- fixtures/golden.json fixtures/scenario.json fixtures/canonical-vectors.json fixtures/recipes.json fixtures/timemore-frames.json fixtures/percolation.json fixtures/pour.json
       - name: Core unit + property tests
         run: node --test tests/core.test.js
       - name: End-to-end (headless Chrome, 390 px and 320 px)

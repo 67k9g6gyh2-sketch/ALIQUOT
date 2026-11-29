@@ -47,6 +47,8 @@ final class ScaleConnection: NSObject, ObservableObject {
     @Published private(set) var crcVariant: String?
     @Published private(set) var calibration: ScaleCalibrationRecord?
     @Published var rawLogging = false
+    /// Every decoded reading once a calibration exists: (time ms, grams, device name, divisor, verified). Main thread.
+    var onWeight: ((Double, Double, String, Double, Bool) -> Void)?
     @Published var message: String?
 
     private var central: CBCentralManager?
@@ -256,7 +258,10 @@ extension ScaleConnection: CBPeripheralDelegate {
             sequence += 1
             lastRaw = w.weightRaw
             lastPacketAt = Date()
-            if let g = grams(fromRaw: w.weightRaw) { detector.add(t: Date().timeIntervalSince1970, grams: g) }
+            if let g = grams(fromRaw: w.weightRaw), let cal = calibration {
+                detector.add(t: Date().timeIntervalSince1970, grams: g)
+                onWeight?(nowMs(), g, connectedName ?? "Scale", cal.divisor, verified)
+            }
         }
         crcFailures = parser.checksumFailures
     }

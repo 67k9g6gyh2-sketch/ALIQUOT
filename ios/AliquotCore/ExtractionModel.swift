@@ -83,6 +83,17 @@ public enum ExtractionModel {
         }
     }
 
+    /// Pours seen by the scale during this percolation stage, scaled to the water used; nil when the trace can't say.
+    static func scalePours(_ s: Session, start: Double, stop: Double, water: Double) -> [Pour]? {
+        guard let tr = s.scaleTrace else { return nil }
+        let an = PourAnalysis.analyze(tr)
+        guard an.ok else { return nil }
+        let ps = an.pours.filter { !$0.ongoing && $0.endAt >= start - 10000 && $0.startAt <= stop }
+        let g = ps.reduce(0.0) { $0 + $1.grams }
+        guard !ps.isEmpty, g >= 0.5 * water, g <= 1.5 * water else { return nil }
+        return ps.map { Pour(startAt: $0.startAt, endAt: max($0.endAt, $0.startAt + 1), grams: $0.grams * water / g) }
+    }
+
     static func percolationInput(_ s: Session, _ st: Stage, dose d: Double, reasons: inout [String], assumptions: inout [String]) -> Percolation? {
         let e = st.events
         let fr = s.fractions.filter { $0.stageId == st.id }
@@ -97,22 +108,28 @@ public enum ExtractionModel {
             water = st.waterTarget
             assumptions.append("\(st.label): water taken as the \(CanonicalJSONNumber(st.waterTarget)) g target (actual not entered)")
         }
-        let pulses = (st.pulses?.isEmpty == false) ? st.pulses! : [Pulse(atSec: 0, toGrams: st.waterTarget)]
-        let scale = water / pulses[pulses.count - 1].toGrams
-        let rate = pourRateGPerS
         var pours: [Pour] = []
-        var prevTo = 0.0
-        for (i, pu) in pulses.enumerated() {
-            let g = (pu.toGrams - prevTo) * scale; prevTo = pu.toGrams
-            var startAt = start + pu.atSec * 1000
-            var endAt = startAt + 1000 * g / rate
-            if i == pulses.count - 1 {
-                endAt = max(end, startAt + 1)
-                startAt = max(pours.last?.endAt ?? start, endAt - 1000 * g / rate)
+        if let measured = scalePours(s, start: start, stop: stop, water: water) {
+            pours = measured
+            let secs = pours.reduce(0.0) { $0 + ($1.endAt - $1.startAt) / 1000 }
+            assumptions.append("Pour timing from the scale: \(pours.count) pour\(pours.count == 1 ? "" : "s") at \(String(format: "%.1f", water / secs)) g/s on average")
+        } else {
+            let pulses = (st.pulses?.isEmpty == false) ? st.pulses! : [Pulse(atSec: 0, toGrams: st.waterTarget)]
+            let scale = water / pulses[pulses.count - 1].toGrams
+            let rate = pourRateGPerS
+            var prevTo = 0.0
+            for (i, pu) in pulses.enumerated() {
+                let g = (pu.toGrams - prevTo) * scale; prevTo = pu.toGrams
+                var startAt = start + pu.atSec * 1000
+                var endAt = startAt + 1000 * g / rate
+                if i == pulses.count - 1 {
+                    endAt = max(end, startAt + 1)
+                    startAt = max(pours.last?.endAt ?? start, endAt - 1000 * g / rate)
+                }
+                pours.append(Pour(startAt: startAt, endAt: max(endAt, startAt + 1), grams: g))
             }
-            pours.append(Pour(startAt: startAt, endAt: max(endAt, startAt + 1), grams: g))
+            assumptions.append("Pours follow the recipe schedule at about \(CanonicalJSONNumber(rate)) g/s; the last one ends when you tapped")
         }
-        assumptions.append("Pours follow the recipe schedule at about \(CanonicalJSONNumber(rate)) g/s; the last one ends when you tapped")
         let collected = fr.map { $0.collected!.valueGrams }
         let out = collected.reduce(0, +)
         if out > water + 1e-9 {
