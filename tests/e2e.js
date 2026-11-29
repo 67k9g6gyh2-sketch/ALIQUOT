@@ -96,7 +96,13 @@ async function brewStage(page, grams, holdSec, label) {
     ok(/is mixed/.test(summary), 'cup mixed');
     ok(/E RESERVED 8\.00 g/.test(summary), 'E reserved 8.00 g shown');
     ok(/180\.0 g/.test(summary), 'cup mass 180.0 g from logged pours');
-    ok(/unknown/.test(summary), 'measured strength still reported unknown without refractometer');
+    ok(/Measured strength: unknown/.test(summary), 'measured strength still reported unknown without refractometer');
+    ok(/theoretical ≈ [0-9.]+ % TDS at [0-9.]+ % extraction/i.test(summary.replace(/\s+/g, ' ')), 'theoretical teaser near the top of the mixed card');
+    const expDetails = page.locator('details.sec', { has: page.locator('summary', { hasText: 'Expected taste' }) }).first();
+    ok(await expDetails.count() === 1 && !(await expDetails.evaluate((d) => d.open)), 'expected taste present but hidden before tasting (expectation bias)');
+    ok(/expectation bias/.test(await expDetails.textContent()), 'reason for hiding is stated');
+    ok(/compared with a classic 1\.25 % \/ 20 % drip cup/.test(await expDetails.textContent()), 'expected-taste headline built');
+    ok(await expDetails.locator('ul.tendencies li').count() === 8, 'eight attribute tendencies listed');
     ok(/Where this brew sits/.test(summary) && /theoretical · not measured/i.test(summary), 'post-brew theoretical position card shown');
     ok(await page.locator('svg.chart polygon.pt-model').count() === 1, 'model point drawn');
     ok(await page.locator('svg.chart line.ratio').count() === 1, 'exact mass ratio line drawn');
@@ -118,10 +124,17 @@ async function brewStage(page, grams, holdSec, label) {
     await act(page, 'toTaste');
     await act(page, 'int', '[data-attr="sweetness"][data-v="4"]');
     await act(page, 'like', '[data-v="7"]');
+    await page.locator('details.sec.mini summary').first().click();
     await act(page, 'desc', '[data-v="red apple"]');
     await page.screenshot({ path: path.join(SHOTS, '390-08-taste.png'), fullPage: true });
     await act(page, 'saveTaste');
     ok(await page.locator('main').textContent().then((t) => /liking 7/.test(t)), 'tasting saved');
+    ok(await page.locator('main').textContent().then((t) => /chart prediction/.test(t)), 'tasted-vs-expected line after saving');
+    await act(page, 'tab', '[data-v="mix"]');
+    const expOpen = page.locator('details.sec', { has: page.locator('summary', { hasText: 'Expected taste' }) }).first();
+    ok(await expOpen.evaluate((d) => d.open), 'expected taste opens by default once tasted');
+    ok(/You tasted vs expected/.test(await expOpen.textContent()), 'tasted-vs-expected table shown');
+    await act(page, 'tab', '[data-v="taste"]');
 
     // ------------------------------------------------------------- explore
     await act(page, 'open');
@@ -168,6 +181,13 @@ async function brewStage(page, grams, holdSec, label) {
     ok(true, 'tampered import rejected');
     await act(page, 'importCancel');
     await page.screenshot({ path: path.join(SHOTS, '390-10-journal.png'), fullPage: true });
+    ok(await page.locator('button.entry .tag.model').count() >= 1, 'journal rows show the model position');
+    ok(await page.locator('button.entry').first().textContent().then((t) => /♥ 7/.test(t)), 'journal rows show liking');
+    await act(page, 'tab', '[data-v="brew"]');
+    ok(await page.locator('.entry.lastbrew').textContent().then((t) => /Last brew/.test(t) && /model/i.test(t)), 'Brew home shows the last brew');
+    await act(page, 'openEntry');
+    ok(await page.locator('main').textContent().then((t) => /Fractions \(g\)/.test(t)), 'last-brew card opens the journal entry');
+    ok(await page.locator('nav.tabs button[aria-current="page"]').textContent().then((t) => /Journal/.test(t)), 'journal tab selected');
     ok(errors.length === 0, 'no console errors at 390 px: ' + errors.join(' | '));
     await ctx.close();
 

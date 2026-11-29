@@ -27,8 +27,8 @@ struct JournalView: View {
                 ForEach(model.sessions) { s in
                     NavigationLink { SessionDetailView(sessionId: s.id) } label: {
                         VStack(alignment: .leading, spacing: 2) {
-                            HStack { Text("\(s.starred ? "★ " : "")\(s.bean.name.isEmpty ? "Unnamed bean" : s.bean.name)").bold(); Spacer(); Text(bestLiking(s).map { fmtPct($0) } ?? "").font(Theme.mono) }
-                            Text("\(Date(timeIntervalSince1970: s.createdAt / 1000).formatted(date: .abbreviated, time: .shortened)) · \(s.recipe.name) · \(s.status)\(s.experiment != nil ? " · A/B" : "")")
+                            HStack { Text("\(s.starred ? "★ " : "")\(s.bean.name.isEmpty ? "Unnamed bean" : s.bean.name)").bold(); Spacer(); Text(bestLiking(s).map { "♥ " + fmtPct($0) } ?? "").font(Theme.mono) }
+                            Text("\(Date(timeIntervalSince1970: s.createdAt / 1000).formatted(date: .abbreviated, time: .shortened)) · \(s.recipe.name.split(separator: " ").first.map(String.init) ?? s.recipe.name)\(modelPosition(s).map { " · ≈\($0) (model)" } ?? "") · \(s.status)\(s.experiment != nil ? " · A/B" : "")")
                                 .font(.caption).foregroundStyle(Theme.muted)
                         }
                     }
@@ -72,6 +72,12 @@ struct JournalView: View {
 }
 
 func bestLiking(_ s: Session) -> Double? { s.tastings.compactMap { $0.liking }.max() }
+/// Theoretical TDS / extraction of the first mixed cup, for list rows (labelled as model).
+func modelPosition(_ s: Session) -> String? {
+    guard let cup = s.cups.first(where: { $0.blendedAt != nil }), let inp = cupInput(from: s, cupId: cup.id),
+          let c = ExtractionModel.estimate(session: s, cupInput: inp).central else { return nil }
+    return "\(fmt2(c.cupTdsPercent)) % / \(fmt1(c.servedYieldPercent)) %"
+}
 
 struct ImportPreviewView: View {
     let preview: ImportPreview
@@ -159,7 +165,7 @@ struct SessionDetailView: View {
                 }
                 ForEach(s.cups.filter { $0.blendedAt != nil }, id: \.id) { c in
                     if let inp = cupInput(from: s, cupId: c.id) {
-                        Section(c.label + " — position") { BrewPositionView(session: s, input: inp) }
+                        Section(c.label + " — position") { BrewPositionView(session: s, input: inp, cupId: c.id) }
                     }
                 }
                 Section("Tasting") {

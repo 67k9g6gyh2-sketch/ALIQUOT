@@ -14,7 +14,7 @@ public enum Prov {
 }
 
 public enum CoreInfo {
-    public static let coreVersion = "1.1.0"
+    public static let coreVersion = "1.2.0"
     public static let schemaVersion = 1
     public static let eps = 1e-9
 }

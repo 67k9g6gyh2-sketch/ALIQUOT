@@ -1,6 +1,6 @@
-# Verification and limitations report — ALIQUOT 1.1.0
+# Verification and limitations report — ALIQUOT 1.2.0
 
-**Date:** 29 November 2026 · **Core:** 1.1.0 · **Schema:** 1 (unchanged; 1.0 journals open as-is)
+**Date:** 29 November 2026 · **Core:** 1.2.0 · **Schema:** 1 (unchanged; 1.0 and 1.1 journals open as-is)
 
 This report separates what was actually checked from what was only written. Nothing below claims an iPhone or a scale was tested.
 
@@ -10,7 +10,7 @@ This report separates what was actually checked from what was only written. Noth
 |---|---|---|
 | Golden fixture (dossier §07) | `tests/core.test.js` | Every value matches: 14.95 g E, 179.95 g cup, 1.819 g solids, 1.0108363434…% TDS, 12.1266666667…% served yield, 13.20% recovered, 8.05 g / 0.161 g E reserved |
 | Property invariants P1–P14 | 2,000 random cases each (seeded) | Conservation, no phantom solutes, dilution, equal-concentration recombination, served ≤ collected, invalid inputs blocked, tare flags, weight-scaling invariance and yield linearity, time semantics, three-cup shortfall, temperature identity, provenance in exports, lossless export/import with tamper detection |
-| Web edition end-to-end | `tests/e2e.js`, headless Chrome at 390 px and 320 px | 45 checks: full V4.2 brew with simulated clock, **reload mid-hold resumes from timestamps**, overrun prompt, scale-guided mix, E reserved, final-mass discrepancy blocks strength until reconciled, measured-TDS mode, scenario chart, A/B planner with blind codes and compensation water, JSON/CSV export, re-import dry run, tampered import rejected, no horizontal overflow, no console errors |
+| Web edition end-to-end | `tests/e2e.js`, headless Chrome at 390 px and 320 px | 65 checks: full V4.2 brew with simulated clock, **reload mid-hold resumes from timestamps**, overrun prompt, scale-guided mix, E reserved, final-mass discrepancy blocks strength until reconciled, measured-TDS mode, scenario chart, A/B planner with blind codes and compensation water, JSON/CSV export, re-import dry run, tampered import rejected, theoretical position and ratio line, expected taste hidden before tasting and opened after, tasted-vs-expected line, journal rows with model position, last-brew card, no horizontal overflow, no console errors |
 | CRC implementations | Catalogue check values for "123456789" | CRC-16/MODBUS = 0x4B37, CRC-16/CMS = 0xAEE7 |
 | TIMEMORE protocol layout | Official repository document, read 28 Nov 2026 | Service FFF0, notify FFF1, write FFF2, A5 5A framing, Int32 big-endian weight every 100 ms |
 | Swift core (`swift test`, GitHub Actions macOS 15, Xcode 16.4, Swift 6.1) | Same fixtures as the JS tests | 25/25: golden fixture, scenario grid parity with JS, properties, a real web-edition export decoded and re-encoded losslessly with matching checksum, recipe parity, 12 reference BLE frames, fragmentation/corruption, calibration, stable-weight logic |
@@ -26,6 +26,18 @@ After you mix a cup, **Where this brew sits** places it on the brewing chart, la
 - **Checks:** the model reproduces Liang's equilibrium equation and the universal brewing curve exactly in tests, conserves extractable solubles across all 27 runs, never adds solids with water, and puts every run on the cup's ratio line. At brew ratio 15 its equilibrium TDS (1.41 %) sits within Liang's measured 1.36 ± 0.09 %.
 - **Not validated on your brewer.** Beaker immersion data do not include a Switch/UFO bed, paper filter, cooling slurry or the ZP6. The first refractometer readings will show whether the model is biased; the card then compares measured against model.
 
+## New in 1.2 — expected taste
+
+Under the chart, **Expected taste** turns the theoretical position into directions for eight attributes — sweetness, acidity, citrus/berry fruit, tea/floral, body, bitterness, astringency, roast/ash — each compared with a classic 1.25 % TDS / 20 % extraction drip cup.
+
+- **Source of the directions:** trained-panel sensory maps of drip coffee. Batali, Ristenpart & Guinard (2020, *Sci Rep*) found TDS had by far the largest effect and extraction a smaller one; sour, citrus and berry rise with TDS and fall with extraction; bitter, astringent and body rise with TDS; tea-like rises with extraction. Frost et al. (2020) found coffee sweeter at lower TDS. Guinard et al. (2023) mapped the same regions on a sensory brewing chart.
+- **What is shown:** words (*noticeably more / more / about typical / less / noticeably less*), never scores. Each line says how many of the 27 model variants give the same direction (*likely*, *leaning* or *uncertain*). That is a count of plausible physics, not a probability.
+- **Honest flags:** a typical V4.2 cup models at about 14 % whole-brew extraction, below the studied 16–24 % window, so the extraction part is flagged as extrapolated. Clarity/separation is not predicted — no study links it to TDS or extraction.
+- **Your blend design:** holding back early E is described in direction only. In time-separated drip fractions the early liquid was the most sour and bitter (Batali et al. 2020, *JSFA*), but drip fractions are not V4.2 stages.
+- **Expectation bias:** the section stays collapsed until you have tasted that cup ("tap to reveal"). After you taste, it opens and compares each rating with your own average over earlier brews (or the scale midpoint until you have three), giving *as expected*, *opposite* or *in between*.
+- **Brew to brew:** each brew is compared with your previous one on the same recipe. Model errors shared by both brews largely cancel, so this difference is more trustworthy than either absolute position.
+- **Not a liking prediction.** Guinard et al. found consumers split into preference clusters; your blind tastings decide what you like.
+
 ## Written but not yet verified
 
 - **The native app compiles, but its screens have never run.** CI proves the Swift code builds and the core is correct; it does not launch the UI. No simulator UI test and no on-device run yet.
@@ -33,13 +45,14 @@ After you mix a cup, **Where this brew sits** places it on the brewing chart, la
 - **No real iPhone run** of either edition. Headless Chrome is not iOS Safari: Home Screen install, wake lock, the share sheet, IndexedDB durability and the beep are untested on a phone.
 - **No Bluetooth hardware test.** The driver is read-only and decodes only the published open protocol. The weight scale factor, CRC reflection and CRC byte order are **not stated** in the protocol document, so ALIQUOT accepts four CRC variants, records which matched, and shows grams only after you confirm against the display twice (≥ 10 g apart). Whether your Black Mirror 2 uses this protocol at all is unknown.
 - **Stable-weight policy is provisional** (1.0 s window, ±0.2 g, 5 samples, stale after 2 s). It needs tuning from real traces.
-- **Research papers were not re-read** for this build. Summaries come from the dossier; each record in `bibliography.json` says so (`rereadThisBuild: false`). No app equation depends on a published coefficient — they are mass-balance derivations.
+- **Most research papers were not re-read.** Liang 2021, Liang 2023 and Batali, Ristenpart & Guinard 2020 (*Sci Rep*) were read for 1.1–1.2; other summaries come from the dossier, and each record in `bibliography.json` says which (`rereadThisBuild`). The cup math is mass balance; the model and expected taste use published coefficients and directions, labelled theoretical.
+- **Expected taste is untested against your palate.** The maps come from drip coffee at ~65 °C tasted by trained panels; V4.2 is fractionated and you taste at ~60 °C and ~45 °C.
 - **Your scale is a TES008** (label photo, 29 Nov 2026): Black Mirror 2 from 2020 with two weighing platforms (Main ≤ 2,000 g, Slave ≤ 1,000 g, 0.1 g). TIMEMORE's published protocol covers TES017/TES016, so Bluetooth stays diagnostics-only until a raw trace from your scale is decoded. The BrewOS notes could not be fetched.
 - **FRACT Lab 3.0 migration**: neither its source nor an export was provided. Any non-ALIQUOT JSON is archived verbatim as a legacy record (kept in every backup), not converted.
 
 ## Deliberate limits (by design)
 
-- No TDS or extraction without measured TDS or an explicitly chosen, visibly labelled scenario. Default report: unknown.
+- Measured strength stays *unknown* without a refractometer reading. The theoretical position and expected taste are always labelled *theoretical · not measured* and are never exported as measurements.
 - No writes to the scale (tare, timer, settings) in 1.0.
 - Temperature estimate is adiabatic (ignores heat loss to air); it never assumes a missing temperature and never promises 60 °C.
 - Yields count solids that reached the vessels or cup, not total extraction from the grounds.

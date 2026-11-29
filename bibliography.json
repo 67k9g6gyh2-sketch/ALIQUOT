@@ -11,7 +11,7 @@
       "rereadThisBuild": false,
       "supports": "In one commercial continuous drip brew (210 g / 3.8 L, ~91 °C, 30 s fractions), later fractions tended to be weaker and less sour/bitter, with more sweet and tea/floral descriptor intensity.",
       "notEstablished": "Any E:M:L concentration, kinetics or 65 % E optimum for closed-valve sequential immersion (V4.2).",
-      "usedFor": "Fraction labels, separate fraction tasting, research-scope warnings."
+      "usedFor": "Fraction labels, separate fraction tasting, research-scope warnings. · Expected taste: direction only for reserved early fractions (v1.2)."
     },
     {
       "id": "R02",
@@ -22,7 +22,7 @@
       "rereadThisBuild": false,
       "supports": "Sensory descriptors and consumer liking map onto regions of TDS / extraction / brew ratio; consumers formed two preference clusters, so no single ideal box.",
       "notEstablished": "Your personal optimum; plotting assumed V4.2 recovery as if it were their measured extraction axis.",
-      "usedFor": "Redrawn chart, measured vs scenario marks, personal preference overlay instead of a universal target."
+      "usedFor": "Redrawn chart, measured vs scenario marks, personal preference overlay instead of a universal target. · Expected taste: Sensory BCC regions and the studied 1.0–1.5 % / 16–24 % window (v1.2)."
     },
     {
       "id": "R03",
@@ -68,7 +68,7 @@
       "rereadThisBuild": false,
       "supports": "Different attributes relate differently to strength, extraction and roast; one under/ideal/over label is inadequate.",
       "notEstablished": "Personal sweetness predictions from grind clicks or collected mass.",
-      "usedFor": "Multi-attribute taste card with intensity separate from liking."
+      "usedFor": "Multi-attribute taste card with intensity separate from liking. · Expected taste: sweeter at lower TDS (v1.2)."
     },
     {
       "id": "R06",
@@ -131,10 +131,11 @@
       "doi": "https://doi.org/10.1038/s41598-020-73341-4",
       "access": "full-text",
       "dossierStatus": "INSPECTED LOCAL PDF",
-      "rereadThisBuild": false,
-      "supports": "With strength and extraction matched, brew temperature (~87–93 °C) had limited extra sensory effect in drip.",
+      "rereadThisBuild": true,
+      "supports": "With strength and extraction matched, brew temperature (~87–93 °C) had limited extra sensory effect in drip. The same study varied TDS and extraction: TDS had by far the largest sensory effect (PCA dimension 1, 72.2 %), extraction a smaller one (10.5 %); sour, citrus and berry rose with TDS and fell with extraction; bitter, astringent and viscous rose with TDS; black tea rose with extraction; brown roast/ashy peaked at high TDS and extraction.",
       "notEstablished": "That 94 vs 90 °C has no effect on any immersion stage.",
-      "usedFor": "Kettle setting, slurry and serving temperature are separate fields."
+      "usedFor": "Kettle setting, slurry and serving temperature are separate fields. · Expected taste directions (v1.2).",
+      "accessedOn": "2026-11-29"
     },
     {
       "id": "R12",

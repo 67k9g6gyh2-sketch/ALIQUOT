@@ -4,7 +4,7 @@
 
 A private, offline brewing instrument for multi-fraction recombination — built around the V4.2 E/M/L protocol — with four destinations only: **Brew → Mix → Taste → Journal**. Science (charts, scenarios, A/B tests, diagnostics) stays behind one optional **Explore** button.
 
-Every number carries its provenance: *scale · manual*, *scale · bluetooth*, *measured TDS*, *nominal*, *theoretical · not measured*, *scenario · not measured*, or *not recorded*. Without a refractometer, measured strength stays **unknown**; after each brew a clearly labelled **theoretical position** on the brewing chart (published full-immersion extraction model + your logged times and weights, with a plausible range) shows where the cup probably sits.
+Every number carries its provenance: *scale · manual*, *scale · bluetooth*, *measured TDS*, *nominal*, *theoretical · not measured*, *scenario · not measured*, or *not recorded*. Without a refractometer, measured strength stays **unknown**; after each brew a clearly labelled **theoretical position** on the brewing chart (published full-immersion extraction model + your logged times and weights, with a plausible range) shows where the cup probably sits. Below it, **expected taste** gives the direction of eight attributes versus a classic drip cup, from published sensory maps — hidden until you have tasted, then compared with what you rated.
 
 ## Editions
 

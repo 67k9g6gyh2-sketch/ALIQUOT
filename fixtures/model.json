@@ -634,5 +634,237 @@
       "Late: water taken as the 40 g target (actual not entered)",
       "Dose is the recipe target (not marked as weighed)"
     ]
+  },
+  "expectedTaste": {
+    "words": [
+      "about typical",
+      "about typical",
+      "about typical",
+      "about typical",
+      "noticeably less",
+      "noticeably less",
+      "noticeably less",
+      "noticeably less"
+    ],
+    "indices": [
+      0.1220433305526949,
+      0.1279566694473051,
+      0.1279566694473051,
+      -0.1279566694473051,
+      -1.009705116087542,
+      -1.3889257112658246,
+      -1.3889257112658246,
+      -1.3889257112658246
+    ],
+    "agree": [
+      11,
+      11,
+      11,
+      11,
+      15,
+      16,
+      16,
+      16
+    ],
+    "confidence": [
+      "uncertain",
+      "uncertain",
+      "uncertain",
+      "uncertain",
+      "leaning",
+      "leaning",
+      "leaning",
+      "leaning"
+    ],
+    "headline": "Central estimate, compared with a classic 1.25 % / 20 % drip cup: noticeably less body, bitterness, astringency and roast/ash; sweetness, acidity, citrus/berry fruit and tea/floral notes about typical.",
+    "agreement": "15–16 of 27 plausible model variants agree with the more/less calls.",
+    "flags": [
+      "Extraction 13.9 % is outside the studied 16–24 % window — the extraction part is extrapolated."
+    ],
+    "design": "You held back 30 % of E (model ≈ 2.9 % TDS, your most concentrated fraction). In time-fractionated drip brews the first fractions were the most sour, bitter and smoky, later ones sweeter, fruitier and more floral (Batali 2020) — so holding early liquid back should, if anything, push this cup further toward sweet and tea/floral and away from sour and bitter than its strength alone suggests. Direction only: drip fractions are not V4.2 stages.",
+    "versusWebSample": {
+      "sentence": "Versus your previous brew: essentially the same position (+0.00 % TDS, +0.0 % extraction).",
+      "words": [
+        "about the same",
+        "about the same",
+        "about the same",
+        "about the same",
+        "about the same",
+        "about the same",
+        "about the same",
+        "about the same"
+      ]
+    },
+    "versusClassic": {
+      "sentence": "Versus your previous brew (-0.16 % TDS, -6.1 % extraction): slightly more sweetness, less body, less bitterness, less astringency, less roast/ash.",
+      "words": [
+        "slightly more",
+        "about the same",
+        "about the same",
+        "about the same",
+        "less",
+        "less",
+        "less",
+        "less"
+      ]
+    },
+    "points": [
+      {
+        "tds": 1.45,
+        "pe": 22,
+        "words": [
+          "noticeably less",
+          "more",
+          "more",
+          "less",
+          "more",
+          "noticeably more",
+          "noticeably more",
+          "noticeably more"
+        ],
+        "indices": [
+          -1.2999999999999998,
+          0.5499999999999998,
+          0.5499999999999998,
+          -0.5499999999999998,
+          0.9249999999999998,
+          1.0499999999999998,
+          1.0499999999999998,
+          1.0499999999999998
+        ],
+        "headline": "Central estimate, compared with a classic 1.25 % / 20 % drip cup: noticeably more bitterness, astringency and roast/ash; more acidity, citrus/berry fruit and body; noticeably less sweetness; less tea/floral notes.",
+        "flags": []
+      },
+      {
+        "tds": 1.1,
+        "pe": 17,
+        "words": [
+          "more",
+          "about typical",
+          "about typical",
+          "about typical",
+          "less",
+          "less",
+          "less",
+          "less"
+        ],
+        "indices": [
+          0.47499999999999964,
+          -0.22499999999999964,
+          -0.22499999999999964,
+          0.22499999999999964,
+          -0.7874999999999996,
+          -0.9749999999999996,
+          -0.9749999999999996,
+          -0.9749999999999996
+        ],
+        "headline": "Central estimate, compared with a classic 1.25 % / 20 % drip cup: more sweetness; less body, bitterness, astringency and roast/ash; acidity, citrus/berry fruit and tea/floral notes about typical.",
+        "flags": []
+      },
+      {
+        "tds": 0.9,
+        "pe": 25,
+        "words": [
+          "more",
+          "noticeably less",
+          "noticeably less",
+          "noticeably more",
+          "noticeably less",
+          "less",
+          "less",
+          "less"
+        ],
+        "indices": [
+          0.5249999999999999,
+          -2.025,
+          -2.025,
+          2.025,
+          -1.0875,
+          -0.7749999999999999,
+          -0.7749999999999999,
+          -0.7749999999999999
+        ],
+        "headline": "Central estimate, compared with a classic 1.25 % / 20 % drip cup: noticeably more tea/floral notes; more sweetness; noticeably less acidity, citrus/berry fruit and body; less bitterness, astringency and roast/ash.",
+        "flags": [
+          "Cup strength 0.90 % is outside the studied 1.0–1.5 % TDS window — directions are extrapolated.",
+          "Extraction 25.0 % is outside the studied 16–24 % window — the extraction part is extrapolated."
+        ]
+      }
+    ],
+    "tasting": {
+      "intensity": {
+        "fruit": 3,
+        "sweetness": 4,
+        "juiciness": 1,
+        "clarity": 4,
+        "body": 0,
+        "finish": 5
+      }
+    },
+    "history": [
+      {
+        "intensity": {
+          "body": 3,
+          "juiciness": 2,
+          "finish": 2
+        }
+      },
+      {
+        "intensity": {
+          "body": 2,
+          "juiciness": 3,
+          "finish": 3
+        }
+      },
+      {
+        "intensity": {
+          "body": 4,
+          "juiciness": 2,
+          "finish": 2
+        }
+      }
+    ],
+    "tastingChecks": [
+      {
+        "id": "sweet",
+        "baseline": 2.5,
+        "baselineKind": "scale midpoint",
+        "tasted": 1,
+        "expected": 0,
+        "verdict": "not a firm expectation"
+      },
+      {
+        "id": "sour",
+        "baseline": 2.3333333333333335,
+        "baselineKind": "your mean of 3",
+        "tasted": -1,
+        "expected": 0,
+        "verdict": "not a firm expectation"
+      },
+      {
+        "id": "citrus",
+        "baseline": 2.5,
+        "baselineKind": "scale midpoint",
+        "tasted": 0,
+        "expected": 0,
+        "verdict": "not a firm expectation"
+      },
+      {
+        "id": "body",
+        "baseline": 3,
+        "baselineKind": "your mean of 3",
+        "tasted": -1,
+        "expected": -1,
+        "verdict": "as expected"
+      },
+      {
+        "id": "astringent",
+        "baseline": 2.3333333333333335,
+        "baselineKind": "your mean of 3",
+        "tasted": 1,
+        "expected": 1,
+        "verdict": "as expected"
+      }
+    ]
   }
 }

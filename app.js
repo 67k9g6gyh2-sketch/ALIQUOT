@@ -6,7 +6,7 @@
   'use strict';
   const C = window.AliquotCore;
   const PROV = C.PROV;
-  const APP_VERSION = '1.1.0';
+  const APP_VERSION = '1.2.0';
   const root = document.getElementById('app');
   const announcer = document.getElementById('announce');
 
@@ -469,7 +469,7 @@
   }
   const stamp = () => new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
   const journalActions = {
-    async open(d) { state.journalId = d.id; state.compare = false; render(); window.scrollTo(0, 0); },
+    async open(d) { state.tab = 'journal'; state.journalId = d.id; state.compare = false; render(); window.scrollTo(0, 0); },
     async back() { state.journalId = null; state.compare = false; render(); },
     async compare() { state.compare = !state.compare; state.journalId = null; render(); },
     async resume(d) { const s = byId(d.id); state.activeId = s.id; state.cupId = s.cups[0].id; state.tab = s.status === 'brewing' ? 'brew' : s.status === 'mixing' ? 'mix' : 'taste'; if (s.status === 'brewing') keepAwake(true); render(); },
@@ -628,13 +628,19 @@
     return `<header class="top">
       <div class="wordmark" aria-label="ALIQUOT Coffee Lab">ALIQUOT<small>COFFEE LAB</small></div>
       <div class="spacer"></div>
-      <button class="pill" data-act="scale" aria-label="Scale connection: Manual. Tap for details."><span class="dot" aria-hidden="true"></span>Scale: Manual</button>
+      <button class="pill" data-act="scale" aria-label="Scale connection: Manual. Tap for details."><span class="dot" aria-hidden="true"></span><span class="pfx">Scale: </span>Manual</button>
       <button class="pill" data-act="open" aria-label="Explore: fraction data, charts, research">Explore</button>
     </header>`;
   }
   function tabs() {
-    const t = [['brew', 'Brew', '1'], ['mix', 'Mix', '2'], ['taste', 'Taste', '3'], ['journal', 'Journal', '4']];
-    return `<nav class="tabs" aria-label="Main">${t.map(([id, label, n]) => `<button data-act="tab" data-v="${id}" ${state.tab === id ? 'aria-current="page"' : ''}><span class="n" aria-hidden="true">${n}</span>${label}</button>`).join('')}</nav>`;
+    const icon = {
+      brew: '<path d="M12 3c3 4.2 6 7.6 6 11a6 6 0 0 1-12 0c0-3.4 3-6.8 6-11z"/>',
+      mix: '<path d="M8 3h8M9 3v6l-4.5 8.5A2.5 2.5 0 0 0 6.7 21h10.6a2.5 2.5 0 0 0 2.2-3.5L15 9V3"/><path d="M7 15h10"/>',
+      taste: '<path d="M4 8h13v5a6 6 0 0 1-6 6h-1a6 6 0 0 1-6-6z"/><path d="M17 10h1.5a2.5 2.5 0 0 1 0 5H17"/><path d="M8 3c0 1.5 1 1.5 1 3M12 3c0 1.5 1 1.5 1 3"/>',
+      journal: '<path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M5 17a3 3 0 0 1 3-3h11M9 8h6"/>'
+    };
+    const t = [['brew', 'Brew'], ['mix', 'Mix'], ['taste', 'Taste'], ['journal', 'Journal']];
+    return `<nav class="tabs" aria-label="Main">${t.map(([id, label]) => `<button data-act="tab" data-v="${id}" ${state.tab === id ? 'aria-current="page"' : ''}><svg class="ico" viewBox="0 0 24 24" aria-hidden="true">${icon[id]}</svg>${label}</button>`).join('')}</nav>`;
   }
   function stepsBar(s) {
     return `<div class="steps" aria-hidden="true">${s.stages.map((st, i) => `<span class="${i < s.stageIndex ? 'done' : i === s.stageIndex ? 'now' : ''}"></span>`).join('')}</div>`;
@@ -654,6 +660,7 @@
       <h1>Brew</h1>
       <button class="btn primary giant" data-act="start" aria-describedby="startdesc">Start ${esc(r.name.split(' ')[0])}</button>
       <p id="startdesc" class="muted small">${esc(r.name)} · ${g1(parseNum(setup.dose))} g · ${r.stages.map((x) => x.waterGrams + ' g').join(' / ')}${r.bypass.length ? ' · bypass ' + r.bypass.map((b) => b.grams + ' g').join(' + ') : ''}</p>
+      ${lastBrewCard()}
       <label class="field"><span>Bean</span><input data-field="setup" data-key="bean" value="${esc(setup.bean)}" list="beans" placeholder="e.g. Victrola Colombia Nohora Nelly" autocomplete="off"></label>
       <datalist id="beans">${state.settings.beans.map((b) => `<option value="${esc(b)}">`).join('')}</datalist>
       <details class="sec"><summary>Recipe &amp; equipment</summary><div class="body">
@@ -667,6 +674,14 @@
         <datalist id="waters">${state.settings.waters.map((w) => `<option value="${esc(w.name)}">`).join('')}</datalist>
       </div></details>
       <p class="small muted">Times start when each pour ends. Weights are what you read on the scale — the app never invents them.</p>`;
+  }
+  function lastBrewCard() {
+    const last = [...state.sessions].filter((x) => x.cups.some((c) => c.blendedAt)).sort((a, b) => b.createdAt - a.createdAt)[0];
+    if (!last) return '';
+    const e = sessionEstimate(last); const l = bestLiking(last);
+    return `<button class="entry lastbrew" data-act="openEntry" data-id="${last.id}" aria-label="Open last brew">
+      <span class="t">Last brew · ${esc(last.bean.name || 'Unnamed bean')}</span><span class="mono">${isNum(l) ? `♥ ${l}` : ''}</span>
+      <span class="s">${when(last.createdAt)}${e ? ` · ≈${r2(e.est.central.cupTdsPercent)} % TDS at ${r1(e.est.central.servedYieldPercent)} % <span class="tag model">model</span>` : ''}${isNum(l) ? '' : ' · not tasted yet'}</span></button>`;
   }
   function viewStage(s) {
     const st = curStage(s); const i = s.stageIndex; const n = s.stages.length;
@@ -777,7 +792,8 @@
         <label class="field"><span>Weighed the served cup separately? (optional)</span><input inputmode="decimal" data-field="finalMass" value="${cup.measuredFinalMass ? cup.measuredFinalMass.valueGrams : ''}" placeholder="grams"></label>
         ${m.finalMassStatus === 'discrepancy' || (m.finalMassStatus || '').startsWith('reconciled') ? reconcileBox(m, cup) : ''}
         ${m.finalMassStatus === 'consistent' ? '<p class="small"><span class="tag measured">consistent</span> weighed cup matches the logged streams.</p>' : ''}
-        <p class="small muted">Cup strength: ${ev.mode === 'measured' ? 'from measured TDS — see Explore' : ev.mode === 'scenario' ? 'scenario only — see Explore' : '<b>unknown</b> (no refractometer reading). That is the truthful default.'}</p>
+        ${(() => { const e = C.modelCupEstimate(s, C.cupInputFromSession(s, cup.id)); return e.ok ? `<p class="teaser"><span class="tag model">theoretical</span> ≈ <b>${r2(e.central.cupTdsPercent)} % TDS</b> at <b>${r1(e.central.servedYieldPercent)} %</b> extraction — chart and expected taste below.</p>` : ''; })()}
+        <p class="small muted">Measured strength: ${ev.mode === 'measured' ? 'from your TDS readings — see Explore' : ev.mode === 'scenario' ? 'scenario only — see Explore' : '<b>unknown</b> (no refractometer). Only a reading can measure it.'}</p>
         <div class="row"><button class="btn primary grow" data-act="toTaste">Taste</button><button class="btn small ghost" data-act="restart">Restart mix</button></div>
       </div>${positionCard(s, cup, C.cupInputFromSession(s, cup.id))}`;
     }
@@ -809,17 +825,29 @@
   // ---- Taste
   function tasteCard(key, opts) {
     const t = tasteDraft(key);
-    return `<div class="card"><h3 style="margin-top:0">${opts.title}</h3>${opts.sub ? `<p class="small muted">${opts.sub}</p>` : ''}
-      <label class="field"><span>Measured temperature (°C, optional)</span><input inputmode="decimal" data-field="taste" data-key="${key}" data-f="measuredTempC" value="${esc(t.measuredTempC)}"></label>
-      <p class="small muted" style="margin-top:10px">How <b>strong</b> is each? 0 none · 5 very strong</p>
+    const nDesc = t.descriptors.length;
+    return `<div class="card taste"><div class="row"><h3 class="grow" style="margin:0">${opts.title}</h3>${opts.sub ? `<span class="small muted">${opts.sub}</span>` : ''}</div>
+      <p class="small muted" style="margin:6px 0 2px">How <b>strong</b>? 0 none · 5 very strong</p>
       ${ATTRS.map(([a, l]) => `<div class="attr"><div class="name"><span>${l}</span><span class="mono">${isNum(t.intensity[a]) ? t.intensity[a] : '–'}</span></div>
         <div class="scale5" role="group" aria-label="${l} intensity">${[0, 1, 2, 3, 4, 5].map((v) => `<button data-act="int" data-key="${key}" data-attr="${a}" data-v="${v}" aria-pressed="${t.intensity[a] === v}" aria-label="${l} ${v}">${v}</button>`).join('')}</div></div>`).join('')}
-      <p class="small muted" style="margin-top:14px">How much do you <b>like</b> it? ${isNum(t.liking) ? `<b>${t.liking} · ${LIKING[t.liking - 1]}</b>` : ''}</p>
+      <p class="small muted" style="margin:12px 0 4px">How much do you <b>like</b> it? ${isNum(t.liking) ? `<b>${t.liking} · ${LIKING[t.liking - 1]}</b>` : ''}</p>
       <div class="scale9" role="group" aria-label="Overall liking 1 to 9">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map((v) => `<button data-act="like" data-key="${key}" data-v="${v}" aria-pressed="${t.liking === v}" aria-label="${v}, ${LIKING[v - 1]}">${v}</button>`).join('')}</div>
-      <p class="small muted" style="margin-top:14px">Descriptors</p>
-      <div class="chips">${DESCRIPTORS.map((d) => `<button class="chip" data-act="desc" data-key="${key}" data-v="${esc(d)}" aria-pressed="${t.descriptors.includes(d)}">${esc(d)}</button>`).join('')}</div>
-      <label class="field"><span>Your own words (1–2, comma separated)</span><input id="desc-${key}" placeholder="e.g. Italian plum, cola"></label>
+      <details class="sec mini"><summary>Descriptors &amp; temperature<span class="small muted">${nDesc ? ` · ${nDesc} chosen` : ' · optional'}</span></summary><div class="body">
+        <div class="chips">${DESCRIPTORS.map((d) => `<button class="chip" data-act="desc" data-key="${key}" data-v="${esc(d)}" aria-pressed="${t.descriptors.includes(d)}">${esc(d)}</button>`).join('')}</div>
+        <label class="field"><span>Your own words (1–2, comma separated)</span><input id="desc-${key}" placeholder="e.g. Italian plum, cola"></label>
+        <label class="field"><span>Measured cup temperature (°C)</span><input inputmode="decimal" data-field="taste" data-key="${key}" data-f="measuredTempC" value="${esc(t.measuredTempC)}"></label>
+      </div></details>
       <button class="btn primary block" data-act="saveTaste" data-key="${key}" ${opts.data}>Save tasting</button></div>`;
+  }
+  /** One-line tasted-vs-expected summary under a saved tasting (hidden in blind trials until the key is revealed). */
+  function tastedVsExpectedLine(s, c, t) {
+    const est = C.modelCupEstimate(s, C.cupInputFromSession(s, c.id));
+    if (!est.ok) return '';
+    const ex = C.expectedTasteForEstimate(est, C.cupInputFromSession(s, c.id));
+    const history = state.sessions.filter((x) => x.id !== s.id).flatMap((x) => x.tastings.filter((tt) => tt.cupId && !tt.fractionId));
+    const cmp = C.compareTasting(ex, t, history).filter((x) => x.verdict === 'as expected' || x.verdict === 'opposite to expected');
+    if (!cmp.length) return '<p class="small muted" style="margin:6px 0 0">Compared with the chart prediction: no firm calls to check — see Mix → Expected taste.</p>';
+    return `<p class="small" style="margin:6px 0 0">Vs chart prediction: ${cmp.map((x) => `${esc(x.label.split(' ')[0])} <b>${x.verdict === 'as expected' ? '✓ as expected' : '✗ opposite'}</b>`).join(' · ')}</p>`;
   }
   function viewTaste() {
     const s = active() || (state.journalId && byId(state.journalId));
@@ -836,7 +864,7 @@
       for (const c of cups) {
         const d = done(c.id, r);
         if (!c.blendedAt) { html += `<div class="card muted">${esc(cupName(c))} is not mixed yet.</div>`; continue; }
-        html += d.length ? `<div class="card"><b>${esc(cupName(c))}</b> · ${d.map((t) => `liking ${t.liking ?? '–'}${isNum(t.measuredTempC) ? ` at ${t.measuredTempC} °C` : ''}${t.descriptors.length ? ' · ' + esc(t.descriptors.join(', ')) : ''}`).join(' | ')} <span class="tag measured">saved</span></div>`
+        html += d.length ? `<div class="card"><b>${esc(cupName(c))}</b> · ${d.map((t) => `liking ${t.liking ?? '–'}${isNum(t.measuredTempC) ? ` at ${t.measuredTempC} °C` : ''}${t.descriptors.length ? ' · ' + esc(t.descriptors.join(', ')) : ''}`).join(' | ')} <span class="tag measured">saved</span>${blind ? '' : tastedVsExpectedLine(s, c, d[d.length - 1])}</div>`
           : tasteCard(`${c.id}-${r}`, { title: `${esc(cupName(c))} · ~${r} °C`, sub: c.blendedAt ? `<span data-tick="since" data-t="${c.blendedAt}">${Math.round((now() - c.blendedAt) / 60000)}</span> min since blending` : '', data: `data-cup="${c.id}" data-round="${r}"` });
       }
       if (blind && cups.every((c) => done(c.id, r).length)) {
@@ -872,9 +900,9 @@
       <div class="row"><button class="btn small" data-act="exportJSON">Export JSON</button><button class="btn small" data-act="exportCSV">Export CSV</button><button class="btn small ghost" data-act="exportDict">CSV dictionary</button><button class="btn small" data-act="importPick">Import</button>
         ${list.length >= 2 ? '<button class="btn small" data-act="compare">Compare last two</button>' : ''}<button class="btn small ghost" data-act="help">How it works</button></div>
       <input type="file" id="import-file" accept="application/json,.json" class="sr" aria-hidden="true" tabindex="-1">
-      <div class="card flat">${list.length ? list.map((s) => `<button class="entry" data-act="openEntry" data-id="${s.id}">
-        <span class="t">${s.starred ? '★ ' : ''}${esc(s.bean.name || 'Unnamed bean')}</span><span class="mono">${bestLiking(s) ?? ''}</span>
-        <span class="s">${when(s.createdAt)} · ${esc(s.recipe.name)} · ${esc(s.status)}${s.experiment ? ' · A/B' : ''}</span></button>`).join('') : '<p class="muted">No brews yet.</p>'}</div>
+      <div class="card flat">${list.length ? list.map((s) => { const e = sessionEstimate(s); const l = bestLiking(s); return `<button class="entry" data-act="openEntry" data-id="${s.id}">
+        <span class="t">${s.starred ? '★ ' : ''}${esc(s.bean.name || 'Unnamed bean')}</span><span class="mono">${isNum(l) ? `♥ ${l}` : ''}</span>
+        <span class="s">${when(s.createdAt)} · ${esc(s.recipe.name.split(' ')[0])}${e ? ` · ≈${r2(e.est.central.cupTdsPercent)} % / ${r1(e.est.central.servedYieldPercent)} % <span class="tag model">model</span>` : ''} · ${esc(s.status)}${s.experiment ? ' · A/B' : ''}</span></button>`; }).join('') : '<p class="muted">No brews yet.</p>'}</div>
       ${state.legacy.length ? `<details class="sec"><summary>Archived legacy records (${state.legacy.length})</summary><div class="body"><p class="small muted">Imported verbatim from a non-ALIQUOT file (e.g. FRACT Lab). Nothing was converted or dropped; they are included in every backup.</p>
         ${state.legacy.map((l) => `<p class="small">${esc(l.fileName || 'file')} · ${when(l.importedAt)}</p>`).join('')}</div></details>` : ''}
       <p class="small muted">Storage: ${storageMode === 'indexeddb' ? 'on-device database' : 'browser fallback storage (less durable)'}${state.persisted ? ' · protected from automatic clearing' : ''}.</p>`;
@@ -891,7 +919,8 @@
       <div class="row"><button class="btn primary grow" data-act="importApply">Import</button><button class="btn" data-act="importCancel">Cancel</button></div></div>`;
   }
   function stageSummary(s) {
-    return s.stages.map((st) => { const t = C.stageTiming(st, now(), s.brewStartAt); return `<dt>${esc(st.label)}</dt><dd>${st.water ? g1(st.water.valueGrams) : g1(st.waterTarget) + '*'} g · hold ${isNum(t.actualHoldSec) ? Math.round(t.actualHoldSec) + ' s' : '—'} · drain ${isNum(t.drawdownSec) ? Math.round(t.drawdownSec) + ' s' : '—'}</dd>`; }).join('');
+    return `<table class="cmp"><thead><tr><th>Stage</th><th>Water g</th><th>Hold s</th><th>Drain s</th></tr></thead><tbody>${s.stages.map((st) => { const t = C.stageTiming(st, now(), s.brewStartAt);
+      return `<tr><td>${esc(st.label)}</td><td>${st.water ? g1(st.water.valueGrams) : g1(st.waterTarget) + '*'}</td><td>${isNum(t.actualHoldSec) ? Math.round(t.actualHoldSec) : '—'}</td><td>${isNum(t.drawdownSec) ? Math.round(t.drawdownSec) : '—'}</td></tr>`; }).join('')}</tbody></table>`;
   }
   function viewEntry(s) {
     if (!s) { state.journalId = null; return viewJournal(); }
@@ -906,12 +935,13 @@
       <div class="card"><h3 style="margin-top:0">Setup</h3><dl class="kv"><dt>Dose</dt><dd>${g2(s.dose.valueGrams)} g ${provTag(s.dose.provenance)}</dd>
         <dt>Grinder</dt><dd>${esc(s.equipment.grinder.name)} ${esc(s.equipment.grinder.setting)}</dd><dt>Dripper / filter</dt><dd>${esc(s.equipment.dripper)} / ${esc(s.equipment.filter)}</dd>
         <dt>Kettle</dt><dd>${isNum(s.equipment.kettleTempC.value) ? s.equipment.kettleTempC.value + ' °C' : '—'} ${provTag('nominal')}</dd><dt>Water</dt><dd>${esc(s.equipment.water || '—')}</dd></dl></div>
-      <div class="card"><h3 style="margin-top:0">Stages</h3><dl class="kv">${stageSummary(s)}</dl><p class="small muted">* recipe target (nominal) — actual water not entered.</p></div>
-      <div class="card"><h3 style="margin-top:0">Fractions</h3><table class="cmp"><thead><tr><th></th><th>Collected</th><th>Sampled</th><th>Lost</th><th>Used</th><th>Left</th></tr></thead><tbody>
-        ${s.fractions.map((f) => { const v = inv[f.id]; return `<tr><td>${esc(f.label)}</td><td>${g1(v.collected)}</td><td>${g1(v.sampled)}</td><td>${g1(v.lost)}</td><td>${g1(v.allocated)}</td><td>${g1(v.remaining)}</td></tr>`; }).join('')}</tbody></table></div>
+      <div class="card"><h3 style="margin-top:0">Stages</h3>${stageSummary(s)}<p class="small muted">* recipe target (nominal) — actual water not entered.</p></div>
+      <div class="card"><h3 style="margin-top:0">Fractions (g)</h3><table class="cmp"><thead><tr><th></th><th>Collected</th><th>Taken out</th><th>In cups</th><th>Left</th></tr></thead><tbody>
+        ${s.fractions.map((f) => { const v = inv[f.id]; return `<tr><td>${esc(f.id)}</td><td>${g1(v.collected)}</td><td>${g1(v.sampled + v.lost)}</td><td>${g1(v.allocated)}</td><td>${g1(v.remaining)}</td></tr>`; }).join('')}</tbody></table>
+        <p class="small muted">Taken out = tasting samples + spills.</p></div>
       ${cups.map(({ c, ev }) => `<div class="card"><h3 style="margin-top:0">${esc(c.label)}${c.code ? ` · code ${esc(c.code)}` : ''}${c.condition ? ` · ${esc(c.condition)}` : ''}</h3><dl class="kv">
         <dt>Cup mass (logged)</dt><dd>${g1(ev.masses.modelMass)} g</dd>${ev.masses.measuredFinalMass !== null ? `<dt>Weighed</dt><dd>${g1(ev.masses.measuredFinalMass)} g · ${esc(ev.masses.finalMassStatus)}</dd>` : ''}
-        <dt>Strength</dt><dd>${ev.strength ? `${pct(ev.strength.cupTdsPercent, 3)} ${provTag(ev.strength.provenance)}` : 'unknown'}</dd></dl></div>`).join('')}
+        <dt>Measured strength</dt><dd>${ev.strength && ev.mode === 'measured' ? `${pct(ev.strength.cupTdsPercent, 3)} ${provTag(ev.strength.provenance)}` : 'unknown'}</dd></dl></div>`).join('')}
       ${s.cups.filter((c) => c.blendedAt).map((c) => positionCard(s, c, C.cupInputFromSession(s, c.id))).join('')}
       <div class="card"><h3 style="margin-top:0">Tasting</h3>${s.tastings.length ? s.tastings.map((t) => `<p class="small">${t.fractionId ? 'Fraction ' + esc(t.fractionId) : esc((s.cups.find((c) => c.id === t.cupId) || {}).label || '')}${t.round ? ` · ~${t.round} °C` : ''}${isNum(t.measuredTempC) ? ` (measured ${t.measuredTempC} °C)` : ''} · liking <b>${t.liking ?? '–'}</b> · ${ATTRS.map(([a, l]) => isNum(t.intensity[a]) ? `${l.split(' ')[0].toLowerCase()} ${t.intensity[a]}` : '').filter(Boolean).join(', ')}${t.descriptors.length ? ' · ' + esc(t.descriptors.join(', ')) : ''}</p>`).join('') : '<p class="muted small">None recorded.</p>'}
         ${s.preferences.length ? `<p class="small">Preferences: ${s.preferences.map((p) => `~${p.round} °C → ${p.preferredCupId ? esc((s.cups.find((c) => c.id === p.preferredCupId) || {}).condition || p.preferredCupId) : 'none'}`).join('; ')}</p>` : ''}</div>
@@ -1011,6 +1041,47 @@
   const r2 = (x) => (isNum(x) ? x.toFixed(2) : '—');
   const r1 = (x) => (isNum(x) ? x.toFixed(1) : '—');
 
+  /** First mixed cup's model estimate for a session (used in lists and comparisons). */
+  function sessionEstimate(x) {
+    const cup = (x.cups || []).find((c) => c.blendedAt);
+    if (!cup) return null;
+    const input = C.cupInputFromSession(x, cup.id);
+    const est = C.modelCupEstimate(x, input);
+    return est.ok ? { est, input, cup } : null;
+  }
+  const ARROW = { 2: '▲▲', 1: '▲', 0: '＝', '-1': '▼', '-2': '▼▼' };
+
+  /** Expected taste from the chart position — hidden until tasted unless revealed (expectation bias). */
+  function expectedTasteBlock(s, cup, est, input) {
+    const ex = C.expectedTasteForEstimate(est, input);
+    if (!ex.ok) return '';
+    const mine = s.tastings.filter((t) => t.cupId === cup.id && !t.fractionId).sort((a, b) => a.at - b.at);
+    const latest = mine[mine.length - 1];
+    const prevS = state.sessions.filter((x) => x.id !== s.id && x.createdAt < s.createdAt && x.recipe && x.recipe.id === s.recipe.id)
+      .sort((a, b) => b.createdAt - a.createdAt).find((x) => sessionEstimate(x));
+    let vsPrev = null;
+    if (prevS) { const pe = sessionEstimate(prevS); vsPrev = C.compareWithPrevious(ex, C.expectedTasteForEstimate(pe.est, pe.input)); }
+    const history = state.sessions.filter((x) => x.id !== s.id).flatMap((x) => x.tastings.filter((t) => t.cupId && !t.fractionId));
+    const cmp = latest ? C.compareTasting(ex, latest, history) : [];
+    const youWord = (d) => (d > 0 ? 'higher' : d < 0 ? 'lower' : 'middling');
+    return `<details class="sec"${latest ? ' open' : ''}><summary>Expected taste<span class="small muted hint">${latest ? '' : ' — tap to reveal'}</span></summary><div class="body">
+      ${latest ? '' : '<p class="small muted">Taste first, then reveal: knowing a prediction changes what you notice (expectation bias).</p>'}
+      <p><b>${esc(ex.headline)}</b></p>
+      ${ex.agreement ? `<p class="small muted">${esc(ex.agreement)} A refractometer reading would settle the strength and sharpen every line.</p>` : ''}
+      <ul class="tendencies">
+        ${ex.items.map((i) => `<li><span class="lbl">${esc(i.label)}</span><span class="tend"><span aria-hidden="true">${ARROW[i.dir]}</span> ${esc(i.word)}</span><span class="conf conf-${i.confidence}">${i.confidence} · ${i.agree}/${i.total}</span></li>`).join('')}
+      </ul>
+      ${ex.flags.map((f) => `<p class="small"><span class="tag warn">outside studied range</span> ${esc(f)}</p>`).join('')}
+      ${ex.design ? `<p class="small"><b>Your blend design.</b> ${esc(ex.design)}</p>` : ''}
+      ${vsPrev ? `<p class="small"><b>${esc(vsPrev.sentence)}</b> <span class="muted">${esc(vsPrev.note)}</span></p>` : ''}
+      ${cmp.length ? `<h3>You tasted vs expected</h3><table class="cmp taste-exp"><thead><tr><th>Attribute</th><th>You</th><th>Verdict</th></tr></thead><tbody>
+        ${cmp.map((c) => `<tr><td>${esc(c.label)}</td><td>${c.rating}/5 · ${youWord(c.tasted)}</td><td>${esc(c.verdict)}</td></tr>`).join('')}
+        </tbody></table><p class="small muted">"You" is compared with ${esc(cmp[0].baselineKind)}. Clean finish is read as the opposite of astringency.</p>` : ''}
+      <p class="small muted">${ex.notPredicted.map(esc).join(' ')} ${esc(ex.basis)}</p>
+      <details class="sec"><summary>Evidence for each line</summary><div class="body">${ex.items.map((i) => `<p class="small"><b>${esc(i.label)}:</b> ${esc(i.evidence)} <span class="muted">[${i.sources.join(', ')}]</span></p>`).join('')}</div></details>
+    </div></details>`;
+  }
+
   /** "Where this brew sits" — theoretical position on the brewing chart, with an exact ratio line. */
   function positionCard(s, cup, input, extras = {}) {
     const est = C.modelCupEstimate(s, input);
@@ -1042,7 +1113,7 @@
     return `<div class="card position">
       <h3 style="margin-top:0">Where this brew sits ${est.ok ? '<span class="tag model">theoretical · not measured</span>' : ''}</h3>
       ${chart}
-      <p class="small legend"><span class="key k-model"></span> your cup (model) &nbsp;<span class="key k-band"></span> plausible range &nbsp;<span class="key k-whole"></span> whole brew before reserving / bypass &nbsp;<span class="key k-ratio"></span> exact mass line &nbsp;<span class="key k-ref"></span> historical SCA box</p>
+      <p class="small legend"><span><span class="key k-model"></span>cup (model)</span><span><span class="key k-band"></span>range</span><span><span class="key k-whole"></span>whole brew</span><span><span class="key k-ratio"></span>mass line</span><span><span class="key k-ref"></span>SCA box</span></p>
       ${est.ok ? `<div class="stats">
         <div class="stat"><span class="lab">Cup strength</span><span class="val">≈ ${r2(c.cupTdsPercent)} %</span><span class="rng">TDS · range ${r2(rg.cupTdsPercent[0])}–${r2(rg.cupTdsPercent[1])}</span></div>
         <div class="stat"><span class="lab">Extraction (served cup)</span><span class="val">≈ ${r1(c.servedYieldPercent)} %</span><span class="rng">range ${r1(rg.servedYieldPercent[0])}–${r1(rg.servedYieldPercent[1])}</span></div>
@@ -1051,6 +1122,7 @@
       </div>` : `<p class="small">Theoretical position unavailable: ${esc((est.reasons || []).join('; ') || 'not enough logged data')}.</p>`}
       ${slope ? `<p class="small">Exact from your scale: this cup lies on the line <b>TDS = extraction × ${slope.toFixed(4)}</b> (${r1(D)} g dose ÷ ${r1(M)} g cup). Only the position along it is estimated.</p>` : ''}
       ${check}
+      ${est.ok ? expectedTasteBlock(s, cup, est, input) : ''}
       ${est.ok ? `<details class="sec"><summary>How this is estimated</summary><div class="body">
         <p class="small">Your logged times, water and fraction weights run through a published full-immersion extraction model: at first wetting about half of the equilibrium amount dissolves at once (the "rinse"), the rest approaches equilibrium exponentially, each drain removes liquid at the bed's concentration, and the liquid left in the bed carries into the next stage. Bypass water adds no coffee.</p>
         <p class="small">Model fraction strengths: ${fr}</p>
@@ -1222,7 +1294,7 @@
       <ol><li><b>Brew</b>: tap Start. For each fraction: tare, pour, tap <b>I finished pouring</b>, wait for the hold, <b>Open valve</b>, tap <b>Flow stopped</b>, type the grams.</li>
       <li><b>Mix</b>: tare the carafe and follow the scale targets — M, then L, then 65 % of what E you have, then bypass water.</li>
       <li><b>Taste</b> at ~60 °C and ~45 °C. <b>Journal</b> saves everything as you go.</li></ol>
-      <p class="small muted">Without a refractometer, cup strength is shown as unknown. That is deliberate.</p>
+      <p class="small muted">After mixing you'll see where the brew sits on the brewing chart and its expected taste — both theoretical and labelled so. Only a refractometer can measure strength.</p>
       <button class="btn primary block" data-act="walkDone">Got it</button></div></div>`;
   }
 
@@ -1263,7 +1335,7 @@
 
   // ============================================================ events
   const ACT = {
-    tab: (d) => { state.tab = d.v; state.overpour = null; render(); window.scrollTo(0, 0); },
+    tab: (d) => { if (d.v === 'journal' && state.tab === 'journal') { state.journalId = null; state.compare = false; } state.tab = d.v; state.overpour = null; render(); window.scrollTo(0, 0); },   // re-tap Journal → back to the list (iOS convention)
     ...brewActions,
     start: brewActions.start, resume: journalActions.resume,
     ...mixActions, record: mixActions.record,

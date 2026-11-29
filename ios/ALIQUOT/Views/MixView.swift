@@ -90,7 +90,13 @@ struct MixView: View {
                     Button("Save") { model.setFinalMass(parseNumber(finalMassText)); finalMassText = "" }
                 }
                 reconcileView(ev, cup)
-                Text(ev.mode == .measured ? "Cup strength: from measured TDS — see Explore." : ev.mode == .scenario ? "Cup strength: scenario only — see Explore." : "Cup strength: **unknown** (no refractometer reading). That is the truthful default.")
+                if let full = cupInput(from: s, cupId: cup.id), let c = ExtractionModel.estimate(session: s, cupInput: full).central {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        ProvTag(provenance: ExtractionModel.provenance)
+                        Text("≈ **\(fmt2(c.cupTdsPercent)) % TDS** at **\(fmt1(c.servedYieldPercent)) %** extraction — chart and expected taste below.").font(.subheadline)
+                    }
+                }
+                Text(ev.mode == .measured ? "Measured strength: from your TDS readings — see Explore." : ev.mode == .scenario ? "Measured strength: scenario only — see Explore." : "Measured strength: **unknown** (no refractometer). Only a reading can measure it.")
                     .font(.footnote).foregroundStyle(Theme.muted)
                 HStack {
                     Button("Taste") { model.tab = .taste }.buttonStyle(.borderedProminent).tint(Theme.accent).foregroundStyle(Theme.accentInk)
@@ -99,7 +105,7 @@ struct MixView: View {
             }
         }
         if cur == nil, let full = cupInput(from: s, cupId: cup.id) {
-            Card { BrewPositionView(session: s, input: full) }
+            Card { BrewPositionView(session: s, input: full, cupId: cup.id) }
         }
         Card {
             Text("Pour log").font(.headline)

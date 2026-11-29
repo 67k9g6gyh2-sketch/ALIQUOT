@@ -31,3 +31,11 @@ Basis codes: **DERIVED** = follows from mass/energy conservation with the stated
 | Sequential stages, perfect mixing at drain, bed liquid carries over | DERIVED + hypothesis | `simulateStages` | conservation across 27 runs; monotonic in k and K·Emax |
 | Model range from 3 × 3 × 3 parameter grid | R03, R03b (reported ranges) | `MODEL.grid` | range brackets central estimate |
 | Model never exported or shown as measured (`model` provenance) | DESIGN | `PROV.MODEL`, UI tags | E2E |
+| Expected taste: direction of 8 attributes vs a classic 1.25 % / 20 % drip cup from the chart position | R11, R05, R02 (signs); DERIVED index | `SENSORY`, `expectedTaste`, `ExpectedTaste.swift` | directions follow the maps; JS↔Swift parity vectors |
+| Agreement = how many of the 27 model runs give the same direction (likely / leaning / uncertain) | DESIGN (unweighted grid, not a probability) | `expectedTaste` | fixture agreement counts |
+| Outside 1.0–1.5 % TDS or 16–24 % extraction → "extrapolated" flag | R02 (studied window) | `expectedTaste.flags` | flag test |
+| Reserved E pushes away from sour/bitter (direction only) | R01 (drip fractions, not V4.2 stages) | `expectedTaste.design` | fixture design text |
+| Brew-to-brew comparison of model positions | DERIVED (shared parameter errors cancel) | `compareWithPrevious` | fixture vectors |
+| Tasted vs expected against your own mean (≥ 3 tastings) or the midpoint; clean finish = inverse of astringency | DESIGN | `compareTasting` | personal-baseline test |
+| Expected taste hidden until the cup is tasted | DESIGN (expectation bias; R05/R13 blind-tasting practice) | Mix / Journal / Explore | E2E: closed before tasting, open after |
+| Clarity / separation not predicted | No published TDS/extraction link | `SENSORY.notPredicted` | — |

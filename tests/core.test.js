@@ -522,3 +522,60 @@ test('model fixture matches (shared with Swift)', () => {
   assert.ok(est.assumptions.some((a) => /Early: water taken as the 60 g target/.test(a)));
   assert.ok(!est.assumptions.some((a) => /Middle: water/.test(a)));
 });
+
+// ------------------------------------------------ expected taste
+test('taste directions follow the published maps', () => {
+  const at = (tds, pe) => Object.fromEntries(C.expectedTaste({ tds, pe }).items.map((i) => [i.id, i.index]));
+  const centre = at(1.25, 20);
+  for (const id of ['sour', 'citrus', 'teaFloral', 'body', 'bitter', 'astringent', 'roast']) near(centre[id], 0, 1e-12);
+  const strong = at(1.5, 20), weak = at(1.0, 20);
+  for (const id of ['bitter', 'astringent', 'body', 'sour', 'citrus', 'roast']) assert.ok(strong[id] > weak[id], id);   // rise with TDS
+  for (const id of ['sweet', 'teaFloral']) assert.ok(strong[id] < weak[id], id);                                      // fall with TDS
+  const lowPE = at(1.25, 16), highPE = at(1.25, 24);
+  assert.ok(lowPE.sour > highPE.sour && lowPE.citrus > highPE.citrus);       // sour/citrus fall with extraction
+  assert.ok(lowPE.teaFloral < highPE.teaFloral && lowPE.bitter < highPE.bitter);
+  assert.ok(at(1.25, 18).sweet > at(1.25, 24).sweet && at(1.25, 18).sweet > at(1.25, 14).sweet);   // sweet peaks near 18 %
+  // TDS outweighs extraction (Batali 2020): one half-range of TDS moves sour more than one half-range of PE
+  assert.ok(Math.abs(at(1.5, 20).sour) > Math.abs(at(1.25, 16).sour));
+});
+
+test('taste flags extrapolation and reports agreement honestly', () => {
+  const r = C.expectedTaste({ tds: 1.05, pe: 13.9, runs: [{ tds: 0.8, pe: 11 }, { tds: 1.6, pe: 22 }] });
+  assert.ok(r.flags.some((f) => /16–24 %/.test(f)));
+  assert.ok(!r.flags.some((f) => /1\.0–1\.5 %/.test(f)));
+  const bitter = r.items.find((i) => i.id === 'bitter');
+  assert.equal(bitter.total, 2);
+  assert.equal(bitter.confidence, 'uncertain');          // one variant says more, one says less
+  assert.match(r.headline, /^Central estimate/);
+  assert.equal(C.expectedTaste({ tds: null, pe: 20 }).ok, false);
+});
+
+test('expected taste from the model fixture; reserved E noted; brew-to-brew comparison', () => {
+  const fx = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'fixtures', 'model.json'), 'utf8'));
+  const inp = C.cupInputFromSession(fx.session, fx.session.cups[0].id);
+  const est = C.modelCupEstimate(fx.session, inp);
+  const ex = C.expectedTasteForEstimate(est, inp);
+  assert.ok(ex.ok);
+  assert.equal(ex.items[0].total, 27);
+  assert.match(ex.design, /held back \d+ % of E/);
+  assert.deepEqual(ex.items.map((i) => i.word), fx.expectedTaste.words);
+  const same = C.compareWithPrevious(ex, ex);
+  assert.ok(same.changed.length === 0 && /essentially the same/.test(same.sentence));
+  const stronger = C.expectedTaste({ tds: ex.tds + 0.2, pe: ex.pe });
+  const cmp = C.compareWithPrevious(stronger, ex);
+  assert.ok(cmp.items.find((i) => i.id === 'bitter').word.includes('more'));
+  assert.ok(cmp.items.find((i) => i.id === 'sweet').word.includes('less'));
+});
+
+test('tasted vs expected: clean finish is the inverse of astringency; personal baseline after 3 brews', () => {
+  const ex = C.expectedTaste({ tds: 0.95, pe: 20 });          // weak → less astringent → cleaner finish expected
+  const astr = ex.items.find((i) => i.id === 'astringent');
+  assert.ok(astr.dir < 0);
+  const c1 = C.compareTasting(ex, { intensity: { finish: 5 } }, []);
+  assert.equal(c1.find((x) => x.id === 'astringent').verdict, 'as expected');
+  assert.equal(c1[0].baselineKind, 'scale midpoint');
+  const hist = [{ intensity: { finish: 5 } }, { intensity: { finish: 5 } }, { intensity: { finish: 5 } }];
+  const c2 = C.compareTasting(ex, { intensity: { finish: 5 } }, hist);
+  assert.equal(c2[0].baselineKind, 'your mean of 3');
+  assert.equal(c2[0].verdict, 'in between');                 // same as your usual
+});

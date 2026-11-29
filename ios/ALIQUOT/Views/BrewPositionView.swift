@@ -6,6 +6,7 @@ import Charts
 struct BrewPositionView: View {
     let session: Session
     let input: CupInput
+    var cupId: String? = nil
     @State var showHow = false
 
     var body: some View {
@@ -18,7 +19,7 @@ struct BrewPositionView: View {
             HStack { Text("Where this brew sits").font(.headline); if est.ok { ProvTag(provenance: ExtractionModel.provenance) } }
             chart(est, measured: measured, slope: slope).frame(height: 240)
                 .accessibilityLabel(est.central.map { "Theoretical estimate: \(fmt2($0.cupTdsPercent)) percent TDS at \(fmt1($0.servedYieldPercent)) percent extraction" } ?? "No theoretical estimate")
-            Text("◇ your cup (model) · ▬ plausible range · ◆ whole brew before reserving/bypass · — exact mass line · ⬚ historical SCA box")
+            Text("◇ cup (model) · ▬ range · ◆ whole brew · — mass line · ⬚ SCA box")
                 .font(.caption2).foregroundStyle(Theme.muted)
             if let c = est.central {
                 LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
@@ -38,6 +39,7 @@ struct BrewPositionView: View {
                 Text("Measured \(fmt2(m.y)) % vs model \(fmt2(c.cupTdsPercent)) % — \(r.contains(m.y) ? "inside" : "outside") the model range. Measured readings are what count.")
                     .font(.footnote)
             }
+            if est.ok { ExpectedTasteView(session: session, input: input, estimate: est, cupId: cupId) }
             if est.ok {
                 DisclosureGroup("How this is estimated", isExpanded: $showHow) {
                     VStack(alignment: .leading, spacing: 6) {

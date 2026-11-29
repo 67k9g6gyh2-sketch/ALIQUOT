@@ -152,6 +152,7 @@ public enum ExtractionModel {
         public var groundsExtraction: ClosedRange<Double>? = nil
         public var fractionRange: [String: ClosedRange<Double>] = [:]
         public var runs = 0
+        public var allRuns: [Run] = []
         public var cupMass: Double? = nil
         public var ratioSlope: Double? = nil
     }
@@ -206,6 +207,7 @@ public enum ExtractionModel {
             if let r = span(runs.compactMap { $0.concentrations[f.id] }) { est.fractionRange[f.id] = r }
         }
         est.runs = runs.count
+        est.allRuns = runs
         est.cupMass = m
         est.ratioSlope = d / m
         return est

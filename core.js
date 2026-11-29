@@ -19,7 +19,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const CORE_VERSION = '1.1.0';
+  const CORE_VERSION = '1.2.0';
   const SCHEMA_VERSION = 1;
   const EPS = 1e-9;
 
@@ -761,8 +761,179 @@
       if (v.length) fractionRange[f.id] = [Math.min(...v), Math.max(...v)];
     }
     return { ...out, ok: true, provenance: PROV.MODEL, central, range, fractionRange, runs: runs.length,
+      allRuns: runs.map((r) => ({ cupTdsPercent: r.cupTdsPercent, servedYieldPercent: r.servedYieldPercent, recoveredYieldPercent: r.recoveredYieldPercent })),
       cupMass: M, doseGrams: D, ratioSlope: D / M,   // cup TDS % = served yield % × D / M — exact from masses
       note: 'All model points for this cup lie on its ratio line: the cup mass and dose are measured, only the dissolved coffee is estimated.' };
+  }
+
+  // ------------------------------------------- expected taste from chart position
+  /*
+   * Directional taste tendencies from published sensory maps of drip coffee, read at the cup's
+   * theoretical position. NOT an intensity prediction and NOT a liking score.
+   *
+   *  - Batali, Ristenpart & Guinard 2020 (Sci Rep, doi 10.1038/s41598-020-73341-4): TDS had the greatest impact
+   *    (PCA dim. 1, 72.2 %), extraction a lesser one (dim. 2, 10.5 %). Bitter, astringent, viscous
+   *    rise with TDS; sour, citrus, berry rise with TDS and fall with PE (sour: largest effect,
+   *    ~20/100 points corner to corner); black tea rises with PE and falls with TDS; brown roast /
+   *    ashy peak at high TDS and high PE; nutty and fruity lean to lower TDS. Served at 65 °C.
+   *  - Frost, Ristenpart & Guinard 2020 (J Food Sci): more bitter and sour at higher TDS, sweeter
+   *    at lower TDS, across three roasts.
+   *  - Guinard et al. 2023 (J Food Sci 88:2168): Sensory BCC — sour/citrus/red fruit at high TDS &
+   *    low PE; bitter/astringent/roasted at high TDS & high PE; "sweet" at low TDS & low-to-medium
+   *    PE (~18 %). Studied window TDS 1.0–1.5 %, PE 16–24 %, drip only.
+   *  - Batali et al. 2020 (JSFA): in time-fractionated drip, bitter/sour/smoky correlated with
+   *    fraction TDS; sweet/fruity/floral negatively — used only as a direction for reserved fractions.
+   *
+   * Index = sT·(TDS − 1.25)/0.25 + 0.5·sP·(PE − 20)/4, signs sT/sP ∈ {−1, 0, +1} from the papers,
+   * the 0.5 reflecting PE's smaller effect; sweet uses distance from its ~18 % PE peak. Words, not
+   * numbers, are shown. Every tendency is re-evaluated on all 27 model runs and labelled by how many
+   * agree with the central call (likely ≥ 80 %, leaning ≥ 55 %, else uncertain) — an unweighted
+   * count of plausible physics, not a probability.
+   */
+  const SENSORY = Object.freeze({
+    centre: Object.freeze({ tds: 1.25, pe: 20 }),
+    half: Object.freeze({ tds: 0.25, pe: 4 }),
+    peWeight: 0.5,
+    studied: Object.freeze({ tds: [1.0, 1.5], pe: [16, 24] }),
+    attributes: Object.freeze([
+      { id: 'sweet', label: 'Sweet impression', short: 'sweetness', tasteKey: 'sweetness', tds: -1, pePeak: 18,
+        evidence: 'Sweeter at lower TDS (Frost 2020); "sweet" sits at low TDS and ~18 % extraction on the Sensory BCC (Guinard 2023).', sources: ['R05', 'R02'] },
+      { id: 'sour', label: 'Sourness / acidity', short: 'acidity', tasteKey: 'juiciness', tds: 1, pe: -1,
+        evidence: 'Sour rises with TDS and falls with extraction — the largest effect measured (Batali 2020); high TDS / low extraction corner (Guinard 2023).', sources: ['R11', 'R02', 'R05'] },
+      { id: 'citrus', label: 'Citrus / berry fruit', short: 'citrus/berry fruit', tasteKey: 'fruit', tds: 1, pe: -1,
+        evidence: 'Citrus and berry rise with TDS and fall with extraction (Batali 2020; Guinard 2023).', sources: ['R11', 'R02'] },
+      { id: 'teaFloral', label: 'Tea-like / floral', short: 'tea/floral notes', tasteKey: null, tds: -1, pe: 1,
+        evidence: 'Black tea rises with extraction and falls with TDS (Batali 2020); floral and fruity lean to lower TDS (Batali 2020, drip fractions).', sources: ['R11', 'R01'] },
+      { id: 'body', label: 'Body / viscosity', short: 'body', tasteKey: 'body', tds: 1, pe: 0.5,
+        evidence: 'Viscous rises with TDS (Batali 2020) and with extraction in later work.', sources: ['R11', 'R02'] },
+      { id: 'bitter', label: 'Bitterness', short: 'bitterness', tasteKey: null, tds: 1, pe: 1,
+        evidence: 'Bitter rises with TDS (Batali 2020; Frost 2020); bitter corner is high TDS and high extraction (Guinard 2023).', sources: ['R11', 'R05', 'R02'] },
+      { id: 'astringent', label: 'Astringency (dry finish)', short: 'astringency', tasteKey: 'finish', inverseTaste: true, tds: 1, pe: 1,
+        evidence: 'Astringent rises with TDS (Batali 2020); astringent corner is high TDS and high extraction (Guinard 2023).', sources: ['R11', 'R02'] },
+      { id: 'roast', label: 'Roasted / ashy', short: 'roast/ash', tasteKey: null, tds: 1, pe: 1,
+        evidence: 'Brown roast and ashy peak at high TDS and high extraction (Batali 2020; Guinard 2023).', sources: ['R11', 'R02'] }
+    ]),
+    notPredicted: Object.freeze(['Clarity / separation — no published link to TDS or extraction; only your tasting can tell.'])
+  });
+
+  function sensoryIndex(attr, tds, pe) {
+    const t = (tds - SENSORY.centre.tds) / SENSORY.half.tds;
+    if (isNum(attr.pePeak)) return attr.tds * t - SENSORY.peWeight * Math.abs(pe - attr.pePeak) / SENSORY.half.pe;
+    return attr.tds * t + SENSORY.peWeight * attr.pe * (pe - SENSORY.centre.pe) / SENSORY.half.pe;
+  }
+  function tendencyWord(i) {
+    if (i >= 1) return { dir: 2, word: 'noticeably more' };
+    if (i >= 0.35) return { dir: 1, word: 'more' };
+    if (i > -0.35) return { dir: 0, word: 'about typical' };
+    if (i > -1) return { dir: -1, word: 'less' };
+    return { dir: -2, word: 'noticeably less' };
+  }
+
+  /**
+   * Expected taste for a modelled (or measured) cup.
+   * position = { tds, pe, runs?: [{tds, pe}], reservedShare?: {fractionId, share, concentration} }
+   *   tds = cup TDS %, pe = whole-brew extraction % (all collected fractions ÷ dose — the drip-PE analogue).
+   */
+  function expectedTaste(position) {
+    const { tds, pe } = position;
+    if (!isNum(tds) || !isNum(pe)) return { ok: false, reason: 'No position on the chart' };
+    const runs = (position.runs || []).filter((r) => isNum(r.tds) && isNum(r.pe));
+    const flags = [];
+    if (tds < SENSORY.studied.tds[0] || tds > SENSORY.studied.tds[1]) flags.push(`Cup strength ${tds.toFixed(2)} % is outside the studied 1.0–1.5 % TDS window — directions are extrapolated.`);
+    if (pe < SENSORY.studied.pe[0] || pe > SENSORY.studied.pe[1]) flags.push(`Extraction ${pe.toFixed(1)} % is outside the studied 16–24 % window — the extraction part is extrapolated.`);
+    const items = SENSORY.attributes.map((a) => {
+      const idx = sensoryIndex(a, tds, pe);
+      const t = tendencyWord(idx);
+      // Agreement across the plausible-physics variants (not a probability — the grid is unweighted).
+      let agree = null, total = 0;
+      if (runs.length) {
+        total = runs.length;
+        agree = runs.filter((r) => Math.sign(tendencyWord(sensoryIndex(a, r.tds, r.pe)).dir) === Math.sign(t.dir)).length;
+      }
+      const share = total ? agree / total : 1;
+      const confidence = share >= 0.8 ? 'likely' : share >= 0.55 ? 'leaning' : 'uncertain';
+      return { id: a.id, label: a.label, short: a.short, tasteKey: a.tasteKey, inverseTaste: !!a.inverseTaste, index: idx, dir: t.dir, word: t.word,
+        agree, total, confidence, consistent: confidence !== 'uncertain', evidence: a.evidence, sources: a.sources };
+    });
+    // Headline from the central estimate (published parameter values), with agreement stated alongside.
+    const groups = {};
+    for (const i of items) (groups[i.word] = groups[i.word] || []).push(i);
+    const join = (l) => (l.length <= 1 ? l.join('') : l.slice(0, -1).join(', ') + ' and ' + l[l.length - 1]);
+    const order = ['noticeably more', 'more', 'noticeably less', 'less', 'about typical'];
+    const phrases = order.filter((w) => groups[w]).map((w) => w === 'about typical'
+      ? `${join(groups[w].map((i) => i.short))} about typical`
+      : `${w} ${join(groups[w].map((i) => i.short))}`);
+    const headline = `Central estimate, compared with a classic ${SENSORY.centre.tds} % / ${SENSORY.centre.pe} % drip cup: ${phrases.join('; ')}.`;
+    const firm = items.filter((i) => i.dir !== 0);
+    const agreement = runs.length && firm.length
+      ? `${Math.min(...firm.map((i) => i.agree))}–${Math.max(...firm.map((i) => i.agree))} of ${runs.length} plausible model variants agree with the ${firm.length > 1 ? 'more/less calls' : 'call'}.`
+      : null;
+    let design = null;
+    const rs = position.reservedShare;
+    if (rs && rs.share > 0.02) {
+      design = `You held back ${Math.round(rs.share * 100)} % of ${rs.fractionId}${isNum(rs.concentration) ? ` (model ≈ ${(100 * rs.concentration).toFixed(1)} % TDS, your most concentrated fraction)` : ''}. In time-fractionated drip brews the first fractions were the most sour, bitter and smoky, later ones sweeter, fruitier and more floral (Batali 2020) — so holding early liquid back should, if anything, push this cup further toward sweet and tea/floral and away from sour and bitter than its strength alone suggests. Direction only: drip fractions are not V4.2 stages.`;
+    }
+    return { ok: true, tds, pe, items, headline, agreement, flags, design, notPredicted: SENSORY.notPredicted,
+      basis: 'Published sensory maps of drip coffee tasted at ~65 °C by trained panels (Batali 2020; Frost 2020; Guinard 2023). They describe tendencies, not your preferences; your blind tastings decide what you like.' };
+  }
+
+  /** Expected taste straight from a model estimate (central + all 27 runs) and the cup's reserved fractions. */
+  function expectedTasteForEstimate(est, cupInput) {
+    if (!est || !est.ok) return { ok: false, reason: (est && est.reasons || []).join('; ') || 'No model estimate' };
+    let reservedShare = null;
+    for (const f of cupInput.fractions || []) {
+      if (!isNum(f.collected) || f.collected <= 0) continue;
+      const avail = Math.max(0, f.collected - (f.sampled || 0) - (f.lost || 0) - (f.allocatedElsewhere || 0));
+      const sel = (cupInput.selected || {})[f.id] || 0;
+      const share = avail > 0 ? (avail - sel) / avail : 0;
+      const c = est.central.concentrations[f.id];
+      if (share > 0.02 && (!reservedShare || (isNum(c) && c > (reservedShare.concentration || 0)))) reservedShare = { fractionId: f.id, share, concentration: c };
+    }
+    return expectedTaste({ tds: est.central.cupTdsPercent, pe: est.central.recoveredYieldPercent,
+      runs: (est.allRuns || []).map((r) => ({ tds: r.cupTdsPercent, pe: r.recoveredYieldPercent })), reservedShare });
+  }
+
+  /**
+   * Model-to-model comparison with an earlier brew. Parameter errors shared by both brews largely
+   * cancel, so differences are more trustworthy than either absolute position.
+   */
+  function compareWithPrevious(cur, prev) {
+    if (!cur || !cur.ok || !prev || !prev.ok) return null;
+    const z = (x, d) => (Math.abs(x) < 0.5 * Math.pow(10, -d) ? 0 : x);   // no '-0.00'
+    const dT = z(cur.tds - prev.tds, 2), dP = z(cur.pe - prev.pe, 1);
+    const items = cur.items.map((it) => {
+      const before = prev.items.find((x) => x.id === it.id);
+      const d = it.index - (before ? before.index : it.index);
+      const word = d >= 0.6 ? 'more' : d >= 0.2 ? 'slightly more' : d <= -0.6 ? 'less' : d <= -0.2 ? 'slightly less' : 'about the same';
+      return { id: it.id, label: it.label, short: it.short, delta: d, word };
+    });
+    const changed = items.filter((i) => i.word !== 'about the same');
+    return { dTds: dT, dPe: dP, items, changed,
+      sentence: changed.length ? `Versus your previous brew (${dT >= 0 ? '+' : ''}${dT.toFixed(2)} % TDS, ${dP >= 0 ? '+' : ''}${dP.toFixed(1)} % extraction): ` + changed.map((i) => `${i.word} ${i.short}`).join(', ') + '.'
+        : `Versus your previous brew: essentially the same position (${dT >= 0 ? '+' : ''}${dT.toFixed(2)} % TDS, ${dP >= 0 ? '+' : ''}${dP.toFixed(1)} % extraction).`,
+      note: 'Model-to-model difference: errors common to both brews largely cancel. Most reliable when recipe, grind and filter are unchanged.' };
+  }
+
+  /**
+   * Compare a tasting with expectations. Baseline = your own mean for that attribute across other
+   * brews when ≥ 3 exist (personal scale), otherwise the scale midpoint 2.5.
+   */
+  function compareTasting(expected, tasting, history) {
+    if (!expected || !expected.ok || !tasting) return [];
+    const out = [];
+    for (const it of expected.items) {
+      if (!it.tasteKey || !tasting.intensity || !isNum(tasting.intensity[it.tasteKey])) continue;
+      const prev = (history || []).map((h) => h.intensity && h.intensity[it.tasteKey]).filter(isNum);
+      const baseline = prev.length >= 3 ? prev.reduce((a, b) => a + b, 0) / prev.length : 2.5;
+      const r = tasting.intensity[it.tasteKey];
+      const d = r - baseline;
+      let tasted = d >= 0.75 ? 1 : d <= -0.75 ? -1 : 0;
+      const expDir = Math.sign(it.dir) * (it.inverseTaste ? -1 : 1);   // clean finish is the inverse of astringency
+      const verdict = !it.consistent || expDir === 0 ? 'not a firm expectation' : tasted === 0 ? 'in between' : tasted === expDir ? 'as expected' : 'opposite to expected';
+      out.push({ id: it.id, label: it.label, tasteKey: it.tasteKey, rating: r, baseline, baselineKind: prev.length >= 3 ? `your mean of ${prev.length}` : 'scale midpoint',
+        tasted, expected: expDir, verdict });
+    }
+    return out;
   }
 
   // ------------------------------------------------ experiment planning
@@ -1099,6 +1270,7 @@
     evaluateCup, cupInputFromSession, evaluateSessionCup, massBalance, stageTiming, mixTemperature,
     chartPoint, bypassPath, earlyReturnPath, sensitivityGrid, checkReservations, planEqualMassCups,
     MODEL, modelInputFromSession, simulateStages, modelGrid, modelCupEstimate,
+    SENSORY, sensoryIndex, expectedTaste, expectedTasteForEstimate, compareTasting, compareWithPrevious,
     mulberry32, shuffle, blindCodes, binomialTailAtLeast, preferenceSummary, triangleSummary,
     canonicalJSON, sha256Hex, buildExport, validateImport, planMerge, migrateSession,
     sessionsToCSV, csvDictionary
