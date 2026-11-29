@@ -318,6 +318,70 @@ async function brewStage(page, grams, holdSec, label) {
     ok(await q.evaluate(() => document.querySelector('.sheet').scrollWidth - window.innerWidth) <= 0, 'R2 sheet fits 320 px');
     ok(p3.errors.length === 0, 'no console errors in the R2 flow: ' + p3.errors.join(' | '));
     await p3.ctx.close();
+    // ------------------------------------------- HyTrac: pure percolation with fractions
+    const p4 = await newPage(browser, 390);
+    const h = p4.page;
+    await h.goto(BASE); await h.waitForSelector('.walk'); await act(h, 'walkDone');
+    await h.locator('details.sec summary', { hasText: 'Recipe' }).click();
+    await h.selectOption('select[data-key="recipeId"]', 'hytrac-p1'); await h.waitForTimeout(150);
+    ok(await h.locator('[data-act="start"]').textContent().then((t) => /HyTrac/.test(t)), 'HyTrac recipe selectable');
+    await act(h, 'start');
+    ok(await h.locator('ol.pulses li').count() === 3, 'pour schedule shown before the first water');
+    ok(await h.locator('.rack.brew figure.vessel.now').count() === 1, 'only the vessel being filled is marked');
+    await h.screenshot({ path: path.join(SHOTS, '390-27-hytrac-ready.png') });
+    await act(h, 'pourStart');
+    await h.clock.runFor(36_000); await h.waitForTimeout(80);
+    ok(await h.locator('ol.pulses li.done').count() === 2 && /Next at/.test(await h.locator('.phase').first().textContent()), 'schedule advances with the clock');
+    await h.clock.runFor(20_000); await h.waitForTimeout(80);
+    ok(await h.locator('[data-act="vesselSwitch"].due').count() === 1, 'switch to M highlighted at its suggested time');
+    await h.screenshot({ path: path.join(SHOTS, '390-28-hytrac-switch-due.png') });
+    await act(h, 'vesselSwitch');
+    ok(await h.locator('.rack.brew figure.vessel.now figcaption b').textContent() === 'M', 'rack follows the vessel switch');
+    await h.clock.runFor(25_000); await act(h, 'pourDone');
+    ok(await h.locator('.phase').first().textContent().then((t) => /Draining into/.test(t)), 'drain phase after the last pour');
+    await h.clock.runFor(25_000); await act(h, 'vesselSwitch');
+    await h.clock.runFor(50_000); await act(h, 'flowStop');
+    for (const [id, g] of [['E', '49.6'], ['M', '79.3'], ['L', '49.1']]) { await h.fill(`#w-${id}`, g); await act(h, 'saveFraction', `[data-frac="${id}"]`); }
+    ok(await h.locator('h1').first().textContent().then((t) => t === 'Mix'), 'HyTrac moves to Mix after weighing');
+    let c4 = 0;
+    for (const x of [79.3, 49.1, 49.6 * 0.65, 15]) { c4 += x; await h.fill('#mix-reading', c4.toFixed(1)); await act(h, 'record'); }
+    const m4 = await h.locator('main').textContent();
+    ok(/is mixed/.test(m4) && /Where this brew sits/.test(m4), 'HyTrac cup mixed and placed on the chart');
+    ok(/percolation version of the same model/.test(await h.locator('.position').first().innerHTML()), 'chart explains the percolation model');
+    const est4 = await h.evaluate(() => { const s = window.__aliquot.state.sessions[0]; const C = window.AliquotCore; const e = C.modelCupEstimate(s, C.cupInputFromSession(s, s.cups[0].id)); return { ok: e.ok, mode: e.mode, e: e.central.concentrations.E, m: e.central.concentrations.M }; });
+    ok(est4.ok && est4.mode === 'percolation' && est4.e > est4.m, 'percolation estimate: early drips strongest');
+    await h.screenshot({ path: path.join(SHOTS, '390-30-hytrac-mixed.png'), fullPage: true });
+    ok(p4.errors.length === 0, 'no console errors in the HyTrac flow: ' + p4.errors.join(' | '));
+    await p4.ctx.close();
+    // ------------------------------------------- scale trace recorder (Web Bluetooth browsers)
+    const p5 = await newPage(browser, 390);
+    await p5.ctx.addInitScript(() => {
+      const hex = 'a55a0101000900000924000f002a0063d3';   // a reference TIMEMORE weight frame (modbus-be, raw 2340)
+      const bytes = new Uint8Array(hex.match(/../g).map((x) => parseInt(x, 16)));
+      const fns = [];
+      const notify = { uuid: '0000fff1-0000-1000-8000-00805f9b34fb', properties: { notify: true }, addEventListener: (t, fn) => fns.push(fn),
+        startNotifications: async () => { setInterval(() => fns.forEach((fn) => fn({ target: { value: new DataView(bytes.slice().buffer) } })), 100); return notify; } };
+      const write = { uuid: '0000fff2-0000-1000-8000-00805f9b34fb', properties: { writeWithoutResponse: true }, writeValueWithoutResponse: async () => { window.__scaleWrites = (window.__scaleWrites || 0) + 1; } };
+      Object.defineProperty(navigator, 'bluetooth', { configurable: true, value: { requestDevice: async (o) => { window.__traceOpts = o; return {
+        name: 'Black Mirror 2', addEventListener() {}, gatt: { connect: async () => ({ getPrimaryServices: async () => [{ uuid: '0000fff0-0000-1000-8000-00805f9b34fb', getCharacteristics: async () => [notify, write] }] }), disconnect() {} } }; } } });
+    });
+    const sc = p5.page;
+    await sc.goto(BASE); await sc.waitForSelector('.walk'); await act(sc, 'walkDone');
+    await act(sc, 'scale');
+    ok(await sc.locator('.sheet').textContent().then((t) => /Record a Bluetooth trace/.test(t)), 'trace recorder offered where Web Bluetooth exists');
+    await act(sc, 'traceConnect'); await sc.clock.runFor(1500); await sc.waitForTimeout(300);
+    await act(sc, 'traceMark', '[data-empty="1"]');
+    await sc.fill('#trace-g', '234.0'); await act(sc, 'traceMark', ':not([data-empty])');
+    await sc.clock.runFor(1500); await sc.waitForTimeout(300);
+    const tt = await sc.locator('.sheet').textContent();
+    ok(/recognised/.test(tt) && /2340/.test(tt), 'TIMEMORE framing recognised, raw value shown (not grams)');
+    ok(await sc.evaluate(() => window.__traceOpts.acceptAllDevices === true && window.__traceOpts.optionalServices.includes(0xfff0)), 'scan lists the published and legacy scale services');
+    const [trDl] = await Promise.all([sc.waitForEvent('download'), act(sc, 'traceSave')]);
+    const tr = JSON.parse(fs.readFileSync(await trDl.path(), 'utf8'));
+    ok(tr.format === 'aliquot-ble-trace' && tr.packets.length > 5 && tr.marks.length === 2 && tr.marks[1].grams === 234 && tr.timemore.variant === 'modbus-be', 'trace saved with packets, marks and the detected variant');
+    ok(await sc.evaluate(() => !window.__scaleWrites), 'nothing written to the scale');
+    ok(p5.errors.length === 0, 'no console errors in the trace recorder: ' + p5.errors.join(' | '));
+    await p5.ctx.close();
     console.log(`E2E OK — ${checks} checks passed. Screenshots in test-results/`);
   } catch (e) {
     console.error('E2E FAILED after', checks, 'checks:', e.message);

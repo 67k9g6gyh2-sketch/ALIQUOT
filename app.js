@@ -6,7 +6,7 @@
   'use strict';
   const C = window.AliquotCore;
   const PROV = C.PROV;
-  const APP_VERSION = '1.4.0';
+  const APP_VERSION = '1.5.0';
   const root = document.getElementById('app');
   const announcer = document.getElementById('announce');
 
@@ -145,7 +145,8 @@
     const t = now();
     const stages = r.stages.map((s) => ({ id: s.id, label: s.label, kind: s.kind, waterTarget: s.waterGrams,
       holdSec: s.holdSec ?? null, holdUntilBrewClockSec: s.holdUntilBrewClockSec ?? null, stir: s.stir || 'none',
-      water: null, events: {}, vesselSwitches: [], fractionIds: s.fractions.map((f) => f.id) }));
+      water: null, events: {}, vesselSwitches: [], fractionIds: s.fractions.map((f) => f.id),
+      ...(s.pulses ? { pulses: s.pulses.map((p) => ({ ...p })), switchAtSec: (s.switchAtSec || []).slice() } : {}) }));
     const fractions = r.stages.flatMap((s) => s.fractions.map((f) => ({ id: f.id, label: f.label, stageId: s.id,
       collected: null, transactions: [], concentration: { value: null, provenance: PROV.MISSING } })));
     const dose = parseNum(setup.dose);
@@ -704,6 +705,46 @@
     }
   }
 
+  /*
+   * Scale trace recorder (Web Bluetooth browsers such as Bluefy). Read-only: it subscribes to every
+   * notifying characteristic it is allowed to see and records the raw bytes with your weight marks,
+   * so the Black Mirror 2's format can be decoded. It never writes to the scale.
+   */
+  const SCALE_SERVICES = [0xfff0, 0xffe0, 0xffb0, 0xff00, 0xfee7, 0x181d, 0x181b, 0x180a, 0x180f, '49535343-fe7d-4ae5-8fa9-9fafd205e455'];
+  const trace = { status: 'idle', device: null, chars: [], frames: [], marks: [], info: {}, tm: null, tmFrames: 0, lastRaw: null, error: null, startedAt: null };
+  async function traceConnect() {
+    const req = navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: SCALE_SERVICES });
+    trace.status = 'connecting'; trace.error = null; render();
+    try {
+      const dev = await req;
+      Object.assign(trace, { device: dev, chars: [], frames: [], marks: [], info: { name: dev.name || '' }, tm: C.timemoreParser(), tmFrames: 0, lastRaw: null, startedAt: now() });
+      dev.addEventListener('gattserverdisconnected', () => { trace.status = 'disconnected'; render(); });
+      const server = await dev.gatt.connect();
+      const services = await server.getPrimaryServices();
+      for (const svc of services) {
+        let chars = [];
+        try { chars = await svc.getCharacteristics(); } catch (e) { continue; }
+        for (const ch of chars) {
+          const pr = ch.properties;
+          trace.chars.push({ service: svc.uuid, uuid: ch.uuid, props: ['read', 'write', 'writeWithoutResponse', 'notify', 'indicate'].filter((k) => pr[k]) });
+          if (svc.uuid.startsWith('0000180a') && pr.read) {
+            try { const v = await ch.readValue(); trace.info[ch.uuid.slice(4, 8)] = new TextDecoder().decode(v); } catch (e) { /* not readable */ }
+          }
+          if (pr.notify || pr.indicate) {
+            ch.addEventListener('characteristicvaluechanged', (ev) => {
+              const v = ev.target.value; const bytes = new Uint8Array(v.buffer.slice(v.byteOffset, v.byteOffset + v.byteLength));
+              if (trace.frames.length < 5000) trace.frames.push({ at: now(), char: ch.uuid, hex: hexOf(bytes) });
+              for (const f of trace.tm.push(bytes)) { trace.tmFrames++; const w = C.timemoreWeight(f); if (w) trace.lastRaw = w.weightRaw; }
+              if (trace.frames.length % 10 === 1 && state.sheet === 'scale') render();
+            });
+            try { await ch.startNotifications(); } catch (e) { trace.chars[trace.chars.length - 1].error = e.message; }
+          }
+        }
+      }
+      trace.status = 'recording'; render();
+    } catch (e) { trace.status = 'idle'; trace.error = /cancel/i.test(e.message) ? null : e.message; render(); }
+  }
+
   // ============================================================== views
   function header() {
     return `<header class="top">
@@ -758,7 +799,8 @@
     const said = [];
     const items = s.fractions.map((f) => {
       const g = mode === 'brew' ? (f.collected ? f.collected.valueGrams : null) : (inv[f.id] && isNum(inv[f.id].remaining) ? inv[f.id].remaining : null);
-      const isNow = cur && f.stageId === cur.id;
+      const sameStage = cur ? stageFractions(s, cur) : [];
+      const isNow = cur && f.stageId === cur.id && (sameStage.length < 2 || sameStage[Math.min(cur.vesselSwitches.length, sameStage.length - 1)] === f);
       const fresh = mode === 'brew' && f.collected && now() - f.collected.recordedAt < 1500;
       said.push(`${f.id} ${isNum(g) ? g1(g) + ' grams' + (mode === 'mix' ? ' left' : '') : 'empty'}`);
       return `<figure class="vessel${isNow ? ' now' : ''}${isNum(g) ? '' : ' empty'}${fresh ? ' fresh' : ''}">${beaker([{ frac: isNum(g) ? g / cap : 0, color: fracColor(s, f.id) }])}
@@ -791,7 +833,7 @@
       ${drafts.length ? `<div class="banner">${drafts.length} unfinished brew${drafts.length > 1 ? 's' : ''} saved. <button class="btn small" data-act="resume" data-id="${drafts.sort((a, b) => b.updatedAt - a.updatedAt)[0].id}">Resume latest</button></div>` : ''}
       <h1>Brew</h1>
       <button class="btn primary giant" data-act="start" aria-describedby="startdesc">Start ${esc(r.name.split(' ')[0])}</button>
-      <p id="startdesc" class="muted small">${esc(r.name)}: ${g1(parseNum(setup.dose))} g of coffee, pours of ${r.stages.map((x) => x.waterGrams).join(', ').replace(/, (\d+)$/, ' and $1')} g${r.bypass.length ? `, then ${r.bypass.map((b) => b.grams + ' g').join(' + ')} bypass water` : ''}.</p>
+      <p id="startdesc" class="muted small">${esc(r.name)}: ${g1(parseNum(setup.dose))} g of coffee, ${r.stages[0].pulses ? `pours to ${r.stages[0].pulses.map((x) => x.toGrams).join(', ').replace(/, (\d+)$/, ' and $1')} g without a valve` : `pours of ${r.stages.map((x) => x.waterGrams).join(', ').replace(/, (\d+)$/, ' and $1')} g`}${r.bypass.length ? `, then ${r.bypass.map((b) => b.grams + ' g').join(' + ')} bypass water` : ''}.</p>
       ${lastBrewCard()}
       <label class="field"><span>Bean</span><input data-field="setup" data-key="bean" value="${esc(setup.bean)}" list="beans" placeholder="e.g. Victrola Colombia Nohora Nelly" autocomplete="off"></label>
       <datalist id="beans">${state.settings.beans.map((b) => `<option value="${esc(b)}">`).join('')}</datalist>
@@ -818,7 +860,70 @@
       <span class="s">${when(last.createdAt)}${isNum(l) ? '' : ', not tasted yet'}</span>
       ${e ? `<span class="pos">≈ ${r2(e.est.central.cupTdsPercent)} % TDS at ${r1(e.est.central.servedYieldPercent)} % extraction <span class="tag model">model</span></span>` : ''}</button>`;
   }
+  /** Pure percolation (HyTrac): water and drip overlap, fractions are switched by time, no hold and no valve. */
+  function percState(st, elapsed) {
+    const pulses = st.pulses || [];
+    let pi = 0; while (pi < pulses.length && pulses[pi].atSec <= elapsed + 1e-9) pi++;
+    const sw = st.switchAtSec || [];
+    return { pulses, due: pi, next: pulses[pi] || null, switchDue: st.vesselSwitches.length < sw.length && elapsed >= sw[st.vesselSwitches.length] };
+  }
+  const clockText = (sec) => { const r = Math.round(Math.max(0, sec)); return `${Math.floor(r / 60)}:${String(r % 60).padStart(2, '0')}`; };
+  function pulseText(p, prev) {
+    return p.tare ? `Tare, then pour ${p.toGrams - prev} g (${p.toGrams} g in total)` : p.atSec === 0 ? `${p.label || 'Bloom'} to ${p.toGrams} g` : `Pour to ${p.toGrams} g`;
+  }
+  function viewPercolation(s, st) {
+    const tm = C.stageTiming(st, now(), s.brewStartAt);
+    const fracs = stageFractions(s, st);
+    const k = Math.min(st.vesselSwitches.length, fracs.length - 1);
+    const col = fracColor(s, fracs[k].id);
+    const ps = percState(st, tm.elapsedSec || 0);
+    const kettle = isNum(s.equipment.kettleTempC.value) ? `Kettle ${s.equipment.kettleTempC.value} °C <span class="tag nominal">setting</span>` : '';
+    const sched = ps.pulses.map((p, j) => `<li class="${tm.started && j < ps.due ? 'done' : tm.started && j === ps.due ? 'upcoming' : ''}"><b>${clockText(p.atSec)}</b> ${esc(pulseText(p, j ? ps.pulses[j - 1].toGrams : 0))}</li>`).join('');
+    const hints = (st.switchAtSec || []).map((t, j) => `<li class="${j < st.vesselSwitches.length ? 'done' : ''}"><b>${clockText(t)}</b> Switch to ${esc(fracs[j + 1] ? fracs[j + 1].id : '')}${ps.pulses.some((p) => p.tare && p.atSec > t && (j === 0)) ? ', then tare' : ''}</li>`).join('');
+    const switchBtn = st.vesselSwitches.length < fracs.length - 1 ? `<button class="btn block ${ps.switchDue ? 'primary due' : ''}" data-act="vesselSwitch">Switch to ${esc(fracName(fracs[st.vesselSwitches.length + 1].label))}${ps.switchDue ? ' now' : ''}</button>` : '';
+    let phase = 'perc-ready', body = '';
+    if (tm.phase === 'pour' && !tm.started) {
+      body = `<div class="target"><span class="lab">Pour</span><span class="val">${g1(st.waterTarget)} g</span></div>
+        ${kettle ? `<p class="kettle">${kettle}</p>` : ''}
+        <ol class="pulses">${sched}</ol>
+        <p class="phase">Put vessel ${esc(fracs[0].id)} under the dripper and tare.</p>
+        <button class="btn primary giant" data-act="pourStart">Start: first water</button>`;
+    } else if (tm.phase === 'pour') {
+      phase = 'perc-pour';
+      body = `<div class="clock" data-tick="clock">${mmss(tm.elapsedSec)}</div>
+        <p class="phase">${ps.next ? `Next at <b>${clockText(ps.next.atSec)}</b>: ${esc(pulseText(ps.next, ps.pulses[ps.due - 1] ? ps.pulses[ps.due - 1].toGrams : 0))}` : 'All water is in. Tap when the last pour ends.'}</p>
+        <ol class="pulses">${sched}</ol>
+        <p class="collect"><span class="sw" style="background:${col}" aria-hidden="true"></span>Collecting <b>${esc(fracName(fracs[k].label))}</b>.</p>
+        ${switchBtn}
+        <button class="btn ${ps.next ? '' : 'primary'} giant" data-act="pourDone" style="margin-top:10px">Last pour done</button>`;
+    } else if (tm.phase === 'draining') {
+      phase = 'drain';
+      body = `<div class="clock" data-tick="clock">${mmss(tm.elapsedSec)}</div>
+        <p class="phase">Draining into <b>${esc(fracs[k].id)}</b>. ${(st.switchAtSec || []).length > st.vesselSwitches.length ? `Switch at about ${clockText(st.switchAtSec[st.vesselSwitches.length])}.` : 'Tap when the drip stops.'}</p>
+        <p class="collect"><span class="sw" style="background:${col}" aria-hidden="true"></span>Collecting <b>${esc(fracName(fracs[k].label))}</b>.</p>
+        ${switchBtn}
+        <button class="btn primary giant" data-act="flowStop" style="margin-top:10px">Flow stopped</button>`;
+    } else {
+      phase = 'weigh';
+      body = `<p class="phase">The brew took ${clockText(tm.brewSec)}; the drawdown after the last pour took ${Math.round(tm.drawdownSec)} s.</p>
+        ${fracs.map((f) => `<div class="weigh"><label class="field"><span>Weigh ${esc(fracName(f.label))} in its tared vessel</span>
+          <div class="row"><input id="w-${esc(f.id)}" class="bignum grow" inputmode="decimal" placeholder="0.0" value="${f.collected ? f.collected.valueGrams : ''}" aria-label="${esc(f.label)} grams"><span class="unit">g</span></div></label>
+          <button class="btn primary block" data-act="saveFraction" data-frac="${esc(f.id)}">${f.collected ? 'Update' : 'Save'} ${esc(f.id)} weight</button></div>`).join('')}`;
+    }
+    return `
+      ${rack(s, 'brew')}
+      <div class="stagehead"><h1><span class="sw" style="background:${col}" aria-hidden="true"></span>${esc(st.label)}</h1><span class="count">${esc(s.recipe.name.split(' ')[0])}, no valve</span></div>
+      <section class="now" data-phase="${phase}" style="--frac:${col}">${body}</section>
+      ${hints && phase !== 'weigh' ? `<p class="next">Switch vessels by time: ${(st.switchAtSec || []).map((t, j) => `${esc(fracs[j + 1].id)} at ${clockText(t)}`).join(', ')}. The model uses the times you actually tap.</p>` : ''}
+      <div class="row tools"><button class="btn small ghost" data-act="undo">Undo</button><button class="btn small ghost" data-act="pause">Save &amp; leave</button><span class="grow"></span><button class="btn small ghost danger" data-act="discard">Discard</button></div>
+      <details class="sec"><summary>Water actually poured <span class="small muted">${st.water ? 'entered' : `using the ${st.waterTarget} g target`}</span></summary><div class="body">
+        <label class="field"><span>Total grams poured. Leave blank to keep the ${st.waterTarget} g recipe target.</span>
+        <input inputmode="decimal" data-field="water" data-stage="${esc(st.id)}" value="${st.water ? st.water.valueGrams : ''}" placeholder="${st.waterTarget}"></label>
+      </div></details>
+      ${phase === 'perc-ready' ? '<p class="small muted">With the HyTrac you can see the drip and slide the next vessel in while it runs. Keep each vessel on the scale only while you pour; weigh each fraction at the end.</p>' : ''}`;
+  }
   function viewStage(s) {
+    if (curStage(s).kind === 'percolation') return viewPercolation(s, curStage(s));
     const st = curStage(s); const i = s.stageIndex; const n = s.stages.length;
     const tm = C.stageTiming(st, now(), s.brewStartAt);
     const fracs = stageFractions(s, st);
@@ -1309,10 +1414,12 @@
       ${r2check ? `<p class="small"><span class="tag measured">cup vs fractions</span> ${esc(r2check.message)}</p>` : ''}
       ${est.ok || ev.measuredCup || ev.mode === 'measured' ? expectedTasteBlock(s, cup) : ''}
       ${est.ok ? `<details class="sec"><summary>How this is estimated</summary><div class="body">
-        <p class="small">Your logged times, water and fraction weights run through a published full-immersion extraction model: at first wetting about half of the equilibrium amount dissolves at once (the "rinse"), the rest approaches equilibrium exponentially, each drain removes liquid at the bed's concentration, and the liquid left in the bed carries into the next stage. Bypass water adds no coffee.</p>
+        <p class="small">${est.mode === 'percolation'
+          ? 'Your logged times, water and fraction weights run through a percolation version of the same model: grounds wet as the bed takes up its water, about half of the equilibrium amount dissolves on wetting (the "rinse"), the rest approaches equilibrium, and the effluent leaves at the bed liquid\'s concentration. How much water the bed kept and when each fraction ran come from your weights and taps. Bypass water adds no coffee.'
+          : 'Your logged times, water and fraction weights run through a published full-immersion extraction model: at first wetting about half of the equilibrium amount dissolves at once (the "rinse"), the rest approaches equilibrium exponentially, each drain removes liquid at the bed\'s concentration, and the liquid left in the bed carries into the next stage. Bypass water adds no coffee.'}</p>
         <p class="small">Model fraction strengths: ${fr}</p>
         <ul class="small">${est.basis.map((b) => `<li>${esc(b)}</li>`).join('')}</ul>
-        <p class="small">Range = 27 combinations of equilibrium yield ${C.MODEL.grid.eEq.map((v) => r1(100 * v) + ' %').join(' / ')}, rinse fraction ${C.MODEL.grid.rinse.join(' / ')}, rate ${C.MODEL.grid.kPerMin.join(' / ')} min⁻¹ — a spread of plausible physics, not a confidence interval.</p>
+        ${(() => { const g = est.mode === 'percolation' ? C.MODEL.percolation.grid : C.MODEL.grid; return `<p class="small">Range = 27 combinations of equilibrium yield ${g.eEq.map((v) => r1(100 * v) + ' %').join(' / ')}, rinse fraction ${g.rinse.join(' / ')}, rate ${g.kPerMin.join(' / ')} min⁻¹: a spread of plausible physics, not a confidence interval.</p>`; })()}
         ${est.assumptions.length ? `<p class="small"><b>Assumed for this brew:</b> ${est.assumptions.map(esc).join('; ')}.</p>` : ''}
         <p class="small muted">${esc(est.validity)}</p>
       </div></details>` : ''}
@@ -1471,7 +1578,24 @@
       <p>This web edition doesn't connect to the scale. Your Black Mirror 2's Bluetooth protocol isn't published, and Safari on iPhone has no Web Bluetooth.</p>
       <p>Read the number on the scale display and type it in. Each weight is stored as <span class="tag measured">weighed</span> with the time you entered it.</p>
       <p class="small muted">Bluetooth lives in the native ALIQUOT iPhone project (in this repository). It stays labelled experimental until it has been tested against your actual scale.</p></div>
+      ${btAvailable() ? traceCard() : ''}
     </div></div>`;
+  }
+  function traceCard() {
+    const tmLine = trace.tmFrames ? `<p class="small"><span class="tag measured">recognised</span> ${trace.tmFrames} frames in TIMEMORE's published format (CRC ${esc(trace.tm.variant)}). Last raw weight value: <b>${trace.lastRaw}</b>. Raw counts are not grams until checked against the display.</p>`
+      : trace.frames.length ? '<p class="small"><span class="tag missing">unknown format</span> Data is arriving but not in TIMEMORE\'s published framing. The trace is what decodes it.</p>' : '';
+    return `<div class="card"><h3 style="margin-top:0">Record a Bluetooth trace</h3>
+      <p class="small">This browser can listen to Bluetooth. A short recording lets the Black Mirror 2's data format be decoded, so weights could later be read automatically. Nothing is sent to the scale.</p>
+      ${trace.status === 'recording' || trace.status === 'disconnected' ? `
+        <p class="small"><b>${esc(trace.info.name || 'Device')}</b>: ${trace.chars.length} characteristics, ${trace.chars.filter((c) => c.props.includes('notify') || c.props.includes('indicate')).length} sending. <b>${trace.frames.length}</b> packets recorded${trace.status === 'disconnected' ? ' (disconnected)' : ''}.</p>
+        ${tmLine}
+        <div class="row"><input id="trace-g" inputmode="decimal" placeholder="grams on the display" style="max-width:170px"><button class="btn small" data-act="traceMark">Mark this weight</button><button class="btn small ghost" data-act="traceMark" data-empty="1">Mark empty</button></div>
+        <p class="small muted">${trace.marks.length ? trace.marks.map((m) => `${clockText((m.at - trace.startedAt) / 1000)} ${m.grams === 0 ? 'empty' : m.grams + ' g'}`).join(' · ') : 'Marks: none yet.'}</p>
+        <div class="row"><button class="btn primary grow" data-act="traceSave" ${trace.frames.length ? '' : 'disabled'}>Save the trace</button><button class="btn small ghost" data-act="traceStop">Stop</button></div>`
+      : `<ol class="howto small"><li>Turn the scale on and empty it.</li><li>Connect and pick the scale from the list.</li><li>Tap <b>Mark empty</b>, then put on something you know the weight of, type what the display shows and tap <b>Mark this weight</b>. Do this two or three times with different weights.</li><li>Save the trace and send me the file.</li></ol>
+        <button class="btn block" data-act="traceConnect" ${trace.status === 'connecting' ? 'disabled' : ''}>${trace.status === 'connecting' ? 'Connecting…' : 'Connect and record'}</button>`}
+      ${trace.error ? `<p class="small" style="color:var(--danger)">${esc(trace.error)}</p>` : ''}
+    </div>`;
   }
   /** Short description of a stored reading. */
   function readingText(c) {
@@ -1597,6 +1721,19 @@
     exportJSON: journalActions.exportJSON, exportCSV: journalActions.exportCSV, exportDict: journalActions.exportDict, importPick: journalActions.importPick,
     importApply: journalActions.importApply, importCancel: journalActions.importCancel, help: journalActions.help,
     ...exploreActions, water: exploreActions.water,
+    traceConnect: () => traceConnect(),
+    traceMark: (d) => {
+      const g = d.empty ? 0 : parseNum((document.getElementById('trace-g') || {}).value);
+      if (!isNum(g) || g < 0) { toast('Type the grams the scale display shows'); return; }
+      trace.marks.push({ at: now(), grams: g, packetIndex: trace.frames.length }); toast(g ? `Marked ${g} g` : 'Marked empty'); render();
+    },
+    traceStop: () => { try { trace.device && trace.device.gatt.disconnect(); } catch (e) { /* gone */ } trace.status = 'disconnected'; render(); },
+    traceSave: async () => {
+      const body = JSON.stringify({ format: 'aliquot-ble-trace', version: 1, app: APP_VERSION, recordedAt: new Date(trace.startedAt).toISOString(), userAgent: navigator.userAgent,
+        device: trace.info, characteristics: trace.chars, marks: trace.marks, timemore: { frames: trace.tmFrames, variant: trace.tm && trace.tm.variant, crcFailures: trace.tm && trace.tm.failures },
+        packets: trace.frames }, null, 1);
+      await download(`aliquot-scale-trace-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.json`, body, 'application/json');
+    },
     r2Open: (d) => {
       const s = active() || (state.journalId && byId(state.journalId)); if (!s) return;
       const target = d.kind === 'cup' ? s.cups.find((c) => c.id === d.id) : s.fractions.find((f) => f.id === d.id);
@@ -1704,14 +1841,27 @@
   });
 
   // ---- live clock (wall-clock based: survives backgrounding)
-  let lastPhase = null;
+  let lastPhase = null; let lastPerc = null;
   setInterval(() => {
     const s = active();
     root.querySelectorAll('[data-tick="since"]').forEach((el) => { el.textContent = Math.round((now() - Number(el.dataset.t)) / 60000); });
     if (!s || s.status !== 'brewing') return;
     const st = curStage(s); if (!st) return;
     const tm = C.stageTiming(st, now(), s.brewStartAt);
-    const key = `${s.id}:${st.id}:${tm.phase}`;
+    let key = `${s.id}:${st.id}:${tm.phase}`;
+    if (st.kind === 'percolation' && isNum(st.events.pourStartAt) && tm.phase !== 'drained') {
+      const ps = percState(st, tm.elapsedSec || 0);
+      const pk = `${key}:p${ps.due}:s${ps.switchDue ? 1 : 0}:${st.vesselSwitches.length}`;
+      if (pk !== lastPerc) {
+        const prev = lastPerc; lastPerc = pk;
+        if (prev && prev.startsWith(key)) {
+          const was = /:p(\d+):s(\d)/.exec(prev);
+          if (was && ps.due > Number(was[1]) && ps.pulses[ps.due - 1]) { beep(); announce(pulseText(ps.pulses[ps.due - 1], ps.due > 1 ? ps.pulses[ps.due - 2].toGrams : 0)); }
+          else if (was && ps.switchDue && was[2] === '0') { beep(); announce('Switch vessels.'); }
+        }
+        if (state.tab === 'brew' && !state.sheet) render();
+      }
+    }
     if (key !== lastPhase) {
       const wasHold = lastPhase && lastPhase.endsWith(':hold') && lastPhase.startsWith(`${s.id}:${st.id}`);
       lastPhase = key;
@@ -1727,7 +1877,7 @@
     if (tm.phase === 'hold') c.textContent = mmss(tm.holdRemainingSec);
     else if (tm.phase === 'open-now') c.textContent = '+' + mmss(tm.overrunSec);
     else if (tm.phase === 'ready-to-open') c.textContent = mmss(tm.holdElapsedSec);
-    else if (tm.phase === 'draining') c.textContent = mmss(tm.drainElapsedSec);
+    else if (tm.phase === 'draining') c.textContent = mmss(isNum(tm.elapsedSec) ? tm.elapsedSec : tm.drainElapsedSec);
     else if (tm.phase === 'pour' && isNum(st.events.pourStartAt)) c.textContent = mmss((now() - st.events.pourStartAt) / 1000);
   }, 250);
   document.addEventListener('visibilitychange', () => {

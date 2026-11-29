@@ -169,3 +169,54 @@ console.log('extra fixtures written');
   }, null, 2) + '\n');
   console.log('R2 fixture written');
 })();
+
+// ---- HyTrac percolation session (model parity for Swift; also used by the JS tests)
+{
+  const sample = JSON.parse(fs.readFileSync(path.join(out, 'web-export-sample.json'), 'utf8'));
+  const s = JSON.parse(JSON.stringify(sample.payload.sessions[0]));
+  const r = C.RECIPES.find((x) => x.id === 'hytrac-p1');
+  const t0 = s.createdAt + 5000;
+  const st = r.stages[0];
+  s.id = 'hytrac-fixture';
+  s.recipe = { id: r.id, name: r.name, version: r.version, note: r.note };
+  s.brewStartAt = t0;
+  s.stages = [{ id: st.id, label: st.label, kind: st.kind, waterTarget: st.waterGrams, holdSec: null, holdUntilBrewClockSec: null, stir: st.stir,
+    pulses: st.pulses, switchAtSec: st.switchAtSec, water: { valueGrams: 211.4, provenance: 'observed_manual', recordedAt: t0 + 170000, origin: 'manual' },
+    events: { pourStartAt: t0, pourEndAt: t0 + 81200, flowStopAt: t0 + 157300 }, vesselSwitches: [t0 + 56100, t0 + 106800], fractionIds: ['E', 'M', 'L'] }];
+  const grams = { E: 49.6, M: 79.3, L: 49.1 };
+  s.fractions = st.fractions.map((f) => ({ id: f.id, label: f.label, stageId: 'P', transactions: [], concentration: { value: null, provenance: 'missing' },
+    collected: { valueGrams: grams[f.id], recordedAt: t0 + 165000, origin: 'manual', provenance: 'observed_manual' } }));
+  const cup = s.cups[0];
+  const eSel = Math.round(grams.E * 0.65 * 10) / 10;
+  cup.bypassPlan = r.bypass.map((b) => ({ ...b }));
+  const at = t0 + 300000;
+  cup.steps = [
+    { kind: 'fraction', ref: 'M', targetGrams: grams.M, reading: grams.M, actualGrams: grams.M, at, provenance: 'observed_manual' },
+    { kind: 'fraction', ref: 'L', targetGrams: grams.L, reading: grams.M + grams.L, actualGrams: grams.L, at: at + 1, provenance: 'observed_manual' },
+    { kind: 'fraction', ref: 'E', targetGrams: eSel, reading: grams.M + grams.L + eSel, actualGrams: eSel, at: at + 2, provenance: 'observed_manual' },
+    { kind: 'bypass', ref: 'room', targetGrams: 15, reading: grams.M + grams.L + eSel + 15, actualGrams: 15, at: at + 3, provenance: 'observed_manual' }];
+  cup.allocations = [{ fractionId: 'M', grams: grams.M, spec: { mode: 'percent', value: 100 }, at }, { fractionId: 'L', grams: grams.L, spec: { mode: 'percent', value: 100 }, at: at + 1 },
+    { fractionId: 'E', grams: eSel, spec: { mode: 'percent', value: 65 }, at: at + 2 }];
+  cup.bypass = [{ id: 'room', label: 'Room-temperature water', grams: 15, tempC: null, at: at + 3 }];
+  cup.measuredFinalMass = null; cup.reconciliation = null; cup.measuredCupTds = null;
+  s.tastings = []; s.preferences = [];
+  const inp = C.cupInputFromSession(s, cup.id);
+  const est = C.modelCupEstimate(s, inp);
+  if (!est.ok) throw new Error('percolation fixture not evaluable: ' + est.reasons.join('; '));
+  const mi = C.modelInputFromSession(s);
+  const sim = C.simulatePercolation(mi.input, C.MODEL.percolation.central);
+  // Lee & Chang (2026) benchmark runs: 20 g, 300 g, pours 60 g 0–15 s, 120 g 30–70 s, 120 g 80–120 s.
+  const bench = (stopS, bevG) => { const T = 1e12; return { doseGrams: 20, stages: [], percolation: { startAt: T, pourEndAt: T + 120000, flowStopAt: T + stopS * 1000, waterGrams: 300,
+    retentionGPerG: (300 - bevG) / 20, pours: [{ startAt: T, endAt: T + 15000, grams: 60 }, { startAt: T + 30000, endAt: T + 70000, grams: 120 }, { startAt: T + 80000, endAt: T + 120000, grams: 120 }],
+    switches: [], fractions: [{ id: 'C', collected: bevG }] } }; };
+  const medium = bench(203, 258);
+  fs.writeFileSync(path.join(out, 'percolation.json'), JSON.stringify({
+    description: 'HyTrac P1 percolation session (synthetic times and weights) and the model output core.js gives for it (THEORETICAL). benchmark = Lee & Chang 2026 medium grind conditions.',
+    session: s,
+    input: mi.input, assumptions: est.assumptions,
+    central: { concentrations: sim.concentrations, drainedSolids: sim.drainedSolids, residualDissolved: sim.residualDissolved, remainingExtractable: sim.remainingExtractable },
+    estimate: { central: est.central, range: est.range, runs: est.runs, ratioSlope: est.ratioSlope },
+    benchmark: { input: medium, centralTdsPercent: 100 * C.simulatePercolation(medium, C.MODEL.percolation.central).concentrations.C }
+  }, null, 2) + '\n');
+  console.log('percolation fixture written');
+}

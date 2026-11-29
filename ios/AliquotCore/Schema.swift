@@ -14,7 +14,7 @@ public enum Prov {
 }
 
 public enum CoreInfo {
-    public static let coreVersion = "1.3.0"
+    public static let coreVersion = "1.4.0"
     public static let schemaVersion = 1
     public static let eps = 1e-9
 }
@@ -75,7 +75,7 @@ public struct StageEvents: Codable, Equatable {
 public struct Stage: Codable, Equatable {
     public var id: String
     public var label: String
-    public var kind: String              // "closed" | "open"
+    public var kind: String              // "closed" | "open" | "percolation"
     public var waterTarget: Double
     public var holdSec: Double?
     public var holdUntilBrewClockSec: Double?
@@ -84,6 +84,17 @@ public struct Stage: Codable, Equatable {
     public var events: StageEvents
     public var vesselSwitches: [Double]
     public var fractionIds: [String]
+    public var pulses: [Pulse]? = nil          // percolation: pour schedule (cumulative grams by time)
+    public var switchAtSec: [Double]? = nil    // percolation: suggested vessel-switch times
+}
+
+/// One pour in a percolation schedule: by `atSec` on the brew clock, pour until `toGrams` in total.
+public struct Pulse: Codable, Equatable {
+    public var atSec: Double
+    public var toGrams: Double
+    public var label: String?
+    public var tare: Bool?
+    public init(atSec: Double, toGrams: Double, label: String? = nil, tare: Bool? = nil) { self.atSec = atSec; self.toGrams = toGrams; self.label = label; self.tare = tare }
 }
 
 public struct LedgerTransaction: Codable, Equatable {

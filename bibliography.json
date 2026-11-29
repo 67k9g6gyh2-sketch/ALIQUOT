@@ -11,7 +11,7 @@
       "rereadThisBuild": false,
       "supports": "In one commercial continuous drip brew (210 g / 3.8 L, ~91 °C, 30 s fractions), later fractions tended to be weaker and less sour/bitter, with more sweet and tea/floral descriptor intensity.",
       "notEstablished": "Any E:M:L concentration, kinetics or 65 % E optimum for closed-valve sequential immersion (V4.2).",
-      "usedFor": "Fraction labels, separate fraction tasting, research-scope warnings. · Expected taste: direction only for reserved early fractions (v1.2)."
+      "usedFor": "Fraction labels, separate fraction tasting, research-scope warnings. · Expected taste: direction only for reserved early fractions (v1.2). · HyTrac P1 (v1.5): reason to treat early drips as the strong fraction; its steady fall in TDS across fractions is the yardstick for the model’s L > M prediction."
     },
     {
       "id": "R02",
@@ -386,6 +386,30 @@
       "supports": "An iOS browser that implements the Web Bluetooth API for web apps served over HTTPS.",
       "notEstablished": "That it works with the R2 or with this app; its storage is separate from Safari's Home Screen app.",
       "usedFor": "Suggested route for direct R2 readings on iPhone (v1.4)."
+    },
+    {
+      "id": "LEE-CHANG-2026",
+      "short": "Lee & Chang 2026 — conservation-constrained model of filter-coffee brewing (npj Sci Food 10:411)",
+      "doi": "https://doi.org/10.1038/s41538-026-01074-1",
+      "access": "full-text (PMC13812066)",
+      "dossierStatus": "not in dossier",
+      "rereadThisBuild": true,
+      "accessedOn": "2026-11-29",
+      "supports": "Measured pour-over outcomes for five grind conditions (20 g, 300 g in 60/120/120 g pours by 2:00, conical brewer, three brews each): coarse 1.17 ± 0.08 %, medium 1.45 ± 0.10 %, fine 1.64 ± 0.08 % TDS, drawdowns 175 / 203 / 258 s, beverage 263 / 258 / 250 g.",
+      "notEstablished": "Anything about the HyTrac, a 15 g dose, fraction-by-fraction strength, or the well-mixed bed used here; the authors state their internal states are not directly validated.",
+      "usedFor": "Calibration of the percolation dissolution rate (medium grind) and the coarse/fine check (v1.5)."
+    },
+    {
+      "id": "MAVO-HYTRAC",
+      "short": "MAVO — HYTRAC coffee dripper (product pages and retailer listings)",
+      "doi": "https://mavocoffee.com/products/hytrac-coffee-dripper",
+      "access": "metadata",
+      "dossierStatus": "not in dossier",
+      "rereadThisBuild": true,
+      "accessedOn": "2026-11-29",
+      "supports": "Suspended body so the drip can be watched; filter paper sits against the wall so nearly all water passes through the bed (no-bypass); grooved short ribs; V01 cone filters.",
+      "notEstablished": "Flow rate, bed retention or extraction for any recipe; any claim of higher extraction is the maker's.",
+      "usedFor": "Equipment fields and brew-screen tip for the HyTrac P1 recipe (v1.5)."
     }
   ]
 }

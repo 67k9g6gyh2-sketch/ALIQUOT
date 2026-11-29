@@ -19,7 +19,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const CORE_VERSION = '1.3.0';
+  const CORE_VERSION = '1.4.0';
   const SCHEMA_VERSION = 1;
   const EPS = 1e-9;
 
@@ -469,6 +469,14 @@
   /** Stage phase from wall-clock timestamps (ms). Holds start at END of pour. */
   function stageTiming(stage, nowMs, brewStartAt) {
     const e = stage.events || {};
+    if (stage.kind === 'percolation') {
+      // Water and drip overlap: no hold, no valve. Clock runs from the first water.
+      if (!isNum(e.pourStartAt)) return { phase: 'pour', started: false };
+      const elapsedSec = Math.max(0, (nowMs - e.pourStartAt) / 1000);
+      if (!isNum(e.pourEndAt)) return { phase: 'pour', started: true, elapsedSec };
+      if (!isNum(e.flowStopAt)) return { phase: 'draining', actualHoldSec: null, elapsedSec, drainElapsedSec: Math.max(0, (nowMs - e.pourEndAt) / 1000) };
+      return { phase: 'drained', actualHoldSec: null, drawdownSec: (e.flowStopAt - e.pourEndAt) / 1000, brewSec: (e.flowStopAt - e.pourStartAt) / 1000 };
+    }
     let hold = isNum(stage.holdSec) ? stage.holdSec : null;
     if (!isNum(e.pourEndAt)) return { phase: 'pour' };
     // "Hold until 2:00 on the brew clock" (V3.2): convert to a hold after pour end.
@@ -626,6 +634,18 @@
     central: Object.freeze({ eEq: 0.215, rinse: 0.511, kPerMin: 0.129 }),
     grid: Object.freeze({ eEq: [0.195, 0.215, 0.24], rinse: [0.40, 0.511, 0.70], kPerMin: [0.07, 0.129, 0.5] }),
     assumedDrainSec: 30,
+    percolation: Object.freeze({
+      pourRateGPerS: 5, dtMs: 250, retentionPlausible: Object.freeze([1.4, 2.8]),
+      // k calibrated so the central run reproduces Lee & Chang 2026's medium grind (20 g/300 g, 203 s, 258 g, 1.45 % TDS);
+      // 0.44 min⁻¹ ≈ 3.4 × the quiescent immersion k, in line with Liang's "agitation ≈ 3×". Range: quiescent → 3× again.
+      central: Object.freeze({ eEq: 0.215, rinse: 0.511, kPerMin: 0.44 }),
+      grid: Object.freeze({ eEq: [0.195, 0.215, 0.24], rinse: [0.40, 0.511, 0.70], kPerMin: [0.129, 0.44, 1.3] }),
+      basis: Object.freeze([
+        'Same equilibrium (Liang 2021) and rinse fraction (Liang 2023) as the immersion model',
+        'Bed treated as one well-mixed pool with throughflow; water retained by the bed and the flow between your vessel switches come from your own weights and taps',
+        'Rate k = 0.44 min⁻¹ calibrated on one published percolation data set (Lee & Chang 2026, medium grind: 1.45 % TDS); with k ∝ 1/size² it predicts 1.07 % for their coarse grind (measured 1.17 %) and 1.78 % for fine (measured 1.64 %)'
+      ])
+    }),
     label: 'THEORETICAL ESTIMATE — not measured',
     basis: Object.freeze([
       'Liang, Chan & Ristenpart 2021 (Sci Rep 11:6904): equilibrium desorption, K·Emax = 0.215, Emax ≈ 0.30',
@@ -642,6 +662,18 @@
     const assumptions = [];
     const D = gramsOf(session.dose);
     if (!isNum(D) || D <= 0) reasons.push('Dose missing');
+    const percStages = (session.stages || []).filter((st) => st.kind === 'percolation');
+    if (percStages.length) {
+      if (percStages.length !== (session.stages || []).length || percStages.length > 1) {
+        reasons.push('Only a single percolation stage can be modelled');
+        return { ok: false, input: null, reasons, assumptions };
+      }
+      const pi = percolationInput(session, percStages[0], D, reasons, assumptions);
+      if (session.dose && session.dose.provenance !== PROV.OBSERVED_MANUAL && session.dose.provenance !== PROV.OBSERVED_BLE) {
+        assumptions.push('Dose is the recipe target (not marked as weighed)');
+      }
+      return { ok: reasons.length === 0 && !!pi, input: pi ? { doseGrams: D, stages: [], percolation: pi } : null, reasons, assumptions };
+    }
     const stages = [];
     for (const st of session.stages || []) {
       const e = st.events || {};
@@ -663,8 +695,100 @@
     return { ok: reasons.length === 0 && stages.length > 0, input: { doseGrams: D, stages }, reasons, assumptions };
   }
 
+  /**
+   * Percolation stage → model input. Hydraulics come from your own data: water poured, the weight of
+   * each fraction and the times you switched vessels; only the chemistry comes from the model.
+   */
+  function percolationInput(session, st, D, reasons, assumptions) {
+    const e = st.events || {};
+    const fr = (session.fractions || []).filter((f) => f.stageId === st.id);
+    if (!isNum(e.pourStartAt) || !isNum(e.pourEndAt) || !isNum(e.flowStopAt)) { reasons.push(`${st.label}: start, last-pour and flow-stop times are needed`); return null; }
+    if (!fr.length || fr.some((f) => !f.collected || !isNum(gramsOf(f.collected)))) { reasons.push(`${st.label}: fraction weights not saved`); return null; }
+    const sw = (st.vesselSwitches || []).slice(0, fr.length - 1);
+    if (sw.length !== fr.length - 1) { reasons.push(`${st.label}: ${fr.length - 1} vessel switches expected, ${sw.length} logged`); return null; }
+    const water = st.water && isNum(st.water.valueGrams) ? st.water.valueGrams : st.waterTarget;
+    if (!(st.water && isNum(st.water.valueGrams))) assumptions.push(`${st.label}: water taken as the ${st.waterTarget} g target (actual not entered)`);
+    const pulses = (st.pulses && st.pulses.length ? st.pulses : [{ atSec: 0, toGrams: st.waterTarget }]);
+    const scale = water / pulses[pulses.length - 1].toGrams;
+    const rate = MODEL.percolation.pourRateGPerS;
+    const pours = [];
+    let prevTo = 0;
+    pulses.forEach((pu, i) => {
+      const g = (pu.toGrams - prevTo) * scale; prevTo = pu.toGrams;
+      let start = e.pourStartAt + pu.atSec * 1000, end = start + 1000 * g / rate;
+      if (i === pulses.length - 1) { end = Math.max(e.pourEndAt, start + 1); start = Math.max(pours.length ? pours[pours.length - 1].endAt : e.pourStartAt, end - 1000 * g / rate); }
+      pours.push({ startAt: start, endAt: Math.max(end, start + 1), grams: g });
+    });
+    assumptions.push(`Pours follow the recipe schedule at about ${rate} g/s; the last one ends when you tapped`);
+    const collected = fr.map((f) => gramsOf(f.collected));
+    const out = sum(collected);
+    if (out > water + EPS) { reasons.push(`${st.label}: ${out.toFixed(1)} g collected exceeds the ${water.toFixed(1)} g poured — check weights and water`); return null; }
+    const retention = (water - out) / D;
+    const [lo, hi] = MODEL.percolation.retentionPlausible;
+    if (retention < lo || retention > hi) assumptions.push(`The bed kept ${retention.toFixed(2)} g of water per g of coffee — outside the ${lo}–${hi} g/g usually seen; check the water and fraction weights`);
+    assumptions.push('Effluent assumed to flow evenly between your vessel switches; bed liquid treated as well mixed (stirred-tank approximation)');
+    return { startAt: e.pourStartAt, pourEndAt: e.pourEndAt, flowStopAt: e.flowStopAt, waterGrams: water, retentionGPerG: retention,
+      pours, switches: sw, fractions: fr.map((f, i) => ({ id: f.id, collected: collected[i] })) };
+  }
+
+  /**
+   * Percolation as a well-mixed bed with throughflow (an extension of the immersion model, hypothesis):
+   *   grounds wet as water reaches the bed's retention; the newly wetted part releases rinse·K·T at once,
+   *   dissolved solids approach K·T·wet at rate k; effluent leaves at the bed-liquid concentration.
+   *   T = extractable solids still in the bed (grounds + bed liquid). Fixed 0.25 s steps.
+   */
+  function simulatePercolation(input, p) {
+    const issues = [];
+    const D = input.doseGrams, P = input.percolation;
+    const K = p.eEq / MODEL.emax, kPerS = p.kPerMin / 60;
+    const ret = P.retentionGPerG * D;
+    const inCum = (t) => { let a = 0; for (const q of P.pours) { if (t >= q.endAt) a += q.grams; else if (t > q.startAt) a += q.grams * (t - q.startAt) / (q.endAt - q.startAt); } return a; };
+    // First drip: when the bed has taken up its retained water (never after the first switch).
+    let tDrip = P.startAt;
+    for (let t = P.startAt; t <= P.flowStopAt; t += MODEL.percolation.dtMs) { tDrip = t; if (inCum(t) >= Math.min(ret, P.waterGrams)) break; }
+    if (P.switches.length) tDrip = Math.min(tDrip, P.switches[0] - MODEL.percolation.dtMs);
+    const knots = [[tDrip, 0]];
+    let cum = 0;
+    P.fractions.forEach((f, i) => { cum += f.collected; knots.push([i < P.switches.length ? P.switches[i] : P.flowStopAt, cum]); });
+    const outCum = (t) => {
+      if (t <= knots[0][0]) return 0;
+      for (let i = 1; i < knots.length; i++) {
+        const [t0, m0] = knots[i - 1], [t1, m1] = knots[i];
+        if (t <= t1) return t1 > t0 ? m0 + (m1 - m0) * (t - t0) / (t1 - t0) : m1;
+      }
+      return knots[knots.length - 1][1];
+    };
+    let T = MODEL.emax * D, S = 0, W = 0, wet = 0, inSoFar = 0, clamped = 0;
+    const solids = P.fractions.map(() => 0), mass = P.fractions.map(() => 0);
+    const dt = MODEL.percolation.dtMs;
+    for (let t = P.startAt; t < P.flowStopAt; t += dt) {
+      const t1 = Math.min(t + dt, P.flowStopAt), h = (t1 - t) / 1000;
+      const dIn = inCum(t1) - inCum(t);
+      W += dIn; inSoFar += dIn;
+      const w = ret > 0 ? Math.min(1, inSoFar / ret) : 1;
+      if (w > wet) { S += p.rinse * K * T * (w - wet); wet = w; }
+      const target = K * T * wet;
+      if (target > S) S = target - (target - S) * Math.exp(-kPerS * h);
+      let dOut = outCum(t1) - outCum(t);
+      const L = W + S;
+      if (dOut > L) { clamped += dOut - L; dOut = L; }
+      const c = L > 0 ? S / L : 0, sOut = c * dOut;
+      S -= sOut; W -= dOut - sOut; T -= sOut;
+      let k = 0; const mid = (t + t1) / 2;
+      while (k < P.switches.length && P.switches[k] <= mid) k++;
+      solids[k] += sOut; mass[k] += dOut;
+    }
+    if (clamped > 0.5) issue(issues, 'warning', 'outflow-clamped', `The logged weights imply ${clamped.toFixed(1)} g leaving before it was poured — timing approximated`, null);
+    const conc = {};
+    P.fractions.forEach((f, i) => { conc[f.id] = mass[i] > 0 ? solids[i] / mass[i] : 0; });
+    const drained = sum(solids);
+    return { ok: true, concentrations: conc, stages: [], drainedSolids: drained, residualDissolved: S,
+      extractedFromGrounds: drained + S, remainingExtractable: T, issues, retainedLiquid: W + S };
+  }
+
   /** One deterministic simulation for one parameter set. */
   function simulateStages(input, p) {
+    if (input.percolation) return simulatePercolation(input, p);
     const issues = [];
     const D = input.doseGrams;
     const K = p.eEq / MODEL.emax;
@@ -707,9 +831,10 @@
       residualDissolved: dissolved, extractedFromGrounds: drained + dissolved, remainingExtractable: total, issues };
   }
 
-  function modelGrid() {
+  function modelGrid(percolation = false) {
+    const g = percolation ? MODEL.percolation.grid : MODEL.grid;
     const out = [];
-    for (const eEq of MODEL.grid.eEq) for (const rinse of MODEL.grid.rinse) for (const kPerMin of MODEL.grid.kPerMin) out.push({ eEq, rinse, kPerMin });
+    for (const eEq of g.eEq) for (const rinse of g.rinse) for (const kPerMin of g.kPerMin) out.push({ eEq, rinse, kPerMin });
     return out;
   }
 
@@ -746,9 +871,11 @@
         wholeBrewTdsPercent: mAll > 0 ? 100 * sAll / mAll : null, recoveredYieldPercent: 100 * sAll / D,
         groundsExtractionPercent: 100 * sim.extractedFromGrounds / D };
     };
-    const central = run(MODEL.central);
+    const perc = !!mi.input.percolation;
+    if (perc) { out.basis = MODEL.percolation.basis; out.validity = 'Calibrated on one published percolation data set (a conical brewer, 20 g in 300 g) and the immersion experiments behind the equilibrium. A no-bypass HyTrac bed, your filter and grinder are not part of that data; the well-mixed bed is a simplification of a packed bed.'; }
+    const central = run(perc ? MODEL.percolation.central : MODEL.central);
     if (!central.ok) { out.reasons = central.issues.map((i) => i.message); return out; }
-    const runs = modelGrid().map(run).filter((r) => r.ok);
+    const runs = modelGrid(perc).map(run).filter((r) => r.ok);
     const keys = ['cupTdsPercent', 'servedYieldPercent', 'wholeBrewTdsPercent', 'recoveredYieldPercent', 'groundsExtractionPercent'];
     const range = {};
     for (const k of keys) {
@@ -760,7 +887,7 @@
       const v = runs.map((r) => r.concentrations[f.id]).filter(isNum);
       if (v.length) fractionRange[f.id] = [Math.min(...v), Math.max(...v)];
     }
-    return { ...out, ok: true, provenance: PROV.MODEL, central, range, fractionRange, runs: runs.length,
+    return { ...out, ok: true, provenance: PROV.MODEL, mode: perc ? 'percolation' : 'immersion', central, range, fractionRange, runs: runs.length,
       allRuns: runs.map((r) => ({ cupTdsPercent: r.cupTdsPercent, servedYieldPercent: r.servedYieldPercent, recoveredYieldPercent: r.recoveredYieldPercent })),
       cupMass: M, doseGrams: D, ratioSlope: D / M,   // cup TDS % = served yield % × D / M — exact from masses
       note: 'All model points for this cup lie on its ratio line: the cup mass and dose are measured, only the dissolved coffee is estimated.' };
@@ -1149,6 +1276,55 @@
           : `The cup reads ${(-r).toFixed(2)} % lower than its fractions predict. Usual causes: a fraction sample evaporated while it cooled, or the cup wasn't stirred before sampling.` };
   }
 
+  // ------------------------------------------------ TIMEMORE scale frames (read-only)
+  /*
+   * TIMEMORE open-scale-protocol v1.0.3 (official repository): A5 5A | opcode | cmd | length (2, BE) |
+   * payload | CRC-16 (poly 0x8005, init 0xFFFF). Reflection and CRC byte order are not stated, so all
+   * four variants are tried. Weight notify: opcode 1, cmd 1, Int32 BE weight (unit not stated), Int16
+   * flow, UInt16 timer, UInt8 overload. Mirrors ScaleProtocol.swift. Used only to recognise frames in
+   * a recorded trace; grams are never inferred from raw counts.
+   */
+  function crc16Modbus(bytes) { let c = 0xffff; for (const b of bytes) { c ^= b; for (let i = 0; i < 8; i++) c = (c & 1) ? (c >>> 1) ^ 0xa001 : c >>> 1; } return c & 0xffff; }
+  function crc16Cms(bytes) { let c = 0xffff; for (const b of bytes) { c ^= b << 8; for (let i = 0; i < 8; i++) c = (c & 0x8000) ? ((c << 1) ^ 0x8005) & 0xffff : (c << 1) & 0xffff; } return c & 0xffff; }
+  const TM_VARIANTS = ['modbus-be', 'modbus-le', 'cms-be', 'cms-le'];
+  function tmMatches(variant, body, hi, lo) {
+    const c = variant.startsWith('modbus') ? crc16Modbus(body) : crc16Cms(body);
+    return variant.endsWith('be') ? hi === (c >> 8) && lo === (c & 0xff) : lo === (c >> 8) && hi === (c & 0xff);
+  }
+  function timemoreParser() {
+    let buf = []; let locked = null; let failures = 0;
+    return {
+      push(bytes) {
+        buf.push(...Array.from(bytes, (x) => x & 0xff));
+        const out = [];
+        for (;;) {
+          let i = -1;
+          for (let k = 0; k + 1 < buf.length; k++) if (buf[k] === 0xa5 && buf[k + 1] === 0x5a) { i = k; break; }
+          if (i < 0) { buf = buf.length && buf[buf.length - 1] === 0xa5 ? [0xa5] : []; break; }
+          if (i > 0) buf = buf.slice(i);
+          if (buf.length < 6) break;
+          const len = (buf[4] << 8) | buf[5];
+          if (len > 64) { buf = buf.slice(1); continue; }
+          const total = 8 + len;
+          if (buf.length < total) break;
+          const body = buf.slice(0, 6 + len), hi = buf[6 + len], lo = buf[7 + len];
+          const v = (locked ? [locked] : TM_VARIANTS).find((x) => tmMatches(x, body, hi, lo));
+          if (v) { locked = locked || v; out.push({ opcode: body[2], cmd: body[3], payload: body.slice(6), variant: v }); buf = buf.slice(total); }
+          else { failures++; buf = buf.slice(1); }
+        }
+        return out;
+      },
+      get failures() { return failures; }, get variant() { return locked; }
+    };
+  }
+  function timemoreWeight(f) {
+    if (!f || f.opcode !== 1 || f.cmd !== 1 || f.payload.length !== 9) return null;
+    const p = f.payload;
+    const w = ((p[0] << 24) | (p[1] << 16) | (p[2] << 8) | p[3]) | 0;
+    const fl = ((p[4] << 8) | p[5]); 
+    return { weightRaw: w, flowRaw: fl & 0x8000 ? fl - 0x10000 : fl, timerSec: (p[6] << 8) | p[7], overload: p[8] ? 1 : 0 };
+  }
+
   // ------------------------------------------------ experiment planning
   /** Reservation feasibility across several planned cups. */
   function checkReservations(available, requests) {
@@ -1445,6 +1621,21 @@
       note: 'E 65 % is a trial setting, not a published optimum.'
     },
     {
+      id: 'hytrac-p1', name: 'HyTrac P1 percolation fractionation', version: '1',
+      doseGrams: 15.0, grinder: { name: '1Zpresso ZP6 Special', setting: '' }, dripper: 'MAVO HyTrac (no-bypass cone)', filter: 'V01 conical paper', kettleTempC: 94,
+      stages: [
+        { id: 'P', label: 'Percolation', kind: 'percolation', waterGrams: 210, holdSec: null, stir: 'none',
+          pulses: [{ atSec: 0, toGrams: 45, label: 'Bloom' }, { atSec: 35, toGrams: 130, label: 'Second pour' }, { atSec: 65, toGrams: 210, label: 'Last pour', tare: true }],
+          switchAtSec: [55, 105],
+          fractions: [{ id: 'E', label: 'E — Early drips' }, { id: 'M', label: 'M — Middle' }, { id: 'L', label: 'L — Late drawdown' }] }
+      ],
+      blend: { E: { mode: 'percent', value: 65 }, M: { mode: 'percent', value: 100 }, L: { mode: 'percent', value: 100 } },
+      blendOrder: ['M', 'L', 'E'],
+      bypass: [{ id: 'room', label: 'Room-temperature water', grams: 15, nominalTempC: null }],
+      tasteAtC: [60, 45],
+      note: 'Pure percolation with the V4.2 idea: collect E, M and L by time, hold back 35 % of E, return M and L whole, add 15 g bypass. Designed with the percolation model (a hypothesis): E ≈ 3 %, M ≈ 0.7 %, L ≈ 1.0 % TDS; cup ≈ 176 g at ≈ 1.17 % TDS. Start at your usual pour-over grind and adjust so the flow stops near 2:35. A trial setting, not a tested optimum.'
+    },
+    {
       id: 'v3.2', name: 'V3.2 late-wash hybrid', version: '3.2',
       doseGrams: 15.0, grinder: { name: '1Zpresso ZP6 Special', setting: '' }, dripper: 'Hario Switch', filter: '', kettleTempC: 94,
       stages: [
@@ -1497,11 +1688,12 @@
     isNum, fractionInventory, inventory, resolveSelection, scenarioConcentrations,
     evaluateCup, cupInputFromSession, evaluateSessionCup, massBalance, stageTiming, mixTemperature,
     chartPoint, bypassPath, earlyReturnPath, sensitivityGrid, checkReservations, planEqualMassCups,
-    MODEL, modelInputFromSession, simulateStages, modelGrid, modelCupEstimate,
+    MODEL, modelInputFromSession, simulateStages, simulatePercolation, modelGrid, modelCupEstimate,
     SENSORY, sensoryIndex, expectedTaste, expectedTasteForEstimate, expectedTasteForSession, compareTasting, compareWithPrevious,
     mulberry32, shuffle, blindCodes, binomialTailAtLeast, preferenceSummary, triangleSummary,
     canonicalJSON, sha256Hex, buildExport, validateImport, planMerge, migrateSession,
     sessionsToCSV, csvDictionary,
+    crc16Modbus, crc16Cms, timemoreParser, timemoreWeight,
     R2, R2_COMMANDS, r2Frame, r2Parser, r2Session, refractometerSummary, refractometerRecord, extractionUncertainty, refractometerCheck
   };
 });

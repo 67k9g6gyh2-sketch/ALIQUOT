@@ -98,6 +98,97 @@
       "note": "E 65 % is a trial setting, not a published optimum."
     },
     {
+      "id": "hytrac-p1",
+      "name": "HyTrac P1 percolation fractionation",
+      "version": "1",
+      "doseGrams": 15,
+      "grinder": {
+        "name": "1Zpresso ZP6 Special",
+        "setting": ""
+      },
+      "dripper": "MAVO HyTrac (no-bypass cone)",
+      "filter": "V01 conical paper",
+      "kettleTempC": 94,
+      "stages": [
+        {
+          "id": "P",
+          "label": "Percolation",
+          "kind": "percolation",
+          "waterGrams": 210,
+          "holdSec": null,
+          "stir": "none",
+          "pulses": [
+            {
+              "atSec": 0,
+              "toGrams": 45,
+              "label": "Bloom"
+            },
+            {
+              "atSec": 35,
+              "toGrams": 130,
+              "label": "Second pour"
+            },
+            {
+              "atSec": 65,
+              "toGrams": 210,
+              "label": "Last pour",
+              "tare": true
+            }
+          ],
+          "switchAtSec": [
+            55,
+            105
+          ],
+          "fractions": [
+            {
+              "id": "E",
+              "label": "E — Early drips"
+            },
+            {
+              "id": "M",
+              "label": "M — Middle"
+            },
+            {
+              "id": "L",
+              "label": "L — Late drawdown"
+            }
+          ]
+        }
+      ],
+      "blend": {
+        "E": {
+          "mode": "percent",
+          "value": 65
+        },
+        "M": {
+          "mode": "percent",
+          "value": 100
+        },
+        "L": {
+          "mode": "percent",
+          "value": 100
+        }
+      },
+      "blendOrder": [
+        "M",
+        "L",
+        "E"
+      ],
+      "bypass": [
+        {
+          "id": "room",
+          "label": "Room-temperature water",
+          "grams": 15,
+          "nominalTempC": null
+        }
+      ],
+      "tasteAtC": [
+        60,
+        45
+      ],
+      "note": "Pure percolation with the V4.2 idea: collect E, M and L by time, hold back 35 % of E, return M and L whole, add 15 g bypass. Designed with the percolation model (a hypothesis): E ≈ 3 %, M ≈ 0.7 %, L ≈ 1.0 % TDS; cup ≈ 176 g at ≈ 1.17 % TDS. Start at your usual pour-over grind and adjust so the flow stops near 2:35. A trial setting, not a tested optimum."
+    },
+    {
       "id": "v3.2",
       "name": "V3.2 late-wash hybrid",
       "version": "3.2",

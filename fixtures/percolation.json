@@ -1,0 +1,522 @@
+{
+  "description": "HyTrac P1 percolation session (synthetic times and weights) and the model output core.js gives for it (THEORETICAL). benchmark = Lee & Chang 2026 medium grind conditions.",
+  "session": {
+    "id": "hytrac-fixture",
+    "schemaVersion": 1,
+    "edition": "web",
+    "appVersion": "1.0.0",
+    "coreVersion": "1.0.0",
+    "createdAt": 1795824000646,
+    "updatedAt": 1795824289201,
+    "status": "tasting",
+    "starred": false,
+    "recipe": {
+      "id": "hytrac-p1",
+      "name": "HyTrac P1 percolation fractionation",
+      "version": "1",
+      "note": "Pure percolation with the V4.2 idea: collect E, M and L by time, hold back 35 % of E, return M and L whole, add 15 g bypass. Designed with the percolation model (a hypothesis): E ≈ 3 %, M ≈ 0.7 %, L ≈ 1.0 % TDS; cup ≈ 176 g at ≈ 1.17 % TDS. Start at your usual pour-over grind and adjust so the flow stops near 2:35. A trial setting, not a tested optimum."
+    },
+    "bean": {
+      "name": "Test bean"
+    },
+    "dose": {
+      "valueGrams": 15,
+      "provenance": "nominal",
+      "recordedAt": 1795824000646
+    },
+    "equipment": {
+      "grinder": {
+        "name": "1Zpresso ZP6 Special",
+        "setting": "4.2"
+      },
+      "dripper": "UFO V3 01 on Hario Switch base",
+      "filter": "UFO Type A",
+      "kettleTempC": {
+        "value": 94,
+        "provenance": "nominal"
+      },
+      "water": ""
+    },
+    "brewStartAt": 1795824005646,
+    "stages": [
+      {
+        "id": "P",
+        "label": "Percolation",
+        "kind": "percolation",
+        "waterTarget": 210,
+        "holdSec": null,
+        "holdUntilBrewClockSec": null,
+        "stir": "none",
+        "pulses": [
+          {
+            "atSec": 0,
+            "toGrams": 45,
+            "label": "Bloom"
+          },
+          {
+            "atSec": 35,
+            "toGrams": 130,
+            "label": "Second pour"
+          },
+          {
+            "atSec": 65,
+            "toGrams": 210,
+            "label": "Last pour",
+            "tare": true
+          }
+        ],
+        "switchAtSec": [
+          55,
+          105
+        ],
+        "water": {
+          "valueGrams": 211.4,
+          "provenance": "observed_manual",
+          "recordedAt": 1795824175646,
+          "origin": "manual"
+        },
+        "events": {
+          "pourStartAt": 1795824005646,
+          "pourEndAt": 1795824086846,
+          "flowStopAt": 1795824162946
+        },
+        "vesselSwitches": [
+          1795824061746,
+          1795824112446
+        ],
+        "fractionIds": [
+          "E",
+          "M",
+          "L"
+        ]
+      }
+    ],
+    "stageIndex": 3,
+    "fractions": [
+      {
+        "id": "E",
+        "label": "E — Early drips",
+        "stageId": "P",
+        "transactions": [],
+        "concentration": {
+          "value": null,
+          "provenance": "missing"
+        },
+        "collected": {
+          "valueGrams": 49.6,
+          "recordedAt": 1795824170646,
+          "origin": "manual",
+          "provenance": "observed_manual"
+        }
+      },
+      {
+        "id": "M",
+        "label": "M — Middle",
+        "stageId": "P",
+        "transactions": [],
+        "concentration": {
+          "value": null,
+          "provenance": "missing"
+        },
+        "collected": {
+          "valueGrams": 79.3,
+          "recordedAt": 1795824170646,
+          "origin": "manual",
+          "provenance": "observed_manual"
+        }
+      },
+      {
+        "id": "L",
+        "label": "L — Late drawdown",
+        "stageId": "P",
+        "transactions": [],
+        "concentration": {
+          "value": null,
+          "provenance": "missing"
+        },
+        "collected": {
+          "valueGrams": 49.1,
+          "recordedAt": 1795824170646,
+          "origin": "manual",
+          "provenance": "observed_manual"
+        }
+      }
+    ],
+    "cups": [
+      {
+        "id": "cup1",
+        "label": "Cup",
+        "code": null,
+        "plan": {
+          "E": {
+            "mode": "percent",
+            "value": 65
+          },
+          "M": {
+            "mode": "percent",
+            "value": 100
+          },
+          "L": {
+            "mode": "percent",
+            "value": 100
+          }
+        },
+        "order": [
+          "M",
+          "L",
+          "E"
+        ],
+        "bypassPlan": [
+          {
+            "id": "room",
+            "label": "Room-temperature water",
+            "grams": 15,
+            "nominalTempC": null
+          }
+        ],
+        "steps": [
+          {
+            "kind": "fraction",
+            "ref": "M",
+            "targetGrams": 79.3,
+            "reading": 79.3,
+            "actualGrams": 79.3,
+            "at": 1795824305646,
+            "provenance": "observed_manual"
+          },
+          {
+            "kind": "fraction",
+            "ref": "L",
+            "targetGrams": 49.1,
+            "reading": 128.4,
+            "actualGrams": 49.1,
+            "at": 1795824305647,
+            "provenance": "observed_manual"
+          },
+          {
+            "kind": "fraction",
+            "ref": "E",
+            "targetGrams": 32.2,
+            "reading": 160.60000000000002,
+            "actualGrams": 32.2,
+            "at": 1795824305648,
+            "provenance": "observed_manual"
+          },
+          {
+            "kind": "bypass",
+            "ref": "room",
+            "targetGrams": 15,
+            "reading": 175.60000000000002,
+            "actualGrams": 15,
+            "at": 1795824305649,
+            "provenance": "observed_manual"
+          }
+        ],
+        "allocations": [
+          {
+            "fractionId": "M",
+            "grams": 79.3,
+            "spec": {
+              "mode": "percent",
+              "value": 100
+            },
+            "at": 1795824305646
+          },
+          {
+            "fractionId": "L",
+            "grams": 49.1,
+            "spec": {
+              "mode": "percent",
+              "value": 100
+            },
+            "at": 1795824305647
+          },
+          {
+            "fractionId": "E",
+            "grams": 32.2,
+            "spec": {
+              "mode": "percent",
+              "value": 65
+            },
+            "at": 1795824305648
+          }
+        ],
+        "bypass": [
+          {
+            "id": "room",
+            "label": "Room-temperature water",
+            "grams": 15,
+            "tempC": null,
+            "at": 1795824305649
+          }
+        ],
+        "other": [],
+        "measuredFinalMass": null,
+        "reconciliation": null,
+        "measuredCupTds": null,
+        "blendedAt": 1795824287029,
+        "fixedTargets": null,
+        "compensation": null
+      }
+    ],
+    "scenario": {
+      "enabled": false,
+      "yieldPercent": null,
+      "weights": {},
+      "label": ""
+    },
+    "tastings": [],
+    "preferences": [],
+    "temps": {},
+    "log": [
+      {
+        "at": 1795824000647,
+        "type": "start",
+        "detail": "v4.2"
+      },
+      {
+        "at": 1795824000912,
+        "type": "pour-end",
+        "detail": "E"
+      },
+      {
+        "at": 1795824032536,
+        "type": "valve-open",
+        "detail": "E"
+      },
+      {
+        "at": 1795824062633,
+        "type": "flow-stop",
+        "detail": "E"
+      },
+      {
+        "at": 1795824062850,
+        "type": "fraction-saved",
+        "detail": {
+          "id": "E",
+          "grams": 23,
+          "from": null
+        }
+      },
+      {
+        "at": 1795824063000,
+        "type": "pour-end",
+        "detail": "M"
+      },
+      {
+        "at": 1795824184199,
+        "type": "valve-open",
+        "detail": "M"
+      },
+      {
+        "at": 1795824219275,
+        "type": "flow-stop",
+        "detail": "M"
+      },
+      {
+        "at": 1795824219442,
+        "type": "fraction-saved",
+        "detail": {
+          "id": "M",
+          "grams": 80,
+          "from": null
+        }
+      },
+      {
+        "at": 1795824219591,
+        "type": "pour-end",
+        "detail": "L"
+      },
+      {
+        "at": 1795824250737,
+        "type": "valve-open",
+        "detail": "L"
+      },
+      {
+        "at": 1795824285895,
+        "type": "flow-stop",
+        "detail": "L"
+      },
+      {
+        "at": 1795824286063,
+        "type": "fraction-saved",
+        "detail": {
+          "id": "L",
+          "grams": 40,
+          "from": null
+        }
+      },
+      {
+        "at": 1795824286063,
+        "type": "brew-complete",
+        "detail": null
+      },
+      {
+        "at": 1795824287029,
+        "type": "blended",
+        "detail": "cup1"
+      },
+      {
+        "at": 1795824287430,
+        "type": "reconcile",
+        "detail": {
+          "cup": "cup1",
+          "type": "evaporation"
+        }
+      },
+      {
+        "at": 1795824288496,
+        "type": "tasting",
+        "detail": {
+          "cup": "cup1",
+          "round": "60"
+        }
+      }
+    ],
+    "notes": ""
+  },
+  "input": {
+    "doseGrams": 15,
+    "stages": [],
+    "percolation": {
+      "startAt": 1795824005646,
+      "pourEndAt": 1795824086846,
+      "flowStopAt": 1795824162946,
+      "waterGrams": 211.4,
+      "retentionGPerG": 2.226666666666667,
+      "pours": [
+        {
+          "startAt": 1795824005646,
+          "endAt": 1795824014706,
+          "grams": 45.3
+        },
+        {
+          "startAt": 1795824040646,
+          "endAt": 1795824057759.3333,
+          "grams": 85.56666666666666
+        },
+        {
+          "startAt": 1795824070739.3333,
+          "endAt": 1795824086846,
+          "grams": 80.53333333333333
+        }
+      ],
+      "switches": [
+        1795824061746,
+        1795824112446
+      ],
+      "fractions": [
+        {
+          "id": "E",
+          "collected": 49.6
+        },
+        {
+          "id": "M",
+          "collected": 79.3
+        },
+        {
+          "id": "L",
+          "collected": 49.1
+        }
+      ]
+    }
+  },
+  "assumptions": [
+    "Pours follow the recipe schedule at about 5 g/s; the last one ends when you tapped",
+    "Effluent assumed to flow evenly between your vessel switches; bed liquid treated as well mixed (stirred-tank approximation)",
+    "Dose is the recipe target (not marked as weighed)"
+  ],
+  "central": {
+    "concentrations": {
+      "E": 0.029807264470330056,
+      "M": 0.007312688199869102,
+      "L": 0.010350923237853386
+    },
+    "drainedSolids": 2.5645435754615,
+    "residualDissolved": 0.5007048473826823,
+    "remainingExtractable": 1.9354564245384973
+  },
+  "estimate": {
+    "central": {
+      "p": {
+        "eEq": 0.215,
+        "rinse": 0.511,
+        "kPerMin": 0.44
+      },
+      "ok": true,
+      "concentrations": {
+        "E": 0.029807264470330056,
+        "M": 0.007312688199869102,
+        "L": 0.010350923237853386
+      },
+      "cupTdsPercent": 1.1662416977066339,
+      "servedYieldPercent": 13.652802807818993,
+      "solidsInCup": 2.047920421172849,
+      "wholeBrewTdsPercent": 1.4418914735711188,
+      "recoveredYieldPercent": 17.110445486377277,
+      "groundsExtractionPercent": 20.434989485627884
+    },
+    "range": {
+      "cupTdsPercent": [
+        0.6733099459565229,
+        1.6316702157925014
+      ],
+      "servedYieldPercent": [
+        7.882215100664363,
+        19.10141932621088
+      ],
+      "wholeBrewTdsPercent": [
+        0.8548253942140075,
+        2.0571651665845683
+      ],
+      "recoveredYieldPercent": [
+        10.143928011339556,
+        24.411693310136876
+      ],
+      "groundsExtractionPercent": [
+        11.790103919418701,
+        27.7549417421104
+      ]
+    },
+    "runs": 27,
+    "ratioSlope": 0.08542141230068337
+  },
+  "benchmark": {
+    "input": {
+      "doseGrams": 20,
+      "stages": [],
+      "percolation": {
+        "startAt": 1000000000000,
+        "pourEndAt": 1000000120000,
+        "flowStopAt": 1000000203000,
+        "waterGrams": 300,
+        "retentionGPerG": 2.1,
+        "pours": [
+          {
+            "startAt": 1000000000000,
+            "endAt": 1000000015000,
+            "grams": 60
+          },
+          {
+            "startAt": 1000000030000,
+            "endAt": 1000000070000,
+            "grams": 120
+          },
+          {
+            "startAt": 1000000080000,
+            "endAt": 1000000120000,
+            "grams": 120
+          }
+        ],
+        "switches": [],
+        "fractions": [
+          {
+            "id": "C",
+            "collected": 258
+          }
+        ]
+      }
+    },
+    "centralTdsPercent": 1.4513267451296101
+  }
+}

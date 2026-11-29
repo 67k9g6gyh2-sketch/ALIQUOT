@@ -47,3 +47,10 @@ Basis codes: **DERIVED** = follows from mass/energy conservation with the stated
 | Grams taken for a reading are logged as a sample | DERIVED (inventory) | R2 sheet → fraction transaction | E2E |
 | Expected taste from readings: measured TDS and extraction, agreement over the ±0.03 % corners; cup-only scales the model's extraction by measured ÷ model TDS | DESIGN (one-parameter calibration) | `expectedTasteForSession` | JS tests; Swift parity vectors |
 | Reading advice: stir, sample at once into a covered cup or syringe, cool to room temperature, zero with distilled water | VST-PRECISION, BH-REFRACTOMETER, R2-SPEC | R2 sheet | — |
+| Percolation: bed as one well-mixed pool with throughflow; wetting ∝ water taken up; same K·Emax and rinse fraction as immersion | R03, R03b + hypothesis | `simulatePercolation`, `ExtractionModel.simulatePercolation` | conservation across 27 runs; JS↔Swift parity |
+| Retention = (water − Σ collected) ÷ dose; plausible 1.4–2.8 g/g | DERIVED (mass balance) | `percolationInput` | fixture retention; flag test |
+| Outflow spread evenly between the user's vessel-switch taps; pours at ≈ 5 g/s on the recipe clock | DESIGN (stated assumption) | `percolationInput` | refusal when a switch is missing |
+| k = 0.44 min⁻¹ for percolation; range 0.129 / 0.44 / 1.3 | LEE-CHANG-2026 (medium grind 1.45 %), R03b (agitation ≈ 3 ×, k ∝ 1/r²) | `MODEL.percolation` | benchmark within 0.01 %; coarse within 0.15 %, fine within 0.2 % |
+| HyTrac P1: E/M/L by time, 35 % of E held back, 15 g bypass | DESIGN (model-guided; R01 for early-fraction strength) | recipe `hytrac-p1` | recipe parity JS↔Swift; E2E HyTrac brew |
+| No-bypass cone, V01 paper, suspended body | MAVO-HYTRAC (product pages) | recipe equipment, tip text | — |
+| Scale trace recorder: listen-only capture of all notify channels with user marks | DESIGN (to decode TES008) | `traceConnect`, `traceSave` | E2E simulated scale, no writes |

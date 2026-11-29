@@ -25,6 +25,41 @@
       ]
     },
     "assumedDrainSec": 30,
+    "percolation": {
+      "pourRateGPerS": 5,
+      "dtMs": 250,
+      "retentionPlausible": [
+        1.4,
+        2.8
+      ],
+      "central": {
+        "eEq": 0.215,
+        "rinse": 0.511,
+        "kPerMin": 0.44
+      },
+      "grid": {
+        "eEq": [
+          0.195,
+          0.215,
+          0.24
+        ],
+        "rinse": [
+          0.4,
+          0.511,
+          0.7
+        ],
+        "kPerMin": [
+          0.129,
+          0.44,
+          1.3
+        ]
+      },
+      "basis": [
+        "Same equilibrium (Liang 2021) and rinse fraction (Liang 2023) as the immersion model",
+        "Bed treated as one well-mixed pool with throughflow; water retained by the bed and the flow between your vessel switches come from your own weights and taps",
+        "Rate k = 0.44 min⁻¹ calibrated on one published percolation data set (Lee & Chang 2026, medium grind: 1.45 % TDS); with k ∝ 1/size² it predicts 1.07 % for their coarse grind (measured 1.17 %) and 1.78 % for fine (measured 1.64 %)"
+      ]
+    },
     "label": "THEORETICAL ESTIMATE — not measured",
     "basis": [
       "Liang, Chan & Ristenpart 2021 (Sci Rep 11:6904): equilibrium desorption, K·Emax = 0.215, Emax ≈ 0.30",

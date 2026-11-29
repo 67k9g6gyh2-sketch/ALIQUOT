@@ -44,7 +44,145 @@ public enum ExtractionModel {
         public let flowStopAt: Double
         public let fractions: [(id: String, collected: Double)]
     }
-    public struct Input { public let doseGrams: Double; public let stages: [StageInput] }
+    public struct Input {
+        public let doseGrams: Double
+        public let stages: [StageInput]
+        public var percolation: Percolation? = nil
+        public init(doseGrams: Double, stages: [StageInput], percolation: Percolation? = nil) { self.doseGrams = doseGrams; self.stages = stages; self.percolation = percolation }
+    }
+
+    // MARK: Percolation (port of core.js percolationInput / simulatePercolation)
+
+    public static let pourRateGPerS = 5.0
+    public static let percDtMs = 250.0
+    public static let retentionPlausible = (1.4, 2.8)
+    /// k calibrated on Lee & Chang 2026 (medium grind, 1.45 % TDS); ≈ 3.4 × the quiescent immersion k.
+    public static let percCentral = Params(eEq: 0.215, rinse: 0.511, kPerMin: 0.44)
+    public static let percKValues = [0.129, 0.44, 1.3]
+    public static var percGrid: [Params] {
+        var out: [Params] = []
+        for e in eEqValues { for r in rinseValues { for k in percKValues { out.append(Params(eEq: e, rinse: r, kPerMin: k)) } } }
+        return out
+    }
+    public static let percBasis = [
+        "Same equilibrium (Liang 2021) and rinse fraction (Liang 2023) as the immersion model",
+        "Bed treated as one well-mixed pool with throughflow; water retained by the bed and the flow between your vessel switches come from your own weights and taps",
+        "Rate k = 0.44 min⁻¹ calibrated on one published percolation data set (Lee & Chang 2026, medium grind: 1.45 % TDS); with k ∝ 1/size² it predicts 1.07 % for their coarse grind (measured 1.17 %) and 1.78 % for fine (measured 1.64 %)"
+    ]
+
+    public struct Pour: Equatable { public let startAt: Double; public let endAt: Double; public let grams: Double
+        public init(startAt: Double, endAt: Double, grams: Double) { self.startAt = startAt; self.endAt = endAt; self.grams = grams } }
+    public struct Percolation {
+        public let startAt: Double, pourEndAt: Double, flowStopAt: Double, waterGrams: Double, retentionGPerG: Double
+        public let pours: [Pour]
+        public let switches: [Double]
+        public let fractions: [(id: String, collected: Double)]
+        public init(startAt: Double, pourEndAt: Double, flowStopAt: Double, waterGrams: Double, retentionGPerG: Double, pours: [Pour], switches: [Double], fractions: [(id: String, collected: Double)]) {
+            self.startAt = startAt; self.pourEndAt = pourEndAt; self.flowStopAt = flowStopAt; self.waterGrams = waterGrams
+            self.retentionGPerG = retentionGPerG; self.pours = pours; self.switches = switches; self.fractions = fractions
+        }
+    }
+
+    static func percolationInput(_ s: Session, _ st: Stage, dose d: Double, reasons: inout [String], assumptions: inout [String]) -> Percolation? {
+        let e = st.events
+        let fr = s.fractions.filter { $0.stageId == st.id }
+        guard let start = e.pourStartAt, let end = e.pourEndAt, let stop = e.flowStopAt else {
+            reasons.append("\(st.label): start, last-pour and flow-stop times are needed"); return nil
+        }
+        if fr.isEmpty || fr.contains(where: { $0.collected == nil }) { reasons.append("\(st.label): fraction weights not saved"); return nil }
+        let sw = Array(st.vesselSwitches.prefix(max(0, fr.count - 1)))
+        if sw.count != fr.count - 1 { reasons.append("\(st.label): \(fr.count - 1) vessel switches expected, \(sw.count) logged"); return nil }
+        let water: Double
+        if let w = st.water?.valueGrams, w.isFinite { water = w } else {
+            water = st.waterTarget
+            assumptions.append("\(st.label): water taken as the \(CanonicalJSONNumber(st.waterTarget)) g target (actual not entered)")
+        }
+        let pulses = (st.pulses?.isEmpty == false) ? st.pulses! : [Pulse(atSec: 0, toGrams: st.waterTarget)]
+        let scale = water / pulses[pulses.count - 1].toGrams
+        let rate = pourRateGPerS
+        var pours: [Pour] = []
+        var prevTo = 0.0
+        for (i, pu) in pulses.enumerated() {
+            let g = (pu.toGrams - prevTo) * scale; prevTo = pu.toGrams
+            var startAt = start + pu.atSec * 1000
+            var endAt = startAt + 1000 * g / rate
+            if i == pulses.count - 1 {
+                endAt = max(end, startAt + 1)
+                startAt = max(pours.last?.endAt ?? start, endAt - 1000 * g / rate)
+            }
+            pours.append(Pour(startAt: startAt, endAt: max(endAt, startAt + 1), grams: g))
+        }
+        assumptions.append("Pours follow the recipe schedule at about \(CanonicalJSONNumber(rate)) g/s; the last one ends when you tapped")
+        let collected = fr.map { $0.collected!.valueGrams }
+        let out = collected.reduce(0, +)
+        if out > water + 1e-9 {
+            reasons.append("\(st.label): \(String(format: "%.1f", out)) g collected exceeds the \(String(format: "%.1f", water)) g poured — check weights and water"); return nil
+        }
+        let retention = (water - out) / d
+        let (lo, hi) = retentionPlausible
+        if retention < lo || retention > hi {
+            assumptions.append("The bed kept \(String(format: "%.2f", retention)) g of water per g of coffee — outside the \(CanonicalJSONNumber(lo))–\(CanonicalJSONNumber(hi)) g/g usually seen; check the water and fraction weights")
+        }
+        assumptions.append("Effluent assumed to flow evenly between your vessel switches; bed liquid treated as well mixed (stirred-tank approximation)")
+        return Percolation(startAt: start, pourEndAt: end, flowStopAt: stop, waterGrams: water, retentionGPerG: retention, pours: pours, switches: sw,
+                           fractions: zip(fr, collected).map { (id: $0.0.id, collected: $0.1) })
+    }
+
+    public static func simulatePercolation(_ input: Input, _ p: Params) -> Simulation {
+        guard let P = input.percolation else { return Simulation(ok: false, concentrations: [:], drainedSolids: 0, residualDissolved: 0, extractedFromGrounds: 0, remainingExtractable: 0, error: "no percolation input") }
+        let d = input.doseGrams
+        let K = p.eEq / emax, kPerS = p.kPerMin / 60
+        let ret = P.retentionGPerG * d
+        func inCum(_ t: Double) -> Double {
+            var a = 0.0
+            for q in P.pours { if t >= q.endAt { a += q.grams } else if t > q.startAt { a += q.grams * (t - q.startAt) / (q.endAt - q.startAt) } }
+            return a
+        }
+        var tDrip = P.startAt
+        var tt = P.startAt
+        while tt <= P.flowStopAt { tDrip = tt; if inCum(tt) >= min(ret, P.waterGrams) { break }; tt += percDtMs }
+        if let first = P.switches.first { tDrip = min(tDrip, first - percDtMs) }
+        var knots: [(Double, Double)] = [(tDrip, 0)]
+        var cum = 0.0
+        for (i, f) in P.fractions.enumerated() { cum += f.collected; knots.append((i < P.switches.count ? P.switches[i] : P.flowStopAt, cum)) }
+        func outCum(_ t: Double) -> Double {
+            if t <= knots[0].0 { return 0 }
+            for i in 1..<knots.count {
+                let (t0, m0) = knots[i - 1]
+            let (t1, m1) = knots[i]
+                if t <= t1 { return t1 > t0 ? m0 + (m1 - m0) * (t - t0) / (t1 - t0) : m1 }
+            }
+            return knots[knots.count - 1].1
+        }
+        var T = emax * d, S = 0.0, W = 0.0, wet = 0.0, inSoFar = 0.0, clamped = 0.0
+        var solids = [Double](repeating: 0, count: P.fractions.count), mass = [Double](repeating: 0, count: P.fractions.count)
+        var t = P.startAt
+        while t < P.flowStopAt {
+            let t1 = min(t + percDtMs, P.flowStopAt)
+            let h = (t1 - t) / 1000
+            let dIn = inCum(t1) - inCum(t)
+            W += dIn; inSoFar += dIn
+            let w = ret > 0 ? min(1, inSoFar / ret) : 1
+            if w > wet { S += p.rinse * K * T * (w - wet); wet = w }
+            let target = K * T * wet
+            if target > S { S = target - (target - S) * exp(-kPerS * h) }
+            var dOut = outCum(t1) - outCum(t)
+            let L = W + S
+            if dOut > L { clamped += dOut - L; dOut = L }
+            let c = L > 0 ? S / L : 0
+            let sOut = c * dOut
+            S -= sOut; W -= dOut - sOut; T -= sOut
+            var k = 0; let mid = (t + t1) / 2
+            while k < P.switches.count && P.switches[k] <= mid { k += 1 }
+            solids[k] += sOut; mass[k] += dOut
+            t += percDtMs
+        }
+        var conc: [String: Double] = [:]
+        for (i, f) in P.fractions.enumerated() { conc[f.id] = mass[i] > 0 ? solids[i] / mass[i] : 0 }
+        let drained = solids.reduce(0, +)
+        return Simulation(ok: true, concentrations: conc, drainedSolids: drained, residualDissolved: S, extractedFromGrounds: drained + S,
+                          remainingExtractable: T, error: clamped > 0.5 ? "The logged weights imply \(String(format: "%.1f", clamped)) g leaving before it was poured — timing approximated" : nil)
+    }
 
     /// Requires closed (immersion) stages with logged times and saved weights.
     public static func input(from s: Session) -> (input: Input?, reasons: [String], assumptions: [String]) {
@@ -52,6 +190,16 @@ public enum ExtractionModel {
         var assumptions: [String] = []
         let d = s.dose.valueGrams
         if !(d.isFinite && d > 0) { reasons.append("Dose missing") }
+        let perc = s.stages.filter { $0.kind == "percolation" }
+        if !perc.isEmpty {
+            if perc.count != s.stages.count || perc.count > 1 { reasons.append("Only a single percolation stage can be modelled"); return (nil, reasons, assumptions) }
+            let pi = percolationInput(s, perc[0], dose: d, reasons: &reasons, assumptions: &assumptions)
+            if s.dose.provenance != Prov.observedManual && s.dose.provenance != Prov.observedBLE {
+                assumptions.append("Dose is the recipe target (not marked as weighed)")
+            }
+            let ok = reasons.isEmpty && pi != nil
+            return (ok ? Input(doseGrams: d, stages: [], percolation: pi) : nil, reasons, assumptions)
+        }
         var stages: [StageInput] = []
         for st in s.stages {
             let fr = s.fractions.filter { $0.stageId == st.id }
@@ -92,6 +240,7 @@ public enum ExtractionModel {
     }
 
     public static func simulate(_ input: Input, _ p: Params) -> Simulation {
+        if input.percolation != nil { return simulatePercolation(input, p) }
         let k = p.eEq / emax
         let kPerMs = p.kPerMin / 60000
         var total = emax * input.doseGrams
@@ -153,6 +302,7 @@ public enum ExtractionModel {
         public var fractionRange: [String: ClosedRange<Double>] = [:]
         public var runs = 0
         public var allRuns: [Run] = []
+        public var mode = "immersion"            // "immersion" | "percolation"
         public var cupMass: Double? = nil
         public var ratioSlope: Double? = nil
     }
@@ -190,11 +340,14 @@ public enum ExtractionModel {
                        wholeBrewTdsPercent: mAll > 0 ? 100 * sAll / mAll : nil, recoveredYieldPercent: 100 * sAll / d,
                        groundsExtractionPercent: 100 * sim.extractedFromGrounds / d)
         }
-        guard let c = run(central) else {
-            est.reasons = [simulate(inp, central).error ?? "Model not evaluable"]
+        let perc = inp.percolation != nil
+        let centralP = perc ? percCentral : central
+        guard let c = run(centralP) else {
+            est.reasons = [simulate(inp, centralP).error ?? "Model not evaluable"]
             return est
         }
-        let runs = grid.compactMap { run($0) }
+        let runs = (perc ? percGrid : grid).compactMap { run($0) }
+        est.mode = perc ? "percolation" : "immersion"
         func span(_ v: [Double]) -> ClosedRange<Double>? { v.isEmpty ? nil : (v.min()!...v.max()!) }
         est.ok = true
         est.central = c

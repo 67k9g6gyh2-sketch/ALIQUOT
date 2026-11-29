@@ -70,12 +70,18 @@ struct RackView: View {
         let inv = inventory(s)
         let cap = max(40, s.stages.map { $0.waterTarget / Double(max(1, $0.fractionIds.count)) }.max() ?? 0,
                       s.fractions.compactMap { $0.collected?.valueGrams }.max() ?? 0)
-        let cur: String? = mixCup == nil && s.status == "brewing" && s.stageIndex < s.stages.count ? s.stages[s.stageIndex].id : nil
+        // The vessel under the dripper right now: in a multi-fraction stage, the one after the last vessel switch.
+        let curFrac: String? = {
+            guard mixCup == nil, s.status == "brewing", s.stageIndex < s.stages.count else { return nil }
+            let st = s.stages[s.stageIndex]
+            guard !st.fractionIds.isEmpty else { return nil }
+            return st.fractionIds[min(st.vesselSwitches.count, st.fractionIds.count - 1)]
+        }()
         HStack(alignment: .bottom, spacing: 10) {
             ForEach(s.fractions, id: \.id) { f in
                 let g: Double? = mixCup == nil ? f.collected?.valueGrams : inv[f.id].flatMap { $0.remaining }
                 VStack(spacing: 3) {
-                    Beaker(layers: [Beaker.Layer(frac: (g ?? 0) / cap, color: fractionColor(s, f.id))], current: f.stageId == cur, empty: g == nil)
+                    Beaker(layers: [Beaker.Layer(frac: (g ?? 0) / cap, color: fractionColor(s, f.id))], current: f.id == curFrac, empty: g == nil)
                     Text(f.id).font(.system(.subheadline, design: .serif).weight(.semibold))
                     Text(g.map { "\(fmt1($0)) g\(mixCup == nil ? "" : " left")" } ?? "empty")
                         .font(.caption).monospacedDigit().foregroundStyle(Theme.muted).lineLimit(1).minimumScaleFactor(0.8)

@@ -1,6 +1,6 @@
-# Verification and limitations report — ALIQUOT 1.4.0
+# Verification and limitations report — ALIQUOT 1.5.0
 
-**Date:** 29 November 2026 · **App:** 1.4.0 · **Core:** 1.3.0 · **Schema:** 1 (unchanged; earlier journals open as-is)
+**Date:** 29 November 2026 · **App:** 1.5.0 · **Core:** 1.4.0 · **Schema:** 1 (unchanged; earlier journals open as-is)
 
 This report separates what was actually checked from what was only written. Nothing below claims an iPhone or a scale was tested.
 
@@ -10,11 +10,28 @@ This report separates what was actually checked from what was only written. Noth
 |---|---|---|
 | Golden fixture (dossier §07) | `tests/core.test.js` | Every value matches: 14.95 g E, 179.95 g cup, 1.819 g solids, 1.0108363434…% TDS, 12.1266666667…% served yield, 13.20% recovered, 8.05 g / 0.161 g E reserved |
 | Property invariants P1–P14 | 2,000 random cases each (seeded) | Conservation, no phantom solutes, dilution, equal-concentration recombination, served ≤ collected, invalid inputs blocked, tare flags, weight-scaling invariance and yield linearity, time semantics, three-cup shortfall, temperature identity, provenance in exports, lossless export/import with tamper detection |
-| Web edition end-to-end | `tests/e2e.js`, headless Chrome at 390 px and 320 px | 95 checks: full V4.2 brew with simulated clock, **reload mid-hold resumes from timestamps**, overrun prompt, scale-guided mix, E reserved, final-mass discrepancy blocks strength until reconciled, measured-TDS mode, scenario chart, A/B planner with blind codes and compensation water, JSON/CSV export, re-import dry run, tampered import rejected, theoretical position and ratio line, expected taste hidden before tasting and opened after, tasted-vs-expected line, journal rows with model position, last-brew card, no horizontal overflow, no console errors |
+| Web edition end-to-end | `tests/e2e.js`, headless Chrome at 390 px and 320 px | 113 checks: full V4.2 brew with simulated clock, **reload mid-hold resumes from timestamps**, overrun prompt, scale-guided mix, E reserved, final-mass discrepancy blocks strength until reconciled, measured-TDS mode, scenario chart, A/B planner with blind codes and compensation water, JSON/CSV export, re-import dry run, tampered import rejected, theoretical position and ratio line, expected taste hidden before tasting and opened after, tasted-vs-expected line, journal rows with model position, last-brew card, no horizontal overflow, no console errors, HyTrac percolation brew (schedule advances, switch turns due, rack follows the vessel, weigh three fractions, percolation estimate), Bluefy scale trace recorder against a simulated scale (recognised TIMEMORE frame, saved trace, no writes) |
 | CRC implementations | Catalogue check values for "123456789" | CRC-16/MODBUS = 0x4B37, CRC-16/CMS = 0xAEE7 |
 | TIMEMORE protocol layout | Official repository document, read 28 Nov 2026 | Service FFF0, notify FFF1, write FFF2, A5 5A framing, Int32 big-endian weight every 100 ms |
-| Swift core (`swift test`, GitHub Actions macOS 15, Xcode 16.4, Swift 6.1) | Same fixtures as the JS tests | 35/35: golden fixture, model, expected-taste and R2-reading parity with JS, scenario grid parity with JS, properties, a real web-edition export decoded and re-encoded losslessly with matching checksum, recipe parity, 12 reference BLE frames, fragmentation/corruption, calibration, stable-weight logic |
+| Swift core (`swift test`, GitHub Actions macOS 15, Xcode 16.4, Swift 6.1) | Same fixtures as the JS tests | 42/42: golden fixture, model, percolation-model and HyTrac-recipe parity with JS (Lee & Chang benchmark included), expected-taste and R2-reading parity with JS, scenario grid parity with JS, properties, a real web-edition export decoded and re-encoded losslessly with matching checksum, recipe parity, 12 reference BLE frames, fragmentation/corruption, calibration, stable-weight logic |
 | Native app compiles | `xcodebuild` for iOS Simulator and for device (unsigned) | Both `BUILD SUCCEEDED`; unsigned `.ipa` published as the `ios-build` artifact |
+
+## New in 1.5 — MAVO HyTrac as pure percolation, same E/M/L idea
+
+Choose **HyTrac P1 percolation fractionation** under *Recipe & equipment*. No valve, no hold: water goes in on a clock and you slide the next vessel under the dripper at set times.
+
+- **The recipe (a trial setting, not a tested optimum):** 15 g, 210 g at 94 °C, V01 cone paper. 0:00 bloom to 45 g · 0:35 pour to 130 g · 0:55 switch to **M** · 1:05 tare, pour 80 g (210 g total) · 1:45 switch to **L** · flow stops near 2:35 (grind so it does). Then the V4.2 cup: hold back 35 % of E, return M and L whole, add 15 g room-temperature water. Cup ≈ 176 g.
+- **The brew screen:** *Start: first water* starts the clock; the pour list ticks off; the switch button becomes **Switch to Middle (M) now** with a beep at its time; *Last pour done* → *Flow stopped* → weigh E, M and L. The rack shows which vessel is under the dripper. Switch whenever you actually do — the model uses your taps, not the plan.
+- **How it is modelled (hypothesis):** the same equilibrium and wetting release as the immersion model, with the bed treated as one well-mixed pool that water runs through. How much water the bed kept comes from your own numbers ((water − collected) ÷ dose; flagged outside 1.4–2.8 g/g), and the outflow is spread evenly between your switch taps.
+- **Calibration and check:** the dissolution rate (0.44 min⁻¹, ≈ 3.4 × the still-immersion rate, consistent with Liang's ≈ 3 × for agitation) was fitted to one published pour-over data set — Lee & Chang 2026, 20 g / 300 g in a conical brewer, medium grind 1.45 ± 0.10 % TDS. Scaling the rate with 1/size², the model then predicts 1.07 % for their coarse grind (measured 1.17 ± 0.08 %) and 1.78 % for fine (measured 1.64 ± 0.08 %): right direction, 0.1–0.15 % off at the ends. One calibration point is not validation.
+- **What the model says for this recipe:** E ≈ 3.0 %, M ≈ 0.7 %, L ≈ 1.0 % TDS; cup ≈ 1.17 % TDS at ≈ 13.7 % served extraction (27-run range 0.67–1.63 %). V4.2 in the same model sits at ≈ 1.03–1.06 % and ≈ 12.4–12.9 %. Both are on nearly the same dose ÷ cup-mass line, so the difference is where along it, not the ratio.
+- **A prediction you can test:** the model puts **L above M**, because M is mostly fresh water passing a bed that has not caught up, while L drains liquid that has had time to approach equilibrium. Batali's drip fractions fall steadily from first to last. One R2 reading of M and L decides it; if L < M, the well-mixed assumption is wrong for this bed and the model will be revised.
+- **Not covered:** HyTrac's snug paper and grooved ribs enter only through the flow you measure. Lee & Chang's brewer, dose and schedule differ from yours; the ZP6 setting for a 2:35 drawdown is yours to find.
+
+## New in 1.5 — Bluefy
+
+- **Scale trace recorder** (Scale sheet, Web Bluetooth browsers only): connects to any Bluetooth device you pick, listens on every notifying channel, reads the device name strings, and records raw packets with marks you add (*empty*, *100 g weight on*, …). It recognises TIMEMORE A5 5A frames and shows the raw value, never a guessed gram figure. *Save trace* downloads a JSON file — send it and a driver for your TES008 can be written. It never writes to the scale.
+- **Bluefy keeps its own storage.** Brews logged in Bluefy are not in the Home Screen app's journal; move them with Export and Import.
 
 ## New in 1.1 — theoretical brew position
 

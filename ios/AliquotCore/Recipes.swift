@@ -13,9 +13,12 @@ public struct RecipeStage: Codable, Equatable {
     public let holdUntilBrewClockSec: Double?
     public let stir: String
     public let fractions: [RecipeFraction]
-    init(_ id: String, _ label: String, _ kind: String, _ water: Double, hold: Double?, until: Double? = nil, stir: String = "none", _ fractions: [RecipeFraction]) {
+    public let pulses: [Pulse]?
+    public let switchAtSec: [Double]?
+    init(_ id: String, _ label: String, _ kind: String, _ water: Double, hold: Double?, until: Double? = nil, stir: String = "none",
+         pulses: [Pulse]? = nil, switchAtSec: [Double]? = nil, _ fractions: [RecipeFraction]) {
         self.id = id; self.label = label; self.kind = kind; self.waterGrams = water; self.holdSec = hold
-        self.holdUntilBrewClockSec = until; self.stir = stir; self.fractions = fractions
+        self.holdUntilBrewClockSec = until; self.stir = stir; self.fractions = fractions; self.pulses = pulses; self.switchAtSec = switchAtSec
     }
 }
 
@@ -56,6 +59,16 @@ public enum Recipes {
                                 RecipeStage("L", "Late", "closed", 40, hold: 30, [f("L", "L — Late")])],
                        blend: ["E": pct(65), "M": pct(100), "L": pct(100)], blendOrder: ["M", "L", "E"],
                        bypass: [room15, hot30], tasteAtC: [60, 45], note: "E 65 % is a trial setting, not a published optimum."),
+        RecipeTemplate(id: "hytrac-p1", name: "HyTrac P1 percolation fractionation", version: "1", primary: nil, doseGrams: 15,
+                       grinder: RecipeGrinder(name: zp6, setting: ""), dripper: "MAVO HyTrac (no-bypass cone)", filter: "V01 conical paper", kettleTempC: 94,
+                       stages: [RecipeStage("P", "Percolation", "percolation", 210, hold: nil,
+                                            pulses: [Pulse(atSec: 0, toGrams: 45, label: "Bloom"), Pulse(atSec: 35, toGrams: 130, label: "Second pour"),
+                                                     Pulse(atSec: 65, toGrams: 210, label: "Last pour", tare: true)],
+                                            switchAtSec: [55, 105],
+                                            [f("E", "E — Early drips"), f("M", "M — Middle"), f("L", "L — Late drawdown")])],
+                       blend: ["E": pct(65), "M": pct(100), "L": pct(100)], blendOrder: ["M", "L", "E"],
+                       bypass: [room15], tasteAtC: [60, 45],
+                       note: "Pure percolation with the V4.2 idea: collect E, M and L by time, hold back 35 % of E, return M and L whole, add 15 g bypass. Designed with the percolation model (a hypothesis): E ≈ 3 %, M ≈ 0.7 %, L ≈ 1.0 % TDS; cup ≈ 176 g at ≈ 1.17 % TDS. Start at your usual pour-over grind and adjust so the flow stops near 2:35. A trial setting, not a tested optimum."),
         RecipeTemplate(id: "v3.2", name: "V3.2 late-wash hybrid", version: "3.2", primary: nil, doseGrams: 15,
                        grinder: RecipeGrinder(name: zp6, setting: ""), dripper: "Hario Switch", filter: "", kettleTempC: 94,
                        stages: [RecipeStage("S1", "Closed immersion", "closed", 135, hold: nil, until: 120,
@@ -115,7 +128,7 @@ public enum Recipes {
         let stages = r.stages.map { s in
             Stage(id: s.id, label: s.label, kind: s.kind, waterTarget: s.waterGrams, holdSec: s.holdSec,
                   holdUntilBrewClockSec: s.holdUntilBrewClockSec, stir: s.stir, water: nil, events: StageEvents(),
-                  vesselSwitches: [], fractionIds: s.fractions.map { $0.id })
+                  vesselSwitches: [], fractionIds: s.fractions.map { $0.id }, pulses: s.pulses, switchAtSec: s.pulses == nil ? nil : (s.switchAtSec ?? []))
         }
         var fractions: [Fraction] = []
         for s in r.stages {

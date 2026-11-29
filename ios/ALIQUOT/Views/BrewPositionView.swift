@@ -43,13 +43,15 @@ struct BrewPositionView: View {
             if est.ok {
                 DisclosureGroup("How this is estimated", isExpanded: $showHow) {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("Your logged times, water and fraction weights run through a published full-immersion extraction model: about half of the equilibrium amount dissolves at first wetting, the rest approaches equilibrium exponentially, each drain removes liquid at the bed's concentration, and the liquid left in the bed carries into the next stage. Bypass water adds no coffee.")
+                        Text(est.mode == "percolation"
+                             ? "Your logged times, water and fraction weights run through a percolation version of the same model: grounds wet as the bed takes up its water, about half of the equilibrium amount dissolves on wetting, the rest approaches equilibrium, and the effluent leaves at the bed liquid's concentration. How much water the bed kept and when each fraction ran come from your weights and taps. Bypass water adds no coffee."
+                             : "Your logged times, water and fraction weights run through a published full-immersion extraction model: about half of the equilibrium amount dissolves at first wetting, the rest approaches equilibrium exponentially, each drain removes liquid at the bed's concentration, and the liquid left in the bed carries into the next stage. Bypass water adds no coffee.")
                         if let c = est.central {
                             Text("Model fraction strengths: " + c.concentrations.keys.sorted().map { id in
                                 "\(id) \(fmt2(100 * c.concentrations[id]!)) %" + (est.fractionRange[id].map { " (\(fmt2(100 * $0.lowerBound))–\(fmt2(100 * $0.upperBound)))" } ?? "")
                             }.joined(separator: " · "))
                         }
-                        ForEach(ExtractionModel.basis, id: \.self) { Text("• " + $0) }
+                        ForEach(est.mode == "percolation" ? ExtractionModel.percBasis : ExtractionModel.basis, id: \.self) { Text("• " + $0) }
                         Text("Range = 27 combinations of plausible physics, not a confidence interval.")
                         if !est.assumptions.isEmpty { Text("Assumed for this brew: " + est.assumptions.joined(separator: "; ")) }
                         Text(ExtractionModel.validity).foregroundStyle(Theme.muted)

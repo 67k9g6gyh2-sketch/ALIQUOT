@@ -14,10 +14,21 @@ public struct StageTiming: Equatable {
     public var actualHoldSec: Double? = nil
     public var drainElapsedSec: Double? = nil
     public var drawdownSec: Double? = nil
+    public var started: Bool? = nil        // percolation: first water poured
+    public var elapsedSec: Double? = nil   // percolation: brew clock
+    public var brewSec: Double? = nil      // percolation: first water → flow stopped
 }
 
 public func stageTiming(_ stage: Stage, nowMs: Double, brewStartAt: Double?) -> StageTiming {
     let e = stage.events
+    if stage.kind == "percolation" {
+        // Water and drip overlap: no hold, no valve. Clock runs from the first water.
+        guard let start = e.pourStartAt else { return StageTiming(phase: .pour, started: false) }
+        let elapsed = max(0, (nowMs - start) / 1000)
+        guard let end = e.pourEndAt else { return StageTiming(phase: .pour, started: true, elapsedSec: elapsed) }
+        guard let stop = e.flowStopAt else { return StageTiming(phase: .draining, drainElapsedSec: max(0, (nowMs - end) / 1000), elapsedSec: elapsed) }
+        return StageTiming(phase: .drained, drawdownSec: (stop - end) / 1000, brewSec: (stop - start) / 1000)
+    }
     var hold = stage.holdSec
     guard let pourEnd = e.pourEndAt else { return StageTiming(phase: .pour) }
     if hold == nil, let until = stage.holdUntilBrewClockSec, let start = brewStartAt {

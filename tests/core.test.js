@@ -700,3 +700,76 @@ test('R2: expected taste uses readings when they exist', () => {
   assert.equal(m.source, 'model');
   assert.equal(m.headline, C.expectedTasteForEstimate(C.modelCupEstimate(none, inp), inp).headline);
 });
+
+// ------------------------------------------------------------ percolation
+const PERC = () => JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'fixtures', 'percolation.json'), 'utf8'));
+const lcBench = (stopS, bevG) => { const T = 1e12; return { doseGrams: 20, stages: [], percolation: { startAt: T, pourEndAt: T + 120000, flowStopAt: T + stopS * 1000, waterGrams: 300,
+  retentionGPerG: (300 - bevG) / 20, pours: [{ startAt: T, endAt: T + 15000, grams: 60 }, { startAt: T + 30000, endAt: T + 70000, grams: 120 }, { startAt: T + 80000, endAt: T + 120000, grams: 120 }],
+  switches: [], fractions: [{ id: 'C', collected: bevG }] } }; };
+
+test('percolation: reproduces Lee & Chang 2026 medium grind; coarse and fine land on the right side', () => {
+  const pc = C.MODEL.percolation.central;
+  const tds = (stop, bev, k) => 100 * C.simulatePercolation(lcBench(stop, bev), { ...pc, kPerMin: k }).concentrations.C;
+  assert.ok(Math.abs(tds(203, 258, pc.kPerMin) - 1.45) < 0.01);                              // calibration point
+  const coarse = tds(175, 263, pc.kPerMin * (1010.1 / 1814.6) ** 2), fine = tds(258, 250, pc.kPerMin * (1010.1 / 592.1) ** 2);
+  assert.ok(coarse < 1.45 && fine > 1.45);                                                   // direction (measured 1.17 / 1.64)
+  assert.ok(Math.abs(coarse - 1.17) < 0.15 && Math.abs(fine - 1.64) < 0.2);                  // magnitude, out of sample
+  const all = C.modelGrid(true).map((p) => 100 * C.simulatePercolation(lcBench(203, 258), p).concentrations.C);
+  assert.ok(Math.min(...all) < 1.17 && Math.max(...all) > 1.64);                             // the range spans all three grinds
+});
+
+test('percolation: conserves solubles and returns every logged gram to its fraction', () => {
+  const fx = PERC();
+  for (const p of C.modelGrid(true)) {
+    const r = C.simulatePercolation(fx.input, p);
+    assert.ok(Math.abs(r.drainedSolids + r.remainingExtractable - C.MODEL.emax * fx.input.doseGrams) < 1e-9);
+    assert.ok(r.issues.length === 0);
+  }
+  const r = C.simulatePercolation(fx.input, C.MODEL.percolation.central);
+  assert.ok(r.concentrations.E > 2 * r.concentrations.M && r.concentrations.E > 2 * r.concentrations.L);   // early drips most concentrated
+  for (const [k, v] of Object.entries(fx.central.concentrations)) assert.ok(Math.abs(r.concentrations[k] - v) < 1e-15);
+});
+
+test('percolation: HyTrac session is estimated in percolation mode on its exact ratio line', () => {
+  const s = PERC().session;
+  const est = C.modelCupEstimate(s, C.cupInputFromSession(s, s.cups[0].id));
+  assert.ok(est.ok); assert.equal(est.mode, 'percolation'); assert.equal(est.runs, 27);
+  assert.ok(est.range.cupTdsPercent[0] < est.central.cupTdsPercent && est.central.cupTdsPercent < est.range.cupTdsPercent[1]);
+  assert.ok(Math.abs(est.central.cupTdsPercent - est.central.servedYieldPercent * est.ratioSlope) < 1e-12);
+  const ex = C.expectedTasteForSession(s, s.cups[0].id);
+  assert.equal(ex.source, 'model'); assert.ok(ex.items.length === 8);
+});
+
+test('percolation: stage timing has no hold and no valve', () => {
+  const st = { kind: 'percolation', events: {} };
+  assert.deepEqual(C.stageTiming(st, 1000, null), { phase: 'pour', started: false });
+  st.events.pourStartAt = 1000;
+  assert.equal(C.stageTiming(st, 31000, null).elapsedSec, 30);
+  st.events.pourEndAt = 81000;
+  const d = C.stageTiming(st, 91000, null); assert.equal(d.phase, 'draining'); assert.equal(d.drainElapsedSec, 10);
+  st.events.flowStopAt = 151000;
+  const z = C.stageTiming(st, 999999, null); assert.equal(z.phase, 'drained'); assert.equal(z.drawdownSec, 70); assert.equal(z.brewSec, 150);
+});
+
+test('percolation: incomplete logs are refused, not guessed', () => {
+  const s = JSON.parse(JSON.stringify(PERC().session));
+  s.stages[0].vesselSwitches = s.stages[0].vesselSwitches.slice(0, 1);
+  const mi = C.modelInputFromSession(s);
+  assert.equal(mi.ok, false); assert.match(mi.reasons[0], /2 vessel switches expected, 1 logged/);
+});
+
+test('TIMEMORE frames: the web parser decodes the same reference frames as the native driver', () => {
+  const fx = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'fixtures', 'timemore-frames.json'), 'utf8'));
+  assert.equal(C.crc16Modbus([...Buffer.from('123456789')]), 0x4b37);
+  assert.equal(C.crc16Cms([...Buffer.from('123456789')]), 0xaee7);
+  for (const f of fx.frames) {
+    const p = C.timemoreParser();
+    const bytes = f.hex.match(/../g).map((x) => parseInt(x, 16));
+    const out = [...p.push(bytes.slice(0, 5)), ...p.push(bytes.slice(5))];          // fragmented on purpose
+    assert.equal(out.length, 1, f.hex); assert.equal(out[0].variant, f.variant);
+    const w = C.timemoreWeight(out[0]);
+    if (f.expect.cmd === 1 && f.expect.opcode === 1) assert.deepEqual(w, { weightRaw: f.expect.weightRaw, flowRaw: f.expect.flowRaw, timerSec: f.expect.timerSec, overload: f.expect.overload });
+  }
+  const bad = C.timemoreParser(); bad.push([0xa5, 0x5a, 1, 1, 0, 9, 0, 0, 9, 0x24, 0, 0x0f, 0, 0x2a, 0, 0x00, 0x00]);
+  assert.equal(bad.failures > 0, true);
+});
