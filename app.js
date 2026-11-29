@@ -6,7 +6,7 @@
   'use strict';
   const C = window.AliquotCore;
   const PROV = C.PROV;
-  const APP_VERSION = '1.3.0';
+  const APP_VERSION = '1.4.0';
   const root = document.getElementById('app');
   const announcer = document.getElementById('announce');
 
@@ -623,6 +623,87 @@
       `save error: ${state.saveError || 'none'}`].join('\n');
   }
 
+  // ========================================================== DiFluid R2
+  /*
+   * Web Bluetooth client for the R2's documented cleartext channel. Safari on iPhone has no Web
+   * Bluetooth; it works in browsers that do (Bluefy on iPhone, Chrome on Android/desktop). Typed
+   * readings work everywhere. Nothing here changes the R2's settings: it only asks for device
+   * info, starts tests and listens.
+   */
+  const r2bt = { status: 'idle', device: null, ch: null, parser: null, session: null, info: {}, error: null, log: [] };
+  const btAvailable = () => !!(navigator.bluetooth && navigator.bluetooth.requestDevice);
+  const hexOf = (b) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join(' ');
+  function r2log(line) { r2bt.log.push(`${new Date().toISOString().slice(11, 19)} ${line}`); if (r2bt.log.length > 60) r2bt.log.shift(); }
+  function r2Device() { return state.settings.refractometer && state.settings.refractometer.device; }
+  async function r2Write(bytes) {
+    if (!r2bt.ch) throw new Error('R2 not connected');
+    r2log(`→ ${hexOf(bytes)}`);
+    const v = new Uint8Array(bytes);
+    if (r2bt.ch.properties && r2bt.ch.properties.write && r2bt.ch.writeValueWithResponse) await r2bt.ch.writeValueWithResponse(v);
+    else if (r2bt.ch.writeValueWithoutResponse) await r2bt.ch.writeValueWithoutResponse(v);
+    else await r2bt.ch.writeValue(v);
+  }
+  function r2Bytes(bytes) {
+    r2log(`← ${hexOf(bytes)}`);
+    for (const f of r2bt.parser.push(bytes)) {
+      if (!f.ok) { r2log(`frame rejected: ${f.error}`); continue; }
+      for (const e of r2bt.session.frame(f)) r2Event(e);
+    }
+  }
+  function r2Event(e) {
+    const d = state.r2;
+    if (e.type === 'info') { r2bt.info[e.key] = e.value; render(); return; }
+    if (e.type === 'error') { r2bt.error = e.message; if (d) d.busy = null; toast(e.message); render(); return; }
+    if (e.type === 'started' && d) { d.busy = e.mode === 'calibration' ? 'Zeroing…' : 'Reading…'; render(); return; }
+    if (e.type === 'progress' && d) { d.busy = `Reading ${e.count} of ${e.total}…`; render(); return; }
+    if (e.type === 'calibrated') {
+      if (e.ok) { state.settings.refractometer = { ...(state.settings.refractometer || {}), lastZeroAt: now() }; saveSettings(); toast('R2 zeroed with distilled water'); }
+      else toast('Zeroing did not read 0.00 %. Clean the prism and use fresh distilled water.');
+      if (d) d.busy = null; render(); return;
+    }
+    if (e.type === 'reading' && d) {
+      d.values.push(Math.round(e.tdsPercent * 100) / 100);
+      d.origin = 'bluetooth'; d.mode = e.mode;
+      if (isNum(e.sampleTempC)) d.sampleTempC = Math.round(e.sampleTempC * 10) / 10;
+      if (isNum(e.prismTempC)) d.prismTempC = Math.round(e.prismTempC * 10) / 10;
+      if (e.refractiveIndex > 1 && e.refractiveIndex < 2) d.refractiveIndex = e.refractiveIndex;
+      render(); return;
+    }
+    if (e.type === 'done' && d) { d.busy = null; render(); }
+  }
+  async function r2Connect(all) {
+    // requestDevice must run first, inside the tap that asked for it.
+    const req = navigator.bluetooth.requestDevice(all
+      ? { acceptAllDevices: true, optionalServices: [C.R2.advertisedService, C.R2.cleartext, C.R2.encrypted] }
+      : { filters: [{ services: [C.R2.advertisedService] }], optionalServices: [C.R2.cleartext, C.R2.encrypted] });
+    r2bt.status = 'connecting'; r2bt.error = null; render();
+    try {
+      const dev = await req;
+      r2bt.device = dev; r2log(`picked ${dev.name || '(no name)'}`);
+      dev.addEventListener('gattserverdisconnected', () => { r2bt.status = 'disconnected'; r2bt.ch = null; r2log('disconnected'); render(); });
+      const server = await dev.gatt.connect();
+      let ch = null;
+      for (const svcId of [C.R2.advertisedService, C.R2.cleartext]) {
+        let svc = null;
+        try { svc = await server.getPrimaryService(svcId); } catch (e) { r2log(`no service ${svcId.toString(16)}`); continue; }
+        const chars = await svc.getCharacteristics();
+        r2log(`service ${svc.uuid}: ${chars.map((c) => c.uuid.slice(4, 8)).join(', ')}`);
+        ch = chars.find((c) => c.uuid.startsWith('0000aa01')) || (svcId === C.R2.cleartext ? chars.find((c) => c.properties.notify) : null)
+          || (chars.length >= 2 ? chars[1] : null);   // DiFluid's demo uses the second characteristic for cleartext
+        if (ch) break;
+      }
+      if (!ch) throw new Error('This device does not offer the R2 cleartext channel');
+      r2bt.parser = C.r2Parser(); r2bt.session = C.r2Session(); r2bt.info = {};
+      ch.addEventListener('characteristicvaluechanged', (ev) => r2Bytes(new Uint8Array(ev.target.value.buffer.slice(ev.target.value.byteOffset, ev.target.value.byteOffset + ev.target.value.byteLength))));
+      await ch.startNotifications();
+      r2bt.ch = ch; r2bt.status = 'connected'; r2log(`listening on ${ch.uuid}`);
+      render();
+      for (const cmd of [C.R2_COMMANDS.serial(), C.R2_COMMANDS.model(), C.R2_COMMANDS.firmware()]) { await r2Write(cmd); await new Promise((r) => setTimeout(r, 150)); }
+    } catch (e) {
+      r2bt.status = 'idle'; r2bt.error = /cancel/i.test(e.message) ? null : e.message; r2log(`error: ${e.message}`); render();
+    }
+  }
+
   // ============================================================== views
   function header() {
     return `<header class="top">
@@ -722,6 +803,8 @@
         <div class="grid2">${field('grinder', 'Grinder')}${field('setting', 'Setting')}</div>
         ${field('dripper', 'Dripper')}${field('filter', 'Filter')}
         <label class="field"><span>Water</span><input data-field="setup" data-key="water" value="${esc(setup.water)}" list="waters" placeholder="e.g. 52 ppm mineralised (drops)"></label>
+        <label class="field"><span>Refractometer</span><select data-field="refr"><option value="">None</option><option value="${C.R2.device}" ${r2Device() === C.R2.device ? 'selected' : ''}>${C.R2.device}</option></select></label>
+        ${r2Device() ? '<p class="small muted">After the brew, Mix offers R2 readings for each fraction and for the cup.</p>' : ''}
         <datalist id="waters">${state.settings.waters.map((w) => `<option value="${esc(w.name)}">`).join('')}</datalist>
       </div></details>
       <p class="small muted">Holds are timed from the end of each pour. Every weight is what you read on the scale; the app never fills one in for you.</p>`;
@@ -809,6 +892,12 @@
       const v = inv[f.id];
       return `<tr><td>${esc(f.id)}</td><td>${g1(v.collected)}</td><td>${g1(v.sampled + v.lost)}</td><td>${g1(v.allocated)}</td><td><b>${g1(v.remaining)}</b></td></tr>`;
     }).join('');
+    const hasReads = s.fractions.some((f) => f.concentration && f.concentration.reading) || s.cups.some((c) => c.measuredCupTds);
+    const r2Card = (r2Device() || hasReads) && !started ? `<div class="card r2card"><h3 style="margin-top:0">Refractometer <span class="small muted">optional</span></h3>
+        <p class="small muted">Read each fraction before you mix: swirl the vessel, take a few drops, and log the grams you took.</p>
+        <div class="r2row">${s.fractions.filter((f) => f.collected).map((f) => { const c = f.concentration; const has = c && isNum(c.value) && c.provenance === PROV.MEASURED_TDS;
+          return `<button class="r2chip${has ? ' done' : ''}" data-act="r2Open" data-kind="fraction" data-id="${esc(f.id)}" style="--frac:${fracColor(s, f.id)}"><span class="sw" aria-hidden="true"></span><b>${esc(f.id)}</b><span>${has ? `${(c.value * 100).toFixed(2)} %` : 'Read'}</span></button>`; }).join('')}</div>
+      </div>` : '';
     const planEditor = !started ? `<details class="sec"><summary>Blend plan</summary><div class="body">
         ${steps.filter((x) => x.kind === 'fraction').map((x) => x.spec.mode === 'percent' ? `
           <div class="attr"><div class="name"><span>${esc(fracName(x.label))}</span><span class="mono">${x.spec.value} % = ${g1(x.target)} g</span></div>
@@ -853,12 +942,13 @@
         <label class="field"><span>Weighed the served cup separately? (optional)</span><input inputmode="decimal" data-field="finalMass" value="${cup.measuredFinalMass ? cup.measuredFinalMass.valueGrams : ''}" placeholder="grams"></label>
         ${m.finalMassStatus === 'discrepancy' || (m.finalMassStatus || '').startsWith('reconciled') ? reconcileBox(m, cup) : ''}
         ${m.finalMassStatus === 'consistent' ? '<p class="small"><span class="tag measured">consistent</span> The weighed cup matches the logged pours.</p>' : ''}
-        ${(() => { const e = C.modelCupEstimate(s, C.cupInputFromSession(s, cup.id)); return e.ok ? `<p class="teaser"><span class="tag model">theoretical</span> ≈ <b>${r2(e.central.cupTdsPercent)} % TDS</b> at <b>${r1(e.central.servedYieldPercent)} %</b> extraction. The chart and expected taste are below.</p>` : ''; })()}
-        <p class="small muted">Measured strength: ${ev.mode === 'measured' ? 'from your TDS readings — see Explore' : ev.mode === 'scenario' ? 'scenario only — see Explore' : '<b>unknown</b> (no refractometer). Only a reading can measure it.'}</p>
+        ${cupReadingBlock(s, cup, ev)}
+        ${(() => { const e = C.modelCupEstimate(s, C.cupInputFromSession(s, cup.id)); const m = ev.measuredCup || (ev.mode === 'measured' && ev.strength);
+          return e.ok ? `<p class="teaser"><span class="tag model">theoretical</span> ${m ? 'The model estimated' : ''} ≈ <b>${r2(e.central.cupTdsPercent)} % TDS</b> at <b>${r1(e.central.servedYieldPercent)} %</b> extraction. The chart and expected taste are below.</p>` : ''; })()}
         <div class="row"><button class="btn primary grow" data-act="toTaste">Taste</button><button class="btn small ghost" data-act="restart">Restart mix</button></div>
       </div>${positionCard(s, cup, C.cupInputFromSession(s, cup.id))}`;
     }
-    return `<h1>Mix</h1>${cupSel}${rack(s, 'mix', cup)}${current}
+    return `<h1>Mix</h1>${cupSel}${rack(s, 'mix', cup)}${r2Card}${current}
       <div class="card"><h3 style="margin-top:0">Pour order</h3>${steps.map((x, k) => `<div class="mixstep ${x.done ? 'done' : k === cur ? 'now' : ''}">
         <span class="i"><span class="sw${x.kind === 'fraction' ? '' : ' water'}" style="background:${x.kind === 'fraction' ? fracColor(s, x.ref) : 'var(--water)'}" aria-hidden="true"></span>${x.done ? '✓' : k + 1}</span><span>${esc(fracName(x.label))}${x.done && x.logged.readingDiscrepancyGrams ? ` <span class="tag warn">reading off by ${g1(x.logged.readingDiscrepancyGrams)} g</span>` : ''}</span>
         <span class="t">${x.done ? g1(x.logged.actualGrams) + ' g' : g1(x.target) + ' g'}<small>scale ${g1(x.cumulative)}</small></span></div>`).join('')}
@@ -873,6 +963,28 @@
         </div></details>
       </div>
       `;
+  }
+  /** Measured strength on the mixed card: the R2 reading if there is one, an offer to take one, or "unknown". */
+  function cupReadingBlock(s, cup, ev) {
+    const mc = ev.measuredCup;
+    const check = C.refractometerCheck(ev);
+    if (mc) {
+      const u = cup.measuredCupTds.reading ? C.refractometerSummary(cup.measuredCupTds.reading.tdsPercent).uncertaintyPercent : C.R2.accuracyPercent;
+      const dEy = C.extractionUncertainty(u, ev.masses.finalMass, gramsOf(s.dose));
+      return `<div class="measured-line"><p><span class="tag measured">measured</span> <b>${mc.cupTdsPercent.toFixed(2)} % TDS</b> at <b>${mc.servedYieldPercent.toFixed(1)} %</b> extraction${isNum(dEy) ? ` <span class="muted">± ${dEy.toFixed(1)}</span>` : ''}</p>
+        <p class="small muted">${readingText(cup.measuredCupTds)}${cup.measuredCupTds.instrument ? `, ${esc(cup.measuredCupTds.instrument)}` : ''}. <button class="linkish" data-act="r2Open" data-kind="cup" data-id="${cup.id}">Edit</button></p>
+        ${check ? `<p class="small">${esc(check.message)}</p>` : ''}</div>`;
+    }
+    if (ev.mode === 'measured' && ev.strength) {
+      const dEy = C.extractionUncertainty(C.R2.accuracyPercent, ev.masses.finalMass, gramsOf(s.dose));
+      return `<div class="measured-line"><p><span class="tag measured">from fraction readings</span> <b>${ev.strength.cupTdsPercent.toFixed(2)} % TDS</b> at <b>${ev.strength.servedYieldPercent.toFixed(1)} %</b> extraction${isNum(dEy) ? ` <span class="muted">± ${dEy.toFixed(1)}</span>` : ''}</p>
+        ${r2Device() ? `<button class="btn block" data-act="r2Open" data-kind="cup" data-id="${cup.id}" style="margin:6px 0 10px">Read the cup too (checks the fractions)</button>` : ''}</div>`;
+    }
+    if (r2Device()) {
+      return `<p class="small muted">Measured strength: <b>unknown</b> until you read the cup.</p>
+        <button class="btn block" data-act="r2Open" data-kind="cup" data-id="${cup.id}" style="margin:6px 0 10px">Read the cup with the R2</button>`;
+    }
+    return `<p class="small muted">Measured strength: ${ev.mode === 'measured' ? 'from your fraction readings — see Explore' : ev.mode === 'scenario' ? 'scenario only — see Explore' : '<b>unknown</b> (no refractometer). Only a reading can measure it.'}</p>`;
   }
   function reconcileBox(m, cup) {
     const heavier = m.discrepancyGrams > 0;
@@ -903,9 +1015,8 @@
   }
   /** One-line tasted-vs-expected summary under a saved tasting (hidden in blind trials until the key is revealed). */
   function tastedVsExpectedLine(s, c, t) {
-    const est = C.modelCupEstimate(s, C.cupInputFromSession(s, c.id));
-    if (!est.ok) return '';
-    const ex = C.expectedTasteForEstimate(est, C.cupInputFromSession(s, c.id));
+    const ex = C.expectedTasteForSession(s, c.id);
+    if (!ex.ok) return '';
     const history = state.sessions.filter((x) => x.id !== s.id).flatMap((x) => x.tastings.filter((tt) => tt.cupId && !tt.fractionId));
     const cmp = C.compareTasting(ex, t, history).filter((x) => x.verdict === 'as expected' || x.verdict === 'opposite to expected');
     if (!cmp.length) return '<p class="small muted">Against the chart prediction: no firm calls to check yet. Expected taste is on the Mix screen.</p>';
@@ -1005,10 +1116,12 @@
       <div class="card"><h3 style="margin-top:0">Stages</h3>${stageSummary(s)}<p class="small muted">* Recipe target; the actual water wasn't entered.</p></div>
       <div class="card"><h3 style="margin-top:0">Fractions (g)</h3><table class="cmp"><thead><tr><th></th><th>Collected</th><th>Taken out</th><th>In cups</th><th>Left</th></tr></thead><tbody>
         ${s.fractions.map((f) => { const v = inv[f.id]; return `<tr><td>${esc(f.id)}</td><td>${g1(v.collected)}</td><td>${g1(v.sampled + v.lost)}</td><td>${g1(v.allocated)}</td><td>${g1(v.remaining)}</td></tr>`; }).join('')}</tbody></table>
-        <p class="small muted">Taken out means tasting samples and spills.</p></div>
+        <p class="small muted">Taken out means tasting and refractometer samples, and spills.</p>
+        ${s.fractions.some((f) => f.concentration && f.concentration.provenance === PROV.MEASURED_TDS) ? `<h3>Fraction TDS</h3><dl class="kv">${s.fractions.filter((f) => f.concentration && f.concentration.provenance === PROV.MEASURED_TDS).map((f) => `<dt>${esc(f.id)}</dt><dd class="txt">${readingText(f.concentration)}</dd>`).join('')}</dl>` : ''}</div>
       ${cups.map(({ c, ev }) => `<div class="card"><h3 style="margin-top:0">${esc(c.label)}${c.code ? `, code ${esc(c.code)}` : ''}${c.condition ? `, ${esc(c.condition)}` : ''}</h3><dl class="kv">
         <dt>Cup mass (logged)</dt><dd>${g1(ev.masses.modelMass)} g</dd>${ev.masses.measuredFinalMass !== null ? `<dt>Weighed</dt><dd>${g1(ev.masses.measuredFinalMass)} g · ${esc(ev.masses.finalMassStatus)}</dd>` : ''}
-        <dt>Measured strength</dt><dd>${ev.strength && ev.mode === 'measured' ? `${pct(ev.strength.cupTdsPercent, 3)} ${provTag(ev.strength.provenance)}` : 'unknown'}</dd></dl></div>`).join('')}
+        <dt>Measured strength</dt><dd>${ev.measuredCup ? `${ev.measuredCup.cupTdsPercent.toFixed(2)} % ${provTag(PROV.MEASURED_TDS)}` : ev.strength && ev.mode === 'measured' ? `${pct(ev.strength.cupTdsPercent, 3)} ${provTag(ev.strength.provenance)}` : 'unknown'}</dd>
+        ${c.measuredCupTds && c.measuredCupTds.reading ? `<dt>Cup reading</dt><dd class="txt">${readingText(c.measuredCupTds)}</dd>` : ''}</dl></div>`).join('')}
       ${s.cups.filter((c) => c.blendedAt).map((c) => positionCard(s, c, C.cupInputFromSession(s, c.id))).join('')}
       <div class="card"><h3 style="margin-top:0">Tasting</h3>${s.tastings.length ? s.tastings.map((t) => `<div class="tasting"><p><b>${t.fractionId ? 'Fraction ' + esc(t.fractionId) : esc((s.cups.find((c) => c.id === t.cupId) || {}).label || '')}${t.round ? ` at ~${t.round} °C` : ''}</b>${isNum(t.measuredTempC) ? ` <span class="muted">(measured ${t.measuredTempC} °C)</span>` : ''}<span class="like">${isNum(t.liking) ? `♥ ${t.liking}` : ''}</span></p>
           <p class="small muted">${ATTRS.map(([a, l]) => isNum(t.intensity[a]) ? `${l.split(' ')[0].toLowerCase()} ${t.intensity[a]}` : '').filter(Boolean).join(', ')}${t.descriptors.length ? `. ${esc(t.descriptors.join(', '))}` : ''}</p></div>`).join('') : '<p class="muted small">None recorded.</p>'}
@@ -1087,6 +1200,7 @@
       ${band}${arrow}
       ${wholeBrew ? `<polygon class="pt-model-sm" points="${diamond(wholeBrew.x, wholeBrew.y, 5)}"><title>Whole brew (all fractions, no bypass) — model</title></polygon>` : ''}
       ${model ? `<polygon class="pt-model" points="${diamond(model.x, model.y, 7)}"><title>Your cup — theoretical model estimate</title></polygon>` : ''}
+      ${points.filter((p) => p.err && isNum(p.err.ey)).map((p) => `<line class="errbar" x1="${X(p.x - p.err.ey)}" y1="${Y(p.y - p.err.tds)}" x2="${X(p.x + p.err.ey)}" y2="${Y(p.y + p.err.tds)}"><title>±${p.err.tds} % TDS reading accuracy</title></line>`).join('')}
       ${points.map((p) => `<circle class="${p.kind === 'scenario' ? 'pt-scn' : 'pt-meas'}" cx="${X(p.x)}" cy="${Y(p.y)}" r="${p.r || 5}"><title>${esc(p.label)}</title></circle>`).join('')}
       <text x="${(W + L) / 2}" y="${H - 4}" text-anchor="middle">extraction yield (%) = coffee solids ÷ dose</text>
       <text x="9" y="${(H - B) / 2}" text-anchor="middle" transform="rotate(-90 9 ${(H - B) / 2})">TDS (%)</text></svg>`;
@@ -1120,22 +1234,22 @@
   const ARROW = { 2: '▲▲', 1: '▲', 0: '＝', '-1': '▼', '-2': '▼▼' };
 
   /** Expected taste from the chart position — hidden until tasted unless revealed (expectation bias). */
-  function expectedTasteBlock(s, cup, est, input) {
-    const ex = C.expectedTasteForEstimate(est, input);
+  function expectedTasteBlock(s, cup) {
+    const ex = C.expectedTasteForSession(s, cup.id);
     if (!ex.ok) return '';
     const mine = s.tastings.filter((t) => t.cupId === cup.id && !t.fractionId).sort((a, b) => a.at - b.at);
     const latest = mine[mine.length - 1];
     const prevS = state.sessions.filter((x) => x.id !== s.id && x.createdAt < s.createdAt && x.recipe && x.recipe.id === s.recipe.id)
       .sort((a, b) => b.createdAt - a.createdAt).find((x) => sessionEstimate(x));
     let vsPrev = null;
-    if (prevS) { const pe = sessionEstimate(prevS); vsPrev = C.compareWithPrevious(ex, C.expectedTasteForEstimate(pe.est, pe.input)); }
+    if (prevS) { const pc = prevS.cups.find((c) => c.blendedAt); vsPrev = C.compareWithPrevious(ex, C.expectedTasteForSession(prevS, pc.id)); }
     const history = state.sessions.filter((x) => x.id !== s.id).flatMap((x) => x.tastings.filter((t) => t.cupId && !t.fractionId));
     const cmp = latest ? C.compareTasting(ex, latest, history) : [];
     const youWord = (d) => (d > 0 ? 'higher' : d < 0 ? 'lower' : 'middling');
     return `<details class="sec"${latest ? ' open' : ''}><summary>Expected taste<span class="small muted hint">${latest ? '' : 'tap to reveal'}</span></summary><div class="body">
       ${latest ? '' : '<p class="small muted">Taste first, then reveal: knowing a prediction changes what you notice (expectation bias).</p>'}
       <p><b>${esc(ex.headline)}</b></p>
-      ${ex.agreement ? `<p class="small muted">${esc(ex.agreement)} A refractometer reading would settle the strength and sharpen every line.</p>` : ''}
+      ${ex.agreement ? `<p class="small muted">${esc(ex.agreement)}${ex.source === 'model' ? ' A refractometer reading would settle the strength and sharpen every line.' : ex.source === 'measured-cup' ? ' Reading the fractions too would pin down the extraction.' : ''}</p>` : ''}
       <ul class="tendencies">
         ${ex.items.map((i) => `<li><span class="lbl">${esc(i.label)}</span><span class="tend"><span aria-hidden="true">${ARROW[i.dir]}</span> ${esc(i.word)}</span><span class="conf conf-${i.confidence}">${i.confidence}, ${i.agree} of ${i.total}</span></li>`).join('')}
       </ul>
@@ -1160,8 +1274,9 @@
     const M = ev.masses.finalMass;
     const slope = isNum(D) && M > 0 && ev.masses.finalMassStatus !== 'discrepancy' ? D / M : null;
     const points = [...(extras.points || [])];
-    if (measured) points.push({ x: measured.servedYieldPercent, y: measured.cupTdsPercent, kind: 'measured', r: 6, label: `Measured: ${measured.cupTdsPercent.toFixed(3)} % TDS` });
-    else if (measuredCup) points.push({ x: measuredCup.servedYieldPercent, y: measuredCup.cupTdsPercent, kind: 'measured', r: 6, label: 'Measured cup TDS' });
+    const errOf = (tds) => ({ tds: C.R2.accuracyPercent, ey: C.extractionUncertainty(C.R2.accuracyPercent, M, D) });
+    if (measuredCup) points.push({ x: measuredCup.servedYieldPercent, y: measuredCup.cupTdsPercent, kind: 'measured', r: 6, label: `Measured cup: ${measuredCup.cupTdsPercent.toFixed(2)} % TDS`, err: errOf() });
+    else if (measured) points.push({ x: measured.servedYieldPercent, y: measured.cupTdsPercent, kind: 'measured', r: 6, label: `From fraction readings: ${measured.cupTdsPercent.toFixed(2)} % TDS`, err: errOf() });
     let model = null, wholeBrew = null;
     if (est.ok) {
       const c = est.central;
@@ -1173,15 +1288,16 @@
     const c = est.ok ? est.central : null;
     const rg = est.ok ? est.range : null;
     const fr = est.ok ? Object.entries(c.concentrations).map(([id, v]) => `${esc(id)} ${r2(100 * v)} % <span class="muted">(${r2(100 * est.fractionRange[id][0])}–${r2(100 * est.fractionRange[id][1])})</span>`).join(' · ') : '';
+    const r2check = C.refractometerCheck(ev);
     const check = est.ok && (measured || measuredCup) ? (() => {
-      const m = measured ? measured.cupTdsPercent : measuredCup.cupTdsPercent;
+      const m = measuredCup ? measuredCup.cupTdsPercent : measured.cupTdsPercent;
       const inRange = m >= rg.cupTdsPercent[0] && m <= rg.cupTdsPercent[1];
       return `<p class="small"><span class="tag measured">measured</span> ${r2(m)} % vs model ${r2(c.cupTdsPercent)} % (${m - c.cupTdsPercent >= 0 ? '+' : ''}${r2(m - c.cupTdsPercent)} pp) — ${inRange ? 'inside' : 'outside'} the model range. Measured readings are what count; they are the data a personal calibration needs.</p>`;
     })() : '';
     return `<div class="card position">
-      <h3 style="margin-top:0">Where this brew sits ${est.ok ? '<span class="tag model">theoretical, not measured</span>' : ''}</h3>
+      <h3 style="margin-top:0">Where this brew sits ${measured || measuredCup ? '<span class="tag measured">measured</span> ' : ''}${est.ok ? `<span class="tag model">${measured || measuredCup ? 'model' : 'theoretical, not measured'}</span>` : ''}</h3>
       ${chart}
-      <p class="small legend"><span><span class="key k-model"></span>cup (model)</span><span><span class="key k-band"></span>range</span><span><span class="key k-whole"></span>whole brew</span><span><span class="key k-ratio"></span>mass line</span><span><span class="key k-ref"></span>SCA box</span></p>
+      <p class="small legend"><span><span class="key k-model"></span>cup (model)</span><span><span class="key k-band"></span>range</span><span><span class="key k-whole"></span>whole brew</span><span><span class="key k-ratio"></span>mass line</span><span><span class="key k-ref"></span>SCA box</span>${points.length ? '<span><span class="key k-meas"></span>measured</span>' : ''}</p>
       ${est.ok ? `<div class="stats">
         <div class="stat"><span class="lab">Cup strength (TDS)</span><span class="val">≈ ${r2(c.cupTdsPercent)} %</span><span class="rng">range ${r2(rg.cupTdsPercent[0])}–${r2(rg.cupTdsPercent[1])}</span></div>
         <div class="stat"><span class="lab">Extraction (served cup)</span><span class="val">≈ ${r1(c.servedYieldPercent)} %</span><span class="rng">range ${r1(rg.servedYieldPercent[0])}–${r1(rg.servedYieldPercent[1])}</span></div>
@@ -1190,7 +1306,8 @@
       </div>` : `<p class="small">Theoretical position unavailable: ${esc((est.reasons || []).join('; ') || 'not enough logged data')}.</p>`}
       ${slope ? `<p class="small">Exact from your scale: this cup lies on the line <b>TDS = extraction × ${slope.toFixed(4)}</b> (${r1(D)} g dose ÷ ${r1(M)} g cup). Only the position along it is estimated.</p>` : ''}
       ${check}
-      ${est.ok ? expectedTasteBlock(s, cup, est, input) : ''}
+      ${r2check ? `<p class="small"><span class="tag measured">cup vs fractions</span> ${esc(r2check.message)}</p>` : ''}
+      ${est.ok || ev.measuredCup || ev.mode === 'measured' ? expectedTasteBlock(s, cup) : ''}
       ${est.ok ? `<details class="sec"><summary>How this is estimated</summary><div class="body">
         <p class="small">Your logged times, water and fraction weights run through a published full-immersion extraction model: at first wetting about half of the equilibrium amount dissolves at once (the "rinse"), the rest approaches equilibrium exponentially, each drain removes liquid at the bed's concentration, and the liquid left in the bed carries into the next stage. Bypass water adds no coffee.</p>
         <p class="small">Model fraction strengths: ${fr}</p>
@@ -1267,7 +1384,7 @@
       </div></details>
 
       <details class="sec"><summary>Measured TDS (refractometer)</summary><div class="body">
-        <p class="small muted">Coffee-specific TDS from an instrument only. Water ppm/conductivity is not coffee TDS and is never subtracted automatically.</p>
+        <p class="small muted">Coffee-specific TDS from an instrument only. Water ppm/conductivity is not coffee TDS and is never subtracted automatically.${r2Device() ? ' For the R2, use Mix: it keeps the individual readings, sample temperature and grams taken. Typing here replaces those details.' : ''}</p>
         <label class="field"><span>Instrument</span><input id="tds-instrument" placeholder="e.g. DiFluid R2 (calibrated …)"></label>
         ${collected.map((f) => `<label class="field"><span>${esc(fracName(f.label))} TDS (%)</span><input inputmode="decimal" data-field="tds" data-frac="${esc(f.id)}" value="${f.concentration.provenance === 'measured_tds' ? +(f.concentration.value * 100).toFixed(4) : ''}"></label>`).join('')}
         <label class="field"><span>${esc(cup.label)} final TDS (%)</span><input inputmode="decimal" data-field="tds" data-cup="${cup.id}" value="${cup.measuredCupTds ? +(cup.measuredCupTds.value * 100).toFixed(4) : ''}"></label>
@@ -1351,9 +1468,75 @@
     return `<div class="sheet" role="dialog" aria-label="Scale connection"><div class="inner">
       <div class="sheethead"><h1 style="margin:0">Scale</h1><span class="spacer"></span><button class="btn small" data-act="close">Done</button></div>
       <div class="card"><p><span class="pill"><span class="dot"></span>Manual</span></p>
-      <p>This web edition reads no Bluetooth. Safari on iPhone does not offer Web Bluetooth, so a web page cannot talk to the Black Mirror 2.</p>
+      <p>This web edition doesn't connect to the scale. Your Black Mirror 2's Bluetooth protocol isn't published, and Safari on iPhone has no Web Bluetooth.</p>
       <p>Read the number on the scale display and type it in. Each weight is stored as <span class="tag measured">weighed</span> with the time you entered it.</p>
       <p class="small muted">Bluetooth lives in the native ALIQUOT iPhone project (in this repository). It stays labelled experimental until it has been tested against your actual scale.</p></div>
+    </div></div>`;
+  }
+  /** Short description of a stored reading. */
+  function readingText(c) {
+    if (!c || !isNum(c.value)) return '';
+    const r = c.reading;
+    if (!r) return `${(c.value * 100).toFixed(2)} %${c.instrument ? `, ${esc(c.instrument)}` : ''}`;
+    const sm = C.refractometerSummary(r.tdsPercent);
+    return `${(c.value * 100).toFixed(2)} %, ${r.tdsPercent.length > 1 ? `mean of ${r.tdsPercent.length}${isNum(sm.sd) ? ` (SD ${sm.sd.toFixed(2)})` : ''}` : 'one reading'}${isNum(r.sampleTempC) ? ` at ${r.sampleTempC.toFixed(1)} °C` : ''}`;
+  }
+  function viewR2Sheet() {
+    const d = state.r2; const s = d && byId(d.sessionId);
+    if (!d || !s) return '';
+    const target = d.kind === 'cup' ? s.cups.find((c) => c.id === d.id) : s.fractions.find((f) => f.id === d.id);
+    const name = d.kind === 'cup' ? (s.cups.length > 1 ? target.label : 'the cup') : fracName(target.label);
+    const sm = C.refractometerSummary(d.values, { sampleTempC: d.sampleTempC });
+    const z = state.settings.refractometer && state.settings.refractometer.lastZeroAt;
+    const zMin = z ? Math.round((now() - z) / 60000) : null;
+    let ey = '';
+    if (sm.ok && d.kind === 'cup') {
+      const ev = C.evaluateSessionCup(s, d.id); const D = gramsOf(s.dose); const M = ev.masses.finalMass;
+      if (M > 0 && D > 0) ey = `<p class="small">That puts the cup at <b>${(sm.mean * M / D).toFixed(1)} % extraction</b> (${r1(M)} g cup, ${r1(D)} g dose), ± ${C.extractionUncertainty(sm.uncertaintyPercent, M, D).toFixed(2)} from the reading's uncertainty.</p>`;
+    }
+    const bt = btAvailable() ? (r2bt.status === 'connected' ? `
+        <p class="small"><span class="pill ok"><span class="dot"></span>Connected</span> ${esc(r2bt.info.model || 'R2')}${r2bt.info.firmware ? `, firmware ${esc(r2bt.info.firmware)}` : ''}${r2bt.info.serial ? `, SN ${esc(r2bt.info.serial)}` : ''}</p>
+        <div class="row"><button class="btn primary grow" data-act="r2Read" ${d.busy ? 'disabled' : ''}>Read once</button><button class="btn grow" data-act="r2Avg" ${d.busy ? 'disabled' : ''}>Average of 3</button></div>
+        <div class="row" style="margin-top:6px"><button class="btn small ghost" data-act="r2Zero" ${d.busy ? 'disabled' : ''}>Zero with distilled water</button><span class="grow"></span><button class="btn small ghost" data-act="r2Disconnect">Disconnect</button></div>`
+      : `<div class="row"><button class="btn grow" data-act="r2Connect" ${r2bt.status === 'connecting' ? 'disabled' : ''}>${r2bt.status === 'connecting' ? 'Connecting…' : 'Connect the R2 by Bluetooth'}</button></div>
+         <p class="small muted">Turn the R2 on first. If it doesn't appear, <button class="linkish" data-act="r2ConnectAll">show every nearby device</button>.</p>`)
+      : `<p class="small muted">This browser can't use Bluetooth (Safari on iPhone has no Web Bluetooth). Read the number on the R2's screen and type it here. To read it straight from the R2, open Aliquot in a Web Bluetooth browser such as Bluefy; its journal is separate, so move brews across with Export and Import.</p>`;
+    return `<div class="sheet" role="dialog" aria-label="Refractometer reading"><div class="inner">
+      <div class="sheethead"><h1 style="margin:0">R2 reading</h1><span class="spacer"></span><button class="btn small" data-act="r2Close">Cancel</button></div>
+      <p class="muted">For ${esc(name)}${d.kind === 'fraction' ? '. Swirl the vessel first.' : '. Stir the cup first.'}</p>
+      <div class="card">${bt}
+        ${d.busy ? `<p class="phase" style="margin:10px 0 0">${esc(d.busy)}</p>` : ''}
+        ${r2bt.error ? `<p class="small" style="color:var(--danger)">${esc(r2bt.error)}</p>` : ''}
+        <p class="small ${z && zMin < 120 ? 'muted' : ''}">${z ? `Zeroed ${zMin < 1 ? 'just now' : zMin < 120 ? `${zMin} min ago` : 'more than 2 hours ago. Zero again with distilled water.'}` : 'Not zeroed yet. Zero the R2 with distilled water before the first reading.'}
+          ${btAvailable() && r2bt.status === 'connected' ? '' : '<button class="linkish" data-act="r2ZeroManual">I just zeroed it</button>'}</p>
+      </div>
+      <div class="card">
+        <h3 style="margin-top:0">Readings</h3>
+        <div class="r2vals">${d.values.length ? d.values.map((v, i) => `<button class="chip" data-act="r2Remove" data-i="${i}" aria-label="Remove ${v} %">${v.toFixed(2)} % <span aria-hidden="true">×</span></button>`).join('') : '<p class="small muted">None yet.</p>'}</div>
+        <label class="field"><span>Type a reading from the R2 screen (% TDS). Several at once are fine: 1.42 1.43</span>
+          <div class="row"><input id="r2-input" class="bignum grow" inputmode="decimal" placeholder="0.00" aria-label="TDS percent"><button class="btn" data-act="r2Add">Add</button></div></label>
+        <div class="grid2">
+          <label class="field"><span>Sample temperature (°C)</span><input inputmode="decimal" data-field="r2f" data-k="sampleTempC" value="${isNum(d.sampleTempC) ? d.sampleTempC : ''}" placeholder="optional"></label>
+          ${d.kind === 'fraction' ? `<label class="field"><span>Grams taken from ${esc(target.id)}</span><input inputmode="decimal" data-field="r2f" data-k="sampleGrams" value="${isNum(d.sampleGrams) ? d.sampleGrams : ''}" placeholder="optional"></label>` : ''}
+        </div>
+        ${d.kind === 'fraction' ? '<p class="small muted">Grams taken are logged as a sample, so the mix targets stay right.</p>' : ''}
+        ${sm.ok ? `<div class="r2sum"><span class="val">${sm.mean.toFixed(2)} %</span><span class="small">${sm.n > 1 ? `mean of ${sm.n}, SD ${sm.sd.toFixed(3)}; ±${sm.uncertaintyPercent.toFixed(2)} % including the R2's stated ±0.03 % accuracy` : `one reading; ±${sm.uncertaintyPercent.toFixed(2)} %, the R2's stated accuracy`}</span></div>` : ''}
+        ${ey}
+        ${sm.ok ? sm.flags.map((f) => `<p class="small"><span class="tag warn">check</span> ${esc(f)}</p>`).join('') : ''}
+        <button class="btn primary block" data-act="r2Save" ${sm.ok ? '' : 'disabled'} style="margin-top:12px">Save reading</button>
+        ${d.existing ? '<button class="btn small ghost danger block" data-act="r2Delete" style="margin-top:6px">Remove the saved reading</button>' : ''}
+      </div>
+      <details class="sec"><summary>How to get a good reading</summary><div class="body small">
+        <ol class="howto">
+          <li>Zero the R2 with distilled water at the start of a session.</li>
+          <li>Swirl or stir, then draw a teaspoon of coffee straight away into a small covered cup or a syringe, so nothing evaporates.</li>
+          <li>Let it cool to room temperature; the R2 wants the sample at 20–40 °C.</li>
+          <li>Put about six drops on the prism, wait for it to settle, and take two or three readings.</li>
+          <li>Wipe the prism with distilled water between samples.</li>
+        </ol>
+        <p class="muted">Readings that spread more than ±0.02 % (the R2's stated precision) usually mean grounds on the prism, a warm sample, or an unstirred cup.</p>
+      </div></details>
+      ${r2bt.log.length ? `<details class="sec"><summary>Bluetooth log</summary><div class="body"><pre class="log">${esc(r2bt.log.join('\n'))}</pre><button class="btn small" data-act="r2CopyLog">Copy log</button></div></details>` : ''}
     </div></div>`;
   }
   function viewWalkthrough() {
@@ -1392,7 +1575,7 @@
       console.error(e);
     }
     root.innerHTML = header() + `<main id="main">${mainHtml}</main>` + tabs()
-      + (state.sheet === 'explore' ? viewExplore() : state.sheet === 'scale' ? viewScaleSheet() : '')
+      + (state.sheet === 'explore' ? viewExplore() : state.sheet === 'scale' ? viewScaleSheet() : state.sheet === 'r2' ? viewR2Sheet() : '')
       + (state.walkthrough ? viewWalkthrough() : '') + (state.toast ? `<div class="toast" role="status">${esc(state.toast)}</div>` : '');
     document.body.style.overflow = state.sheet || state.walkthrough ? 'hidden' : '';
     root.querySelectorAll('details.sec').forEach((d) => { const k = secKey(d); if (prevSecs.has(k)) d.open = prevSecs.get(k); });
@@ -1414,13 +1597,76 @@
     exportJSON: journalActions.exportJSON, exportCSV: journalActions.exportCSV, exportDict: journalActions.exportDict, importPick: journalActions.importPick,
     importApply: journalActions.importApply, importCancel: journalActions.importCancel, help: journalActions.help,
     ...exploreActions, water: exploreActions.water,
+    r2Open: (d) => {
+      const s = active() || (state.journalId && byId(state.journalId)); if (!s) return;
+      const target = d.kind === 'cup' ? s.cups.find((c) => c.id === d.id) : s.fractions.find((f) => f.id === d.id);
+      const cur = d.kind === 'cup' ? target.measuredCupTds : target.concentration;
+      const r = cur && cur.reading;
+      state.r2 = { sessionId: s.id, kind: d.kind, id: d.id, existing: !!(cur && isNum(cur.value)), busy: null,
+        values: r ? r.tdsPercent.slice() : cur && isNum(cur.value) ? [Math.round(cur.value * 10000) / 100] : [],
+        mode: r ? r.mode : 'single', origin: r ? r.origin : 'manual', sampleTempC: r ? r.sampleTempC ?? null : null, prismTempC: r ? r.prismTempC ?? null : null,
+        refractiveIndex: r ? r.refractiveIndex ?? null : null, sampleGrams: r ? r.sampleGrams ?? null : null };
+      state.sheet = 'r2'; render();
+    },
+    r2Close: () => { state.sheet = null; state.r2 = null; render(); },
+    r2Add: () => {
+      const el = document.getElementById('r2-input'); const raw = (el && el.value || '').trim();
+      const vals = raw.split(/[\s;]+|,(?=\s)|,(?=\d+\.)/).map((x) => parseNum(x)).filter((x) => x !== null);
+      if (!vals.length || vals.some((v) => !isNum(v) || v < -1 || v > 30)) { toast('Type TDS as a percentage, e.g. 1.42'); return; }
+      state.r2.values.push(...vals); if (state.r2.origin !== 'bluetooth') state.r2.origin = 'manual'; render();
+    },
+    r2Remove: (d) => { state.r2.values.splice(Number(d.i), 1); render(); },
+    r2Connect: () => r2Connect(false),
+    r2ConnectAll: () => r2Connect(true),
+    r2Disconnect: () => { try { r2bt.device && r2bt.device.gatt.disconnect(); } catch (e) { /* already gone */ } r2bt.status = 'idle'; r2bt.ch = null; render(); },
+    r2Read: async () => { state.r2.busy = 'Reading…'; render(); await r2Write(C.R2_COMMANDS.singleTest()); },
+    r2Avg: async () => { state.r2.busy = 'Reading 1 of 3…'; state.r2.mode = 'average'; render(); await r2Write(C.R2_COMMANDS.averageTest(3)); },
+    r2Zero: async () => { state.r2.busy = 'Zeroing…'; render(); await r2Write(C.R2_COMMANDS.calibrate()); },
+    r2ZeroManual: async () => { state.settings.refractometer = { ...(state.settings.refractometer || { device: C.R2.device }), lastZeroAt: now() }; await saveSettings(); render(); },
+    r2CopyLog: async () => { const t = r2bt.log.join('\n'); try { await navigator.clipboard.writeText(t); toast('Log copied'); } catch (e) { download('aliquot-r2-log.txt', t, 'text/plain'); } },
+    r2Save: async () => {
+      const d = state.r2; const s = byId(d.sessionId);
+      const sm = C.refractometerSummary(d.values, { sampleTempC: d.sampleTempC });
+      if (!sm.ok) return;
+      const grams = d.kind === 'fraction' && isNum(d.sampleGrams) && d.sampleGrams > 0 ? d.sampleGrams : null;
+      if (grams) {
+        const f = s.fractions.find((x) => x.id === d.id);
+        const inv = C.inventory(s)[d.id];
+        const already = (f.transactions || []).filter((t) => t.id === `r2-${f.id}`).reduce((a, t) => a + t.grams, 0);
+        const free = inv && isNum(inv.remaining) ? inv.remaining + already : null;
+        if (free !== null && grams > free + 1e-9) { toast(`Only ${g1(free)} g of ${f.id} is left to sample`); return; }
+      }
+      const rs = state.settings.refractometer || {};
+      const rec = C.refractometerRecord({ values: d.values, mode: d.values.length > 1 && d.mode === 'single' ? 'single' : d.mode, origin: d.origin,
+        sampleTempC: d.sampleTempC, prismTempC: d.prismTempC, refractiveIndex: d.refractiveIndex, sampleGrams: grams,
+        serial: r2bt.info.serial, model: r2bt.info.model, firmware: r2bt.info.firmware, zeroedAt: rs.lastZeroAt }, now());
+      await mutate(s, () => {
+        if (d.kind === 'cup') { s.cups.find((c) => c.id === d.id).measuredCupTds = rec; return; }
+        const f = s.fractions.find((x) => x.id === d.id);
+        f.concentration = rec;
+        f.transactions = (f.transactions || []).filter((t) => t.id !== `r2-${f.id}`);
+        if (grams) f.transactions.push({ id: `r2-${f.id}`, type: 'sample', grams, at: now(), note: 'R2 sample' });
+        logEvent(s, 'refractometer', { target: d.id, tdsPercent: sm.mean, n: sm.n });
+      });
+      state.sheet = null; state.r2 = null; toast(`Saved ${sm.mean.toFixed(2)} % TDS`); render();
+    },
+    r2Delete: async () => {
+      const d = state.r2; const s = byId(d.sessionId);
+      await mutate(s, () => {
+        if (d.kind === 'cup') s.cups.find((c) => c.id === d.id).measuredCupTds = null;
+        else { const f = s.fractions.find((x) => x.id === d.id); f.concentration = { value: null, provenance: PROV.MISSING }; f.transactions = (f.transactions || []).filter((t) => t.id !== `r2-${f.id}`); }
+      });
+      state.sheet = null; state.r2 = null; render();
+    },
     walkDone: async () => { state.walkthrough = false; state.settings.seenWalkthrough = true; await saveSettings(); render(); }
   };
   // name clashes resolved explicitly
   ACT.water = exploreActions.water;
   const FIELD = {
     setup: brewActions.setup, water: brewActions.water, plan: mixActions.plan, finalMass: mixActions.finalMass, bypassTemp: mixActions.bypassTemp,
-    taste: tasteActions.field, notes: journalActions.notes, scn: exploreActions.scnField, tds: exploreActions.tds, temp: exploreActions.temp
+    taste: tasteActions.field, notes: journalActions.notes,
+    r2f: (d, el) => { if (state.r2) { const v = parseNum(el.value); state.r2[d.k] = isNum(v) ? v : null; render(); } },
+    refr: async (d, el) => { state.settings.refractometer = el.value ? { ...(state.settings.refractometer || {}), device: el.value } : null; await saveSettings(); render(); }, scn: exploreActions.scnField, tds: exploreActions.tds, temp: exploreActions.temp
   };
   root.addEventListener('focusout', () => setTimeout(() => { if (renderPending && !fieldFocused() && !holdRender) render(); }, 0));
   root.addEventListener('pointerdown', (e) => {

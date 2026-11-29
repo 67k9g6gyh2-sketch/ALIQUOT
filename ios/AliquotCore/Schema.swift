@@ -14,7 +14,7 @@ public enum Prov {
 }
 
 public enum CoreInfo {
-    public static let coreVersion = "1.2.0"
+    public static let coreVersion = "1.3.0"
     public static let schemaVersion = 1
     public static let eps = 1e-9
 }
@@ -94,11 +94,36 @@ public struct LedgerTransaction: Codable, Equatable {
     public var note: String?
 }
 
+/// Refractometer details behind a measured TDS (DiFluid R2 Extract). Absent fields are omitted, never null.
+public struct RefractometerReading: Codable, Equatable {
+    public var device: String
+    public var origin: String            // "manual" | "bluetooth"
+    public var mode: String              // "single" | "average"
+    public var tdsPercent: [Double]      // each reading as shown (% TDS); the stored value is their mean
+    public var sampleTempC: Double?
+    public var prismTempC: Double?
+    public var refractiveIndex: Double?
+    public var sampleGrams: Double?
+    public var zeroedAt: Double?
+    public var serial: String?
+    public var model: String?
+    public var firmware: String?
+
+    public var mean: Double { tdsPercent.isEmpty ? .nan : tdsPercent.reduce(0, +) / Double(tdsPercent.count) }
+    /// Sample standard deviation, summed in the same order as the web edition.
+    public var sd: Double? {
+        guard tdsPercent.count > 1 else { return nil }
+        let m = mean
+        return (tdsPercent.map { ($0 - m) * ($0 - m) }.reduce(0, +) / Double(tdsPercent.count - 1)).squareRoot()
+    }
+}
+
 public struct Concentration: Codable, Equatable {
     public var value: Double?            // decimal mass fraction
     public var provenance: String
     public var instrument: String?
     public var recordedAt: Double?
+    public var reading: RefractometerReading? = nil
     public static let missing = Concentration(value: nil, provenance: Prov.missing, instrument: nil, recordedAt: nil)
 }
 
@@ -165,6 +190,7 @@ public struct MeasuredTDS: Codable, Equatable {
     public var provenance: String
     public var instrument: String?
     public var recordedAt: Double?
+    public var reading: RefractometerReading? = nil
 }
 public struct Compensation: Codable, Equatable { public var grams: Double; public var note: String? }
 

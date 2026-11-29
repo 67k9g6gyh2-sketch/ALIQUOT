@@ -225,6 +225,99 @@ async function brewStage(page, grams, holdSec, label) {
     ok(plan[0].code !== plan[1].code, 'distinct blind codes');
     ok(p2.errors.length === 0, 'no console errors at 320 px: ' + p2.errors.join(' | '));
     await p2.ctx.close();
+
+    // ------------------------------------------- DiFluid R2: typed and Bluetooth readings
+    const p3 = await newPage(browser, 390);
+    await p3.ctx.addInitScript(() => {
+      // A stand-in R2 that answers with frames built exactly as DiFluid's protocol document describes.
+      const sum = (b) => b.reduce((a, x) => a + x, 0) & 0xff;
+      const fr = (func, cmd, data) => { const b = [0xdf, 0xdf, func, cmd, data.length, ...data]; b.push(sum(b)); return new Uint8Array(b); };
+      const ascii = (t) => [...t].map((c) => c.charCodeAt(0));
+      const listeners = [];
+      const emit = (u8) => setTimeout(() => listeners.forEach((fn) => fn({ target: { value: new DataView(u8.buffer) } })), 30);
+      window.__r2writes = [];
+      const ch = {
+        uuid: '0000aa01-0000-1000-8000-00805f9b34fb', properties: { write: true, notify: true },
+        addEventListener: (t, fn) => listeners.push(fn), startNotifications: async () => ch,
+        writeValueWithResponse: async (v) => {
+          const b = Array.from(v); window.__r2writes.push(b.map((x) => x.toString(16).padStart(2, '0')).join(' '));
+          const [, , func, cmd] = b;
+          if (func === 0 && cmd === 0) [[0, '68B6B'], [1, '32417'], [2, 'B0000']].forEach(([i, t]) => emit(fr(0, 0, [i, ...ascii(t)])));
+          if (func === 0 && cmd === 1) emit(fr(0, 1, ascii('DFT-R102')));
+          if (func === 0 && cmd === 2) emit(fr(0, 2, ascii('T003')));
+          if (func === 3 && cmd === 0) { emit(fr(3, 0, [0, 11, 0])); emit(fr(3, 0, [0, 0, 0])); emit(fr(3, 0, [1, 0, 0xf6, 0, 0xf3, 0])); emit(fr(3, 0, [2, 0, 131, 0, 2, 0x09, 0x46])); }
+          if (func === 3 && cmd === 2) { emit(fr(3, 2, [0, 12, 0])); emit(fr(3, 2, [0, 1, 0])); emit(fr(3, 2, [1, 0, 0xf0, 0, 0xf0, 0])); emit(fr(3, 2, [2, 0, 0, 0, 2, 0x08, 0xa6])); }
+        }
+      };
+      const svc = { uuid: '000000ff-0000-1000-8000-00805f9b34fb', getCharacteristics: async () => [{ uuid: '0000ff01-0000-1000-8000-00805f9b34fb', properties: { notify: true } }, ch] };
+      Object.defineProperty(navigator, 'bluetooth', { configurable: true, value: { requestDevice: async (opts) => { window.__r2opts = opts; return {
+        name: 'R2', addEventListener() {}, gatt: { connect: async () => ({ getPrimaryService: async (id) => { if (id !== 0xff) throw new Error('not found'); return svc; } }), disconnect() {} } }; } } });
+    });
+    const q = p3.page;
+    await q.goto(BASE); await q.waitForSelector('.walk'); await act(q, 'walkDone');
+    await q.locator('details.sec summary', { hasText: 'Recipe' }).click();
+    await q.selectOption('select[data-field="refr"]', 'DiFluid R2 Extract'); await q.waitForTimeout(150);
+    ok(await q.evaluate(() => window.__aliquot.state.settings.refractometer.device === 'DiFluid R2 Extract'), 'R2 chosen in Recipe & equipment');
+    await act(q, 'start');
+    for (const [g, h, id] of [[23, 31, 'E'], [80, 121, 'M'], [40, 31, 'L']]) {
+      await act(q, 'pourDone'); await q.clock.runFor(h * 1000); await act(q, 'valveOpen'); await q.clock.runFor(30_000); await act(q, 'flowStop');
+      await q.fill(`#w-${id}`, String(g)); await act(q, 'saveFraction'); await q.clock.runFor(10_000);
+    }
+    ok(await q.locator('.r2card .r2chip').count() === 3, 'Mix offers an R2 reading for each fraction before mixing');
+    // E typed: three readings, temperature and grams taken
+    await act(q, 'r2Open', '[data-id="E"]');
+    ok(await q.locator('.sheet').textContent().then((t) => /R2 reading/.test(t) && /Early \(E\)/.test(t)), 'reading sheet opens for E');
+    await q.fill('#r2-input', '2.84 2.86 2.85'); await act(q, 'r2Add');
+    await q.fill('input[data-k="sampleTempC"]', '24.6'); await q.locator('input[data-k="sampleTempC"]').blur();
+    await q.fill('input[data-k="sampleGrams"]', '0.8'); await q.locator('input[data-k="sampleGrams"]').blur(); await q.waitForTimeout(150);
+    ok(await q.locator('.r2sum').textContent().then((t) => /2\.85 %/.test(t) && /mean of 3/.test(t)), 'mean and spread shown');
+    await act(q, 'r2Save');
+    const sE = await q.evaluate(() => { const s = window.__aliquot.state.sessions[0]; const f = s.fractions.find((x) => x.id === 'E'); return { c: f.concentration, tx: f.transactions }; });
+    ok(Math.abs(sE.c.value - 0.0285) < 1e-12 && sE.c.reading.tdsPercent.length === 3 && sE.c.reading.sampleTempC === 24.6 && sE.c.reading.origin === 'manual', 'E reading stored with its details');
+    ok(sE.tx.some((t) => t.id === 'r2-E' && t.grams === 0.8), 'grams taken logged as a sample');
+    ok(!JSON.stringify(sE.c).includes('null'), 'no null fields in the stored reading');
+    // M by Bluetooth
+    await act(q, 'r2Open', '[data-id="M"]');
+    await act(q, 'r2Connect'); await q.waitForTimeout(900);
+    ok(await q.locator('.sheet').textContent().then((t) => /Connected/.test(t) && /DFT-R102/.test(t) && /T003/.test(t) && /68B6B32417B0000/.test(t)), 'connects and reads model, firmware and serial');
+    ok(await q.evaluate(() => JSON.stringify(window.__r2opts.filters) === JSON.stringify([{ services: [0xff] }])), 'scans for the advertised 0x00FF service');
+    await act(q, 'r2Zero'); await q.waitForTimeout(400);
+    ok(await q.evaluate(() => !!window.__aliquot.state.settings.refractometer.lastZeroAt), 'zeroing with distilled water recorded');
+    await act(q, 'r2Read'); await q.waitForTimeout(400);
+    ok(await q.evaluate(() => window.__r2writes.includes('df df 03 00 00 c1')), 'single-test command sent as documented');
+    ok(await q.locator('.r2vals').textContent().then((t) => /1\.31 %/.test(t)), 'Bluetooth reading appears');
+    ok(await q.locator('input[data-k="sampleTempC"]').inputValue().then((v) => v === '24.3'), 'sample-tank temperature filled from the R2');
+    await act(q, 'r2Save');
+    const cM = await q.evaluate(() => window.__aliquot.state.sessions[0].fractions.find((x) => x.id === 'M').concentration);
+    ok(cM.reading.origin === 'bluetooth' && cM.reading.serial === '68B6B32417B0000' && cM.reading.refractiveIndex === 1.33446 && isFinite(cM.reading.zeroedAt), 'M stored as a Bluetooth reading with device details');
+    // L typed
+    await act(q, 'r2Open', '[data-id="L"]'); await q.fill('#r2-input', '0.62'); await act(q, 'r2Add'); await act(q, 'r2Save');
+    ok(await q.locator('.r2card .r2chip.done').count() === 3, 'all three fractions read');
+    // mix, then read the cup
+    const st = await q.evaluate(() => { const s = window.__aliquot.state.sessions[0]; return s.fractions.find((f) => f.id === 'E').collected.valueGrams; });
+    let cum = 0;
+    for (const x of [80, 40, (st - 0.8) * 0.65, 15, 30]) { cum += x; await q.fill('#mix-reading', cum.toFixed(1)); await act(q, 'record'); }
+    ok(await q.locator('main').textContent().then((t) => /from fraction readings/.test(t)), 'strength from the fraction readings before the cup is read');
+    await act(q, 'r2Open', '[data-kind="cup"]');
+    await q.fill('#r2-input', '1.25 1.27 1.26'); await act(q, 'r2Add');
+    ok(await q.locator('.sheet').textContent().then((t) => /extraction/.test(t) && /±/.test(t)), 'sheet shows the extraction the reading implies');
+    await act(q, 'r2Save');
+    const mixed = await q.locator('main').textContent();
+    ok(/measured\s*1\.26 % TDS/.test(mixed.replace(/\s+/g, ' ')), 'mixed card shows the measured cup');
+    ok(/than its fractions predict|agrees with its fractions/.test(mixed), 'cup reading checked against the fractions');
+    ok(await q.locator('svg.chart line.errbar').count() === 1, 'chart shows the reading uncertainty');
+    ok(/From your refractometer readings/.test(mixed), 'expected taste switches to the readings');
+    await q.screenshot({ path: path.join(SHOTS, '390-20-r2-mixed.png'), fullPage: true });
+    const [csvR2] = await Promise.all([q.waitForEvent('download'), q.evaluate(() => { document.querySelector('[data-act="tab"][data-v="journal"]').click(); })
+      .then(() => q.locator('details.sec summary', { hasText: 'Backup and files' }).click()).then(() => act(q, 'exportCSV'))]);
+    const csvTxt = fs.readFileSync(await csvR2.path(), 'utf8').split('\r\n');
+    ok(/fraction_tds_instrument/.test(csvTxt[0]) && /DiFluid R2 Extract,3,/.test(csvTxt[1]), 'CSV carries the refractometer columns');
+    // 320 px sheet
+    await q.setViewportSize({ width: 320, height: 700 });
+    await act(q, 'tab', '[data-v="mix"]'); await act(q, 'r2Open', '[data-kind="cup"]');
+    ok(await q.evaluate(() => document.querySelector('.sheet').scrollWidth - window.innerWidth) <= 0, 'R2 sheet fits 320 px');
+    ok(p3.errors.length === 0, 'no console errors in the R2 flow: ' + p3.errors.join(' | '));
+    await p3.ctx.close();
     console.log(`E2E OK — ${checks} checks passed. Screenshots in test-results/`);
   } catch (e) {
     console.error('E2E FAILED after', checks, 'checks:', e.message);

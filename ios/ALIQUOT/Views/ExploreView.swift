@@ -98,19 +98,26 @@ struct ExploreView: View {
                 }
                 Section("Measured TDS (refractometer)") {
                     Text("Coffee-specific TDS from an instrument only. Water ppm is not coffee TDS and is never subtracted automatically.").font(.caption).foregroundStyle(Theme.muted)
-                    TextField("Instrument (e.g. DiFluid R2, calibrated …)", text: $instrument)
+                    TextField("Instrument (e.g. DiFluid R2 Extract)", text: $instrument)
+                    Text("Type one reading or several separated by spaces (1.42 1.43 1.41); several are kept and averaged.").font(.caption).foregroundStyle(Theme.muted)
                     ForEach(collected, id: \.id) { f in
                         HStack {
-                            Text("\(f.label) TDS %")
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("\(fracName(f.label)) TDS %")
+                                if let r = f.concentration.reading { Text(readingSummary(r)).font(.caption).foregroundStyle(Theme.muted) }
+                            }
                             TextField(f.concentration.value.map { String(format: "%.3f", $0 * 100) } ?? "—", text: Binding(get: { tds[f.id] ?? "" }, set: { tds[f.id] = $0 }))
                                 .keyboardType(.decimalPad).multilineTextAlignment(.trailing)
-                            Button("Save") { model.setFractionTDS(sessionId: s.id, fractionId: f.id, percent: parseNumber(tds[f.id] ?? ""), instrument: instrument); tds[f.id] = nil }
+                            Button("Save") { model.setFractionTDS(sessionId: s.id, fractionId: f.id, readings: parseReadings(tds[f.id] ?? ""), instrument: instrument); tds[f.id] = nil }
                         }
                     }
                     HStack {
-                        Text("\(cup.label) final TDS %")
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("\(cup.label) final TDS %")
+                            if let r = cup.measuredCupTds?.reading { Text(readingSummary(r)).font(.caption).foregroundStyle(Theme.muted) }
+                        }
                         TextField(cup.measuredCupTds.map { String(format: "%.3f", $0.value * 100) } ?? "—", text: $cupTds).keyboardType(.decimalPad).multilineTextAlignment(.trailing)
-                        Button("Save") { model.setCupTDS(sessionId: s.id, cupId: cup.id, percent: parseNumber(cupTds), instrument: instrument); cupTds = "" }
+                        Button("Save") { model.setCupTDS(sessionId: s.id, cupId: cup.id, readings: parseReadings(cupTds), instrument: instrument); cupTds = "" }
                     }
                 }
                 Section("What-if scenario (opt-in)") {

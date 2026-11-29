@@ -39,3 +39,11 @@ Basis codes: **DERIVED** = follows from mass/energy conservation with the stated
 | Tasted vs expected against your own mean (≥ 3 tastings) or the midpoint; clean finish = inverse of astringency | DESIGN | `compareTasting` | personal-baseline test |
 | Expected taste hidden until the cup is tasted | DESIGN (expectation bias; R05/R13 blind-tasting practice) | Mix / Journal / Explore | E2E: closed before tasting, open after |
 | Clarity / separation not predicted | No published TDS/extraction link | `SENSORY.notPredicted` | — |
+| R2 frames: DF DF func cmd len data… checksum; single/average/calibrate; result scaling and °F→°C | DIFLUID-SDK (official, MIT) | `r2Frame`, `r2Parser`, `r2Session` | every documented example frame; split/joined/corrupted notifications; simulated device in E2E |
+| Reading = mean of the readings; SD when repeated; uncertainty √(0.03² + (SD/√n)²) % TDS | R2-SPEC (accuracy ±0.03 %, precision ±0.02 %) | `refractometerSummary` | summary test |
+| Flags: spread > ±0.02 %, sample outside 20–40 °C, negative or > 30 % | R2-SPEC, DCN-RS-2026 | `refractometerSummary` | flag tests |
+| Extraction uncertainty = TDS uncertainty × cup mass ÷ dose | DERIVED (EY = TDS × M ÷ D) | `extractionUncertainty`, chart error bar | 0.03 × 180 ÷ 15 = 0.36 |
+| Cup reading vs Σ mᵢcᵢ ÷ M from fraction readings, tolerance √2 × 0.03 % | DERIVED (mass balance; same instrument twice) | `refractometerCheck` | within/outside tests; Swift parity |
+| Grams taken for a reading are logged as a sample | DERIVED (inventory) | R2 sheet → fraction transaction | E2E |
+| Expected taste from readings: measured TDS and extraction, agreement over the ±0.03 % corners; cup-only scales the model's extraction by measured ÷ model TDS | DESIGN (one-parameter calibration) | `expectedTasteForSession` | JS tests; Swift parity vectors |
+| Reading advice: stir, sample at once into a covered cup or syringe, cool to room temperature, zero with distilled water | VST-PRECISION, BH-REFRACTOMETER, R2-SPEC | R2 sheet | — |

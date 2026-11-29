@@ -1,0 +1,643 @@
+{
+  "description": "Web-edition export with DiFluid R2 readings on every fraction and the cup (synthetic values). Swift must decode and re-encode it losslessly and reproduce the refractometer CSV columns.",
+  "export": {
+    "format": "aliquot-journal",
+    "schemaVersion": 1,
+    "coreVersion": "1.3.0",
+    "edition": "web",
+    "appVersion": "fixture",
+    "exportedAt": "2026-11-29T00:00:00.000Z",
+    "dictionary": {
+      "units": {
+        "mass": "g",
+        "temperature": "°C",
+        "time": "ms since Unix epoch (timestamps) / s (durations)",
+        "concentration": "decimal mass fraction (0.015 = 1.5 % TDS)"
+      },
+      "provenance": {
+        "observed_ble": "Weight decoded from a verified Bluetooth scale stream",
+        "observed_manual": "Weight read from the scale display and entered by the user",
+        "sensor_time": "Timestamp captured by the app when the user tapped",
+        "measured_tds": "Coffee-specific TDS measured with an instrument",
+        "nominal": "Recipe target or device setting, not a measurement",
+        "assumed": "User-declared assumption",
+        "derived": "Computed only from measured inputs",
+        "scenario": "Computed from at least one assumption — NOT MEASURED",
+        "model": "Theoretical estimate from a published-parameter extraction model — NOT MEASURED",
+        "missing": "Not recorded"
+      },
+      "modes": {
+        "observed-mass-only": "No coffee TDS known; masses only",
+        "scenario": "Hypothetical solids allocation",
+        "measured": "Every collected fraction has measured TDS"
+      }
+    },
+    "checksum": {
+      "algorithm": "SHA-256",
+      "over": "canonicalJSON(payload)",
+      "value": "5bc800a67052840274210a4798426fa73f8214ff68b53b4b736ce2053702e4d2"
+    },
+    "payload": {
+      "sessions": [
+        {
+          "id": "r2-fixture",
+          "schemaVersion": 1,
+          "edition": "web",
+          "appVersion": "1.0.0",
+          "coreVersion": "1.0.0",
+          "createdAt": 1795824000646,
+          "updatedAt": 1795824289201,
+          "status": "tasting",
+          "starred": false,
+          "recipe": {
+            "id": "v4.2",
+            "name": "V4.2 three-stage fractionation",
+            "version": "4.2",
+            "note": "E 65 % is a trial setting, not a published optimum."
+          },
+          "bean": {
+            "name": "Test bean"
+          },
+          "dose": {
+            "valueGrams": 15,
+            "provenance": "nominal",
+            "recordedAt": 1795824000646
+          },
+          "equipment": {
+            "grinder": {
+              "name": "1Zpresso ZP6 Special",
+              "setting": "4.2"
+            },
+            "dripper": "UFO V3 01 on Hario Switch base",
+            "filter": "UFO Type A",
+            "kettleTempC": {
+              "value": 94,
+              "provenance": "nominal"
+            },
+            "water": ""
+          },
+          "brewStartAt": 1795824000912,
+          "stages": [
+            {
+              "id": "E",
+              "label": "Early",
+              "kind": "closed",
+              "waterTarget": 60,
+              "holdSec": 30,
+              "holdUntilBrewClockSec": null,
+              "stir": "none",
+              "water": null,
+              "events": {
+                "pourEndAt": 1795824000912,
+                "valveOpenAt": 1795824032536,
+                "flowStopAt": 1795824062633
+              },
+              "vesselSwitches": [],
+              "fractionIds": [
+                "E"
+              ]
+            },
+            {
+              "id": "M",
+              "label": "Middle",
+              "kind": "closed",
+              "waterTarget": 80,
+              "holdSec": 120,
+              "holdUntilBrewClockSec": null,
+              "stir": "standardized gentle stir",
+              "water": null,
+              "events": {
+                "pourEndAt": 1795824063000,
+                "valveOpenAt": 1795824184199,
+                "flowStopAt": 1795824219275
+              },
+              "vesselSwitches": [],
+              "fractionIds": [
+                "M"
+              ]
+            },
+            {
+              "id": "L",
+              "label": "Late",
+              "kind": "closed",
+              "waterTarget": 40,
+              "holdSec": 30,
+              "holdUntilBrewClockSec": null,
+              "stir": "none",
+              "water": null,
+              "events": {
+                "pourEndAt": 1795824219591,
+                "valveOpenAt": 1795824250737,
+                "flowStopAt": 1795824285895
+              },
+              "vesselSwitches": [],
+              "fractionIds": [
+                "L"
+              ]
+            }
+          ],
+          "stageIndex": 3,
+          "fractions": [
+            {
+              "id": "E",
+              "label": "E — Early",
+              "stageId": "E",
+              "collected": {
+                "valueGrams": 23,
+                "recordedAt": 1795824062850,
+                "origin": "manual",
+                "provenance": "observed_manual",
+                "deviceIdentifier": null,
+                "sensorChannel": "unknown",
+                "streamSequence": null,
+                "stabilityQuality": "user-read",
+                "confirmationStatus": "confirmed",
+                "correctedFrom": null
+              },
+              "transactions": [
+                {
+                  "id": "r2-E",
+                  "type": "sample",
+                  "grams": 0.8,
+                  "at": 1795824600646,
+                  "note": "R2 sample"
+                }
+              ],
+              "concentration": {
+                "value": 0.028499999999999998,
+                "provenance": "measured_tds",
+                "instrument": "DiFluid R2 Extract",
+                "recordedAt": 1795824600646,
+                "reading": {
+                  "device": "DiFluid R2 Extract",
+                  "origin": "manual",
+                  "mode": "average",
+                  "tdsPercent": [
+                    2.84,
+                    2.86,
+                    2.85
+                  ],
+                  "sampleTempC": 24.6,
+                  "sampleGrams": 0.8
+                }
+              }
+            },
+            {
+              "id": "M",
+              "label": "M — Middle",
+              "stageId": "M",
+              "collected": {
+                "valueGrams": 80,
+                "recordedAt": 1795824219442,
+                "origin": "manual",
+                "provenance": "observed_manual",
+                "deviceIdentifier": null,
+                "sensorChannel": "unknown",
+                "streamSequence": null,
+                "stabilityQuality": "user-read",
+                "confirmationStatus": "confirmed",
+                "correctedFrom": null
+              },
+              "transactions": [],
+              "concentration": {
+                "value": 0.01305,
+                "provenance": "measured_tds",
+                "instrument": "DiFluid R2 Extract",
+                "recordedAt": 1795824600646,
+                "reading": {
+                  "device": "DiFluid R2 Extract",
+                  "origin": "bluetooth",
+                  "mode": "single",
+                  "tdsPercent": [
+                    1.31,
+                    1.3
+                  ],
+                  "sampleTempC": 24.6,
+                  "prismTempC": 24.9,
+                  "refractiveIndex": 1.33622,
+                  "serial": "68B6B32417B0000",
+                  "model": "DFT-R102",
+                  "firmware": "T003"
+                }
+              }
+            },
+            {
+              "id": "L",
+              "label": "L — Late",
+              "stageId": "L",
+              "collected": {
+                "valueGrams": 40,
+                "recordedAt": 1795824286063,
+                "origin": "manual",
+                "provenance": "observed_manual",
+                "deviceIdentifier": null,
+                "sensorChannel": "unknown",
+                "streamSequence": null,
+                "stabilityQuality": "user-read",
+                "confirmationStatus": "confirmed",
+                "correctedFrom": null
+              },
+              "transactions": [],
+              "concentration": {
+                "value": 0.0062,
+                "provenance": "measured_tds",
+                "instrument": "DiFluid R2 Extract",
+                "recordedAt": 1795824600646,
+                "reading": {
+                  "device": "DiFluid R2 Extract",
+                  "origin": "manual",
+                  "mode": "single",
+                  "tdsPercent": [
+                    0.62
+                  ],
+                  "sampleTempC": 45.5
+                }
+              }
+            }
+          ],
+          "cups": [
+            {
+              "id": "cup1",
+              "label": "Cup",
+              "code": null,
+              "plan": {
+                "E": {
+                  "mode": "percent",
+                  "value": 65
+                },
+                "M": {
+                  "mode": "percent",
+                  "value": 100
+                },
+                "L": {
+                  "mode": "percent",
+                  "value": 100
+                }
+              },
+              "order": [
+                "M",
+                "L",
+                "E"
+              ],
+              "bypassPlan": [
+                {
+                  "id": "room",
+                  "label": "Room-temperature water",
+                  "grams": 15,
+                  "nominalTempC": null
+                },
+                {
+                  "id": "hot",
+                  "label": "Hot water (~90 °C)",
+                  "grams": 30,
+                  "nominalTempC": 90
+                }
+              ],
+              "steps": [
+                {
+                  "kind": "fraction",
+                  "ref": "M",
+                  "targetGrams": 80,
+                  "reading": 80,
+                  "actualGrams": 80,
+                  "at": 1795824286315,
+                  "provenance": "observed_manual"
+                },
+                {
+                  "kind": "fraction",
+                  "ref": "L",
+                  "targetGrams": 40,
+                  "reading": 120,
+                  "actualGrams": 40,
+                  "at": 1795824286497,
+                  "provenance": "observed_manual"
+                },
+                {
+                  "kind": "fraction",
+                  "ref": "E",
+                  "targetGrams": 14.95,
+                  "reading": 135,
+                  "actualGrams": 15,
+                  "at": 1795824286684,
+                  "provenance": "observed_manual"
+                },
+                {
+                  "kind": "bypass",
+                  "ref": "room",
+                  "targetGrams": 15,
+                  "reading": 150,
+                  "actualGrams": 15,
+                  "at": 1795824286864,
+                  "provenance": "observed_manual"
+                },
+                {
+                  "kind": "bypass",
+                  "ref": "hot",
+                  "targetGrams": 30,
+                  "reading": 180,
+                  "actualGrams": 30,
+                  "at": 1795824287029,
+                  "provenance": "observed_manual"
+                }
+              ],
+              "allocations": [
+                {
+                  "fractionId": "M",
+                  "grams": 80,
+                  "spec": {
+                    "mode": "percent",
+                    "value": 100
+                  },
+                  "at": 1795824286315
+                },
+                {
+                  "fractionId": "L",
+                  "grams": 40,
+                  "spec": {
+                    "mode": "percent",
+                    "value": 100
+                  },
+                  "at": 1795824286497
+                },
+                {
+                  "fractionId": "E",
+                  "grams": 15,
+                  "spec": {
+                    "mode": "percent",
+                    "value": 65
+                  },
+                  "at": 1795824286684
+                }
+              ],
+              "bypass": [
+                {
+                  "id": "room",
+                  "label": "Room-temperature water",
+                  "grams": 15,
+                  "tempC": null,
+                  "nominalTempC": null,
+                  "tempProvenance": "missing",
+                  "at": 1795824286864
+                },
+                {
+                  "id": "hot",
+                  "label": "Hot water (~90 °C)",
+                  "grams": 30,
+                  "tempC": null,
+                  "nominalTempC": 90,
+                  "tempProvenance": "missing",
+                  "at": 1795824287029
+                }
+              ],
+              "other": [],
+              "measuredFinalMass": {
+                "valueGrams": 170,
+                "provenance": "observed_manual",
+                "recordedAt": 1795824287247,
+                "origin": "manual"
+              },
+              "reconciliation": {
+                "type": "evaporation",
+                "at": 1795824287430
+              },
+              "measuredCupTds": {
+                "value": 0.0126,
+                "provenance": "measured_tds",
+                "instrument": "DiFluid R2 Extract",
+                "recordedAt": 1795825500646,
+                "reading": {
+                  "device": "DiFluid R2 Extract",
+                  "origin": "manual",
+                  "mode": "single",
+                  "tdsPercent": [
+                    1.25,
+                    1.27,
+                    1.26
+                  ],
+                  "sampleTempC": 23.8,
+                  "zeroedAt": 1795824540646
+                }
+              },
+              "blendedAt": 1795824287029,
+              "fixedTargets": null,
+              "compensation": null
+            }
+          ],
+          "scenario": {
+            "enabled": false,
+            "yieldPercent": null,
+            "weights": {},
+            "label": ""
+          },
+          "tastings": [
+            {
+              "id": "e578c980-4774-48b6-ab44-e70acf380860",
+              "cupId": "cup1",
+              "fractionId": null,
+              "at": 1795824288496,
+              "round": 60,
+              "nominalTempC": 60,
+              "measuredTempC": null,
+              "minutesSinceBlend": 0.02445,
+              "blindCode": null,
+              "intensity": {
+                "sweetness": 4
+              },
+              "liking": 7,
+              "descriptors": [
+                "red apple"
+              ],
+              "note": ""
+            }
+          ],
+          "preferences": [],
+          "temps": {},
+          "log": [
+            {
+              "at": 1795824000647,
+              "type": "start",
+              "detail": "v4.2"
+            },
+            {
+              "at": 1795824000912,
+              "type": "pour-end",
+              "detail": "E"
+            },
+            {
+              "at": 1795824032536,
+              "type": "valve-open",
+              "detail": "E"
+            },
+            {
+              "at": 1795824062633,
+              "type": "flow-stop",
+              "detail": "E"
+            },
+            {
+              "at": 1795824062850,
+              "type": "fraction-saved",
+              "detail": {
+                "id": "E",
+                "grams": 23,
+                "from": null
+              }
+            },
+            {
+              "at": 1795824063000,
+              "type": "pour-end",
+              "detail": "M"
+            },
+            {
+              "at": 1795824184199,
+              "type": "valve-open",
+              "detail": "M"
+            },
+            {
+              "at": 1795824219275,
+              "type": "flow-stop",
+              "detail": "M"
+            },
+            {
+              "at": 1795824219442,
+              "type": "fraction-saved",
+              "detail": {
+                "id": "M",
+                "grams": 80,
+                "from": null
+              }
+            },
+            {
+              "at": 1795824219591,
+              "type": "pour-end",
+              "detail": "L"
+            },
+            {
+              "at": 1795824250737,
+              "type": "valve-open",
+              "detail": "L"
+            },
+            {
+              "at": 1795824285895,
+              "type": "flow-stop",
+              "detail": "L"
+            },
+            {
+              "at": 1795824286063,
+              "type": "fraction-saved",
+              "detail": {
+                "id": "L",
+                "grams": 40,
+                "from": null
+              }
+            },
+            {
+              "at": 1795824286063,
+              "type": "brew-complete",
+              "detail": null
+            },
+            {
+              "at": 1795824287029,
+              "type": "blended",
+              "detail": "cup1"
+            },
+            {
+              "at": 1795824287430,
+              "type": "reconcile",
+              "detail": {
+                "cup": "cup1",
+                "type": "evaporation"
+              }
+            },
+            {
+              "at": 1795824288496,
+              "type": "tasting",
+              "detail": {
+                "cup": "cup1",
+                "round": "60"
+              }
+            }
+          ],
+          "notes": ""
+        }
+      ]
+    }
+  },
+  "expected": {
+    "fractionMeans": {
+      "E": 0.028499999999999998,
+      "M": 0.01305,
+      "L": 0.0062
+    },
+    "cupMeasuredPercent": 1.26,
+    "predictedPercent": 1.0114705882352941,
+    "residual": 0.2485294117647059,
+    "check": {
+      "predictedTdsPercent": 1.0114705882352941,
+      "measuredTdsPercent": 1.26,
+      "residualPercentPoints": 0.2485294117647059,
+      "tolerancePercentPoints": 0.042426406871192854,
+      "within": false,
+      "message": "The cup reads 0.25 % higher than its fractions predict. Usual causes: the cup sample evaporated while it cooled, or a fraction was sampled before it was swirled."
+    },
+    "csvHeader": "session_id,created_at,recipe,bean,dose_g,dose_provenance,fraction,collected_g,collected_provenance,sampled_g,lost_g,selected_g,actual_hold_s,drawdown_s,fraction_tds_percent,fraction_tds_provenance,bypass_g,cup_model_mass_g,cup_measured_mass_g,cup_mass_status,cup_tds_percent,served_yield_percent,strength_provenance,liking_best,fraction_tds_instrument,fraction_tds_readings,fraction_tds_sd,fraction_sample_temp_c,cup_measured_tds_percent,cup_tds_instrument,cup_tds_readings,cup_tds_sd,cup_vs_fractions_pp",
+    "csvTail": [
+      "7,DiFluid R2 Extract,3,0.010000000000000009,24.6,1.26,DiFluid R2 Extract,3,0.010000000000000009,0.2485294117647059",
+      "7,DiFluid R2 Extract,2,0.007071067811865481,24.6,1.26,DiFluid R2 Extract,3,0.010000000000000009,0.2485294117647059",
+      "7,DiFluid R2 Extract,1,,45.5,1.26,DiFluid R2 Extract,3,0.010000000000000009,0.2485294117647059"
+    ],
+    "taste": {
+      "measured": {
+        "source": "measured",
+        "headline": "From your refractometer readings, compared with a classic 1.25 % / 20 % drip cup: more acidity and citrus/berry fruit; less sweetness, tea/floral notes, body, bitterness, astringency and roast/ash.",
+        "agreement": "2–4 of 4 corners of the ±0.03 % reading accuracy agree with the more/less calls.",
+        "words": [
+          "less",
+          "more",
+          "more",
+          "less",
+          "less",
+          "less",
+          "less",
+          "less"
+        ],
+        "agree": [
+          4,
+          4,
+          4,
+          4,
+          2,
+          4,
+          4,
+          4
+        ],
+        "design": "You held back 32 % of E (measured 2.85 % TDS, your most concentrated fraction). In time-fractionated drip brews the first fractions were the most sour, bitter and smoky, later ones sweeter, fruitier and more floral (Batali 2020) — so holding early liquid back should, if anything, push this cup further toward sweet and tea/floral and away from sour and bitter than its strength alone suggests. Direction only: drip fractions are not V4.2 stages."
+      },
+      "cupOnly": {
+        "source": "measured-cup",
+        "headline": "From your cup reading, compared with a classic 1.25 % / 20 % drip cup: more acidity and citrus/berry fruit; less tea/floral notes, bitterness, astringency and roast/ash; sweetness and body about typical.",
+        "agreement": "All 27 model splits of that measured strength agree with the more/less calls.",
+        "words": [
+          "about typical",
+          "more",
+          "more",
+          "less",
+          "about typical",
+          "less",
+          "less",
+          "less"
+        ],
+        "agree": [
+          27,
+          27,
+          27,
+          27,
+          27,
+          27,
+          27,
+          27
+        ],
+        "design": "You held back 32 % of E (model ≈ 2.9 % TDS, your most concentrated fraction). In time-fractionated drip brews the first fractions were the most sour, bitter and smoky, later ones sweeter, fruitier and more floral (Batali 2020) — so holding early liquid back should, if anything, push this cup further toward sweet and tea/floral and away from sour and bitter than its strength alone suggests. Direction only: drip fractions are not V4.2 stages."
+      }
+    }
+  }
+}

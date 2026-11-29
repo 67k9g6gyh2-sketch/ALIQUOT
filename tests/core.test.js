@@ -579,3 +579,124 @@ test('tasted vs expected: clean finish is the inverse of astringency; personal b
   assert.equal(c2[0].baselineKind, 'your mean of 3');
   assert.equal(c2[0].verdict, 'in between');                 // same as your usual
 });
+
+// ---------------------------------------------------------------- DiFluid R2
+// Frames copied from DiFluid's own protocol document (difluid-sdk-demo, docs/protocolR2.md, MIT licence).
+const hex = (s) => s.trim().split(/\s+/).map((x) => parseInt(x, 16));
+const R2_DOC = {
+  serial: ['DF DF 00 00 06 00 36 38 42 36 42 EC', 'DF DF 00 00 06 01 33 32 34 31 37 C6', 'DF DF 00 00 06 02 42 30 30 30 30 C8'],
+  model: 'DF DF 00 01 08 44 46 54 2D 52 31 30 32 B7',
+  firmware: 'DF DF 00 02 04 54 30 30 33 AB',
+  single: ['DF DF 03 00 03 00 0B 00 CF', 'DF DF 03 00 03 00 00 00 C4', 'DF DF 03 00 06 01 03 17 03 14 01 FA', 'DF DF 03 00 07 02 00 4F 00 02 09 3D 61'],
+  average: ['DF DF 03 01 03 00 04 00 C9',
+    'DF DF 03 01 03 00 05 00 CA', 'DF DF 03 01 06 01 03 20 03 1C 01 0C', 'DF DF 03 01 07 02 FF F9 00 02 08 A6 73', 'DF DF 03 01 07 03 FF F9 FF FF E4 44 EA', 'DF DF 03 01 07 04 03 21 03 1B 01 03 13',
+    'DF DF 03 01 03 00 05 00 CA', 'DF DF 03 01 06 01 03 1F 03 1B 01 0A', 'DF DF 03 01 07 02 FF F9 00 02 08 A6 73', 'DF DF 03 01 07 03 FF F9 FF FF E4 44 EA', 'DF DF 03 01 07 04 03 1F 03 1B 02 03 12',
+    'DF DF 03 01 03 00 05 00 CA', 'DF DF 03 01 06 01 03 1F 03 1B 01 0A', 'DF DF 03 01 07 02 FF FA 00 02 08 A9 77', 'DF DF 03 01 07 03 FF F9 FF FF E4 44 EA', 'DF DF 03 01 07 04 03 1F 03 1B 03 03 13',
+    'DF DF 03 01 03 00 06 00 CB'],
+  commands: { 'DF DF 00 00 00 BE': () => C.R2_COMMANDS.serial(), 'DF DF 00 01 00 BF': () => C.R2_COMMANDS.model(), 'DF DF 00 02 00 C0': () => C.R2_COMMANDS.firmware(),
+    'DF DF 03 00 00 C1': () => C.R2_COMMANDS.singleTest(), 'DF DF 03 01 01 03 C6': () => C.R2_COMMANDS.averageTest(3), 'DF DF 01 03 01 01 C4': () => C.r2Frame(1, 3, [1]) }
+};
+const feed = (frames) => { const p = C.r2Parser(); const s = C.r2Session(); const ev = []; for (const f of frames) for (const fr of p.push(hex(f))) ev.push(...s.frame(fr)); return ev; };
+
+test('R2: command frames and checksums match the DiFluid document', () => {
+  for (const [want, make] of Object.entries(R2_DOC.commands)) assert.deepEqual(make(), hex(want), want);
+  const all = [...R2_DOC.serial, R2_DOC.model, R2_DOC.firmware, ...R2_DOC.single, ...R2_DOC.average];
+  const p = C.r2Parser();
+  for (const f of all) { const out = p.push(hex(f)); assert.equal(out.length, 1, f); assert.ok(out[0].ok, f); }
+});
+
+test('R2: parser survives split, joined and corrupted notifications', () => {
+  const p = C.r2Parser();
+  const a = hex(R2_DOC.single[2]), b = hex(R2_DOC.single[3]);
+  assert.equal(p.push(a.slice(0, 4)).length, 0);
+  const joined = p.push([...a.slice(4), ...b, 0x00, 0x13]);         // rest of a, all of b, then junk
+  assert.deepEqual(joined.map((x) => x.ok), [true, true]);
+  const bad = b.slice(); bad[7] ^= 0x01;
+  const out = C.r2Parser().push(bad);
+  assert.equal(out[0].ok, false); assert.equal(out[0].error, 'checksum mismatch');
+});
+
+test('R2: device info decodes to the documented strings', () => {
+  const ev = feed([...R2_DOC.serial, R2_DOC.model, R2_DOC.firmware]);
+  const info = Object.fromEntries(ev.filter((e) => e.type === 'info').map((e) => [e.key, e.value]));
+  assert.deepEqual(info, { serial: '68B6B32417B0000', model: 'DFT-R102', firmware: 'T003' });
+});
+
+test('R2: single test → one reading, °F converted to °C', () => {
+  const ev = feed(R2_DOC.single);
+  assert.deepEqual(ev.map((e) => e.type), ['started', 'reading', 'done']);
+  const r = ev[1];
+  assert.equal(r.tdsPercent, 0.79);
+  assert.equal(r.refractiveIndex, 1.33437);
+  assert.ok(Math.abs(r.prismTempC - (79.1 - 32) * 5 / 9) < 1e-9);
+  assert.ok(Math.abs(r.sampleTempC - (78.8 - 32) * 5 / 9) < 1e-9);
+});
+
+test('R2: average test → three readings, progress, one done; signed TDS, implausible RI dropped', () => {
+  const ev = feed(R2_DOC.average);
+  const reads = ev.filter((e) => e.type === 'reading');
+  assert.deepEqual(reads.map((r) => r.tdsPercent), [-0.07, -0.07, -0.06]);
+  assert.deepEqual(ev.filter((e) => e.type === 'progress').map((e) => `${e.count}/${e.total}`), ['1/3', '2/3', '3/3']);
+  const done = ev.filter((e) => e.type === 'done');
+  assert.equal(done.length, 1);
+  assert.equal(done[0].average.tdsPercent, -0.07);
+  assert.equal(done[0].average.refractiveIndex, null);              // 0xFFFFE444 is not a refractive index
+});
+
+test('R2: error frames become readable messages', () => {
+  const p = C.r2Parser(); const s = C.r2Session();
+  const ev = p.push(C.r2Frame(3, 254, [2, 3])).flatMap((f) => s.frame(f));
+  assert.equal(ev[0].type, 'error'); assert.match(ev[0].message, /no liquid/);
+  // Calibration responds like a single test; success reports 0.00 % (protocolR2.md, "Calibration Respond").
+  const toHex = (b) => b.map((x) => x.toString(16).padStart(2, '0')).join(' ');
+  const cal = feed([C.r2Frame(3, 2, [0, 12, 0]), C.r2Frame(3, 2, [1, 0, 0xf5, 0, 0xf0, 0]), C.r2Frame(3, 2, [2, 0, 0, 0, 2, 0x08, 0xa6])].map(toHex));
+  assert.deepEqual(cal.map((e) => e.type), ['started', 'calibrated']);
+  assert.equal(cal[1].ok, true); assert.ok(Math.abs(cal[1].sampleTempC - 24.0) < 1e-9);
+});
+
+test('R2: reading summary, flags and stored record', () => {
+  const a = C.refractometerSummary([1.42, 1.43, 1.41]);
+  assert.ok(Math.abs(a.mean - 1.42) < 1e-12); assert.ok(Math.abs(a.sd - 0.01) < 1e-12); assert.deepEqual(a.flags, []);
+  assert.ok(Math.abs(a.uncertaintyPercent - Math.sqrt(0.03 ** 2 + (0.01 / Math.sqrt(3)) ** 2)) < 1e-12);
+  assert.equal(C.refractometerSummary([1.40, 1.46]).flags.length, 1);              // spread beyond ±0.02
+  assert.match(C.refractometerSummary([1.40], { sampleTempC: 55 }).flags[0], /20–40 °C/);
+  assert.match(C.refractometerSummary([-0.02]).flags[0], /Zero the R2/);
+  const rec = C.refractometerRecord({ values: [1.42, 1.43, 1.41], mode: 'single', origin: 'manual', sampleTempC: 24.5, sampleGrams: null, serial: '' }, 1000);
+  assert.ok(Math.abs(rec.value - 0.0142) < 1e-15);
+  assert.equal(rec.provenance, 'measured_tds');
+  assert.deepEqual(Object.keys(rec.reading).sort(), ['device', 'mode', 'origin', 'sampleTempC', 'tdsPercent']);  // no nulls, no empty strings
+  assert.ok(!JSON.stringify(rec).includes('null'));
+  assert.equal(C.extractionUncertainty(0.03, 180, 15), 0.36);
+});
+
+test('R2: cup reading checked against its measured fractions by mass balance', () => {
+  const base = { doseGrams: 15, fractions: [
+    { id: 'E', collected: 23, concentration: { value: 0.028, provenance: 'measured_tds' } },
+    { id: 'M', collected: 80, concentration: { value: 0.013, provenance: 'measured_tds' } },
+    { id: 'L', collected: 40, concentration: { value: 0.006, provenance: 'measured_tds' } }],
+    selected: { E: 14.95, M: 80, L: 40 }, bypass: [{ grams: 45 }] };
+  const predicted = 100 * (14.95 * 0.028 + 80 * 0.013 + 40 * 0.006) / 179.95;
+  const ok = C.refractometerCheck(C.evaluateCup({ ...base, measuredCupTds: predicted / 100 + 0.0002 }));
+  assert.ok(Math.abs(ok.predictedTdsPercent - predicted) < 1e-12); assert.equal(ok.within, true);
+  const high = C.refractometerCheck(C.evaluateCup({ ...base, measuredCupTds: predicted / 100 + 0.0012 }));
+  assert.equal(high.within, false); assert.match(high.message, /higher/);
+  assert.equal(C.refractometerCheck(C.evaluateCup({ ...base, measuredCupTds: null })), null);
+});
+
+test('R2: expected taste uses readings when they exist', () => {
+  const d = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'fixtures', 'web-export-r2.json'), 'utf8'));
+  const s = d.export.payload.sessions[0];
+  const all = C.expectedTasteForSession(s, s.cups[0].id);
+  assert.equal(all.source, 'measured');
+  assert.match(all.headline, /^From your refractometer readings/);
+  assert.ok(Math.abs(all.tds - 1.26) < 1e-12);                                   // the direct cup reading
+  const cupOnly = JSON.parse(JSON.stringify(s));
+  cupOnly.fractions.forEach((f) => { f.concentration = { value: null, provenance: 'missing' }; });
+  const c = C.expectedTasteForSession(cupOnly, cupOnly.cups[0].id);
+  assert.equal(c.source, 'measured-cup'); assert.ok(Math.abs(c.tds - 1.26) < 1e-12);
+  const none = JSON.parse(JSON.stringify(cupOnly)); none.cups[0].measuredCupTds = null;
+  const m = C.expectedTasteForSession(none, none.cups[0].id);
+  const inp = C.cupInputFromSession(none, none.cups[0].id);
+  assert.equal(m.source, 'model');
+  assert.equal(m.headline, C.expectedTasteForEstimate(C.modelCupEstimate(none, inp), inp).headline);
+});

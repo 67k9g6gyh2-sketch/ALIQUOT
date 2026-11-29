@@ -100,3 +100,10 @@ struct RackView: View {
         .accessibilityElement(children: .combine)
     }
 }
+
+/// "mean of 3 (SD 0.01) at 24.6 °C, DiFluid R2 Extract"
+func readingSummary(_ r: RefractometerReading) -> String {
+    var t = r.tdsPercent.count > 1 ? "mean of \(r.tdsPercent.count)" + (r.sd.map { String(format: " (SD %.2f)", $0) } ?? "") : "one reading"
+    if let c = r.sampleTempC { t += String(format: " at %.1f °C", c) }
+    return t + ", " + r.device
+}

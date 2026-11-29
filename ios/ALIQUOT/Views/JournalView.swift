@@ -158,7 +158,17 @@ struct SessionDetailView: View {
                             LabeledContent("Cup mass (logged)", value: "\(fmt1(ev.masses.modelMass)) g")
                             if let m = ev.masses.measuredFinalMass { LabeledContent("Weighed", value: "\(fmt1(m)) g · \(ev.masses.finalMassStatus)") }
                             HStack { Text("Strength"); Spacer()
-                                if let st = ev.strength { Text(String(format: "%.3f %%", st.cupTdsPercent)).font(Theme.mono); ProvTag(provenance: st.provenance) } else { Text("unknown").foregroundStyle(Theme.muted) }
+                                if let mc = ev.measuredCup { Text(String(format: "%.2f %%", mc.cupTdsPercent)).font(Theme.mono); ProvTag(provenance: Prov.measuredTDS) }
+                                else if let st = ev.strength { Text(String(format: "%.3f %%", st.cupTdsPercent)).font(Theme.mono); ProvTag(provenance: st.provenance) } else { Text("unknown").foregroundStyle(Theme.muted) }
+                            }
+                            if let r = c.measuredCupTds?.reading { Text("Cup reading: " + readingSummary(r)).font(.caption).foregroundStyle(Theme.muted) }
+                            ForEach(s.fractions.filter { $0.concentration.provenance == Prov.measuredTDS }, id: \.id) { f in
+                                Text("\(f.id): \(String(format: "%.2f %%", (f.concentration.value ?? 0) * 100))" + (f.concentration.reading.map { ", " + readingSummary($0) } ?? ""))
+                                    .font(.caption).foregroundStyle(Theme.muted)
+                            }
+                            if let r = ev.measuredCup?.residualPercentPoints {
+                                Text(abs(r) <= 0.03 * 2.0.squareRoot() + 1e-9 ? "Cup reading agrees with its fractions within the refractometer's accuracy."
+                                     : String(format: "Cup reads %.2f %% %@ than its fractions predict.", abs(r), r > 0 ? "higher" : "lower")).font(.caption)
                             }
                         }
                     }

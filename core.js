@@ -19,7 +19,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const CORE_VERSION = '1.2.0';
+  const CORE_VERSION = '1.3.0';
   const SCHEMA_VERSION = 1;
   const EPS = 1e-9;
 
@@ -834,6 +834,7 @@
    * position = { tds, pe, runs?: [{tds, pe}], reservedShare?: {fractionId, share, concentration} }
    *   tds = cup TDS %, pe = whole-brew extraction % (all collected fractions ÷ dose — the drip-PE analogue).
    */
+  const countPhrase = (lo, hi, n) => (lo !== hi ? `${lo}–${hi} of ${n}` : lo === n ? `All ${n}` : `${lo} of ${n}`);
   function expectedTaste(position) {
     const { tds, pe } = position;
     if (!isNum(tds) || !isNum(pe)) return { ok: false, reason: 'No position on the chart' };
@@ -863,34 +864,75 @@
     const phrases = order.filter((w) => groups[w]).map((w) => w === 'about typical'
       ? `${join(groups[w].map((i) => i.short))} about typical`
       : `${w} ${join(groups[w].map((i) => i.short))}`);
-    const headline = `Central estimate, compared with a classic ${SENSORY.centre.tds} % / ${SENSORY.centre.pe} % drip cup: ${phrases.join('; ')}.`;
+    const headline = `${position.lead || 'Central estimate'}, compared with a classic ${SENSORY.centre.tds} % / ${SENSORY.centre.pe} % drip cup: ${phrases.join('; ')}.`;
     const firm = items.filter((i) => i.dir !== 0);
     const agreement = runs.length && firm.length
-      ? `${Math.min(...firm.map((i) => i.agree))}–${Math.max(...firm.map((i) => i.agree))} of ${runs.length} plausible model variants agree with the ${firm.length > 1 ? 'more/less calls' : 'call'}.`
+      ? `${countPhrase(Math.min(...firm.map((i) => i.agree)), Math.max(...firm.map((i) => i.agree)), runs.length)} ${position.runsNoun || 'plausible model variants'} agree with the ${firm.length > 1 ? 'more/less calls' : 'call'}.`
       : null;
     let design = null;
     const rs = position.reservedShare;
     if (rs && rs.share > 0.02) {
-      design = `You held back ${Math.round(rs.share * 100)} % of ${rs.fractionId}${isNum(rs.concentration) ? ` (model ≈ ${(100 * rs.concentration).toFixed(1)} % TDS, your most concentrated fraction)` : ''}. In time-fractionated drip brews the first fractions were the most sour, bitter and smoky, later ones sweeter, fruitier and more floral (Batali 2020) — so holding early liquid back should, if anything, push this cup further toward sweet and tea/floral and away from sour and bitter than its strength alone suggests. Direction only: drip fractions are not V4.2 stages.`;
+      design = `You held back ${Math.round(rs.share * 100)} % of ${rs.fractionId}${isNum(rs.concentration) ? ` (${rs.measured ? 'measured' : 'model ≈'} ${(100 * rs.concentration).toFixed(rs.measured ? 2 : 1)} % TDS, your most concentrated fraction)` : ''}. In time-fractionated drip brews the first fractions were the most sour, bitter and smoky, later ones sweeter, fruitier and more floral (Batali 2020) — so holding early liquid back should, if anything, push this cup further toward sweet and tea/floral and away from sour and bitter than its strength alone suggests. Direction only: drip fractions are not V4.2 stages.`;
     }
     return { ok: true, tds, pe, items, headline, agreement, flags, design, notPredicted: SENSORY.notPredicted,
       basis: 'Published sensory maps of drip coffee tasted at ~65 °C by trained panels (Batali 2020; Frost 2020; Guinard 2023). They describe tendencies, not your preferences; your blind tastings decide what you like.' };
   }
 
-  /** Expected taste straight from a model estimate (central + all 27 runs) and the cup's reserved fractions. */
-  function expectedTasteForEstimate(est, cupInput) {
-    if (!est || !est.ok) return { ok: false, reason: (est && est.reasons || []).join('; ') || 'No model estimate' };
+  /** The reserved fraction that matters most: held back by more than 2 % and the most concentrated. */
+  function reservedShareOf(cupInput, concOf) {
     let reservedShare = null;
     for (const f of cupInput.fractions || []) {
       if (!isNum(f.collected) || f.collected <= 0) continue;
       const avail = Math.max(0, f.collected - (f.sampled || 0) - (f.lost || 0) - (f.allocatedElsewhere || 0));
       const sel = (cupInput.selected || {})[f.id] || 0;
       const share = avail > 0 ? (avail - sel) / avail : 0;
-      const c = est.central.concentrations[f.id];
+      const c = concOf(f);
       if (share > 0.02 && (!reservedShare || (isNum(c) && c > (reservedShare.concentration || 0)))) reservedShare = { fractionId: f.id, share, concentration: c };
     }
+    return reservedShare;
+  }
+  /** Expected taste straight from a model estimate (central + all 27 runs) and the cup's reserved fractions. */
+  function expectedTasteForEstimate(est, cupInput) {
+    if (!est || !est.ok) return { ok: false, reason: (est && est.reasons || []).join('; ') || 'No model estimate' };
+    const reservedShare = reservedShareOf(cupInput, (f) => est.central.concentrations[f.id]);
     return expectedTaste({ tds: est.central.cupTdsPercent, pe: est.central.recoveredYieldPercent,
       runs: (est.allRuns || []).map((r) => ({ tds: r.cupTdsPercent, pe: r.recoveredYieldPercent })), reservedShare });
+  }
+
+  /**
+   * Expected taste for a cup, using refractometer readings when they exist:
+   *  - every fraction measured → cup TDS (direct cup reading if present) and whole-brew extraction from
+   *    the readings; agreement over the corners of the ±0.03 % reading accuracy.
+   *  - only the cup measured → its TDS, with whole-brew extraction scaled from the model by the same
+   *    ratio (one-parameter calibration); agreement over the 27 model splits.
+   *  - nothing measured → the model alone.
+   */
+  function expectedTasteForSession(session, cupId) {
+    const input = cupInputFromSession(session, cupId);
+    const est = modelCupEstimate(session, input);
+    const ev = evaluateCup(input);
+    const cupRead = ev.measuredCup;
+    const acc = R2.accuracyPercent;
+    if (ev.mode === MODE.MEASURED && ev.strength) {
+      const tds = cupRead ? cupRead.cupTdsPercent : ev.strength.cupTdsPercent;
+      const pe = ev.strength.recoveredYieldPercent;
+      const collected = sum((input.fractions || []).filter((f) => isNum(f.collected)).map((f) => f.collected));
+      const dPe = acc * collected / input.doseGrams;
+      const runs = [[-1, -1], [-1, 1], [1, -1], [1, 1]].map(([a, b]) => ({ tds: tds + a * acc, pe: pe + b * dPe }));
+      const ex = expectedTaste({ tds, pe, runs, lead: 'From your refractometer readings', runsNoun: 'corners of the ±0.03 % reading accuracy',
+        reservedShare: (() => { const r = reservedShareOf(input, (f) => (f.concentration && isNum(f.concentration.value) ? f.concentration.value : null)); return r ? { ...r, measured: true } : null; })() });
+      return { ...ex, source: 'measured' };
+    }
+    if (cupRead && est.ok) {
+      const tds = cupRead.cupTdsPercent;
+      const pe = est.central.recoveredYieldPercent * tds / est.central.cupTdsPercent;
+      const runs = (est.allRuns || []).map((r) => ({ tds, pe: r.recoveredYieldPercent * tds / r.cupTdsPercent }));
+      const ex = expectedTaste({ tds, pe, runs, lead: 'From your cup reading', runsNoun: 'model splits of that measured strength',
+        reservedShare: reservedShareOf(input, (f) => est.central.concentrations[f.id]) });
+      return { ...ex, source: 'measured-cup' };
+    }
+    const ex = expectedTasteForEstimate(est, input);
+    return ex.ok ? { ...ex, source: 'model' } : ex;
   }
 
   /**
@@ -934,6 +976,177 @@
         tasted, expected: expDir, verdict });
     }
     return out;
+  }
+
+  // ------------------------------------------------ DiFluid R2 Extract refractometer
+  /*
+   * Facts from DiFluid's own documents:
+   *  - BLE protocol: DiFluid SDK demo (MIT), docs/difluid-protocol.md and docs/protocolR2.md, v1.0.0,
+   *    18 Mar 2023, R2 firmware ≥ 2.1.2. Frames: DF DF func cmd len data… sum, where sum is the low byte
+   *    of the sum of every preceding byte. Advertised service 0x00FF; cleartext channel 0xAA01
+   *    (encrypted 0xFF01), both on by default. Test result: concentration ×100 (signed 16-bit),
+   *    refractive index ×100000 (32-bit), prism and sample-tank temperatures ×10, unit byte 0 °C / 1 °F.
+   *  - Specification (retailer sheets, consistent across sellers): 0–30 % TDS, accuracy ±0.03 %,
+   *    precision ±0.02 %, resolution 0.01 %; samples should be at 20–40 °C (Daily Coffee News, 2026).
+   */
+  const R2 = Object.freeze({
+    device: 'DiFluid R2 Extract',
+    advertisedService: 0x00ff, cleartext: 0xaa01, encrypted: 0xff01, minFirmware: '2.1.2',
+    accuracyPercent: 0.03, precisionPercent: 0.02, resolutionPercent: 0.01,
+    rangePercent: Object.freeze([0, 30]), sampleTempC: Object.freeze([20, 40]),
+    errors: Object.freeze({ 1: 'test error', 2: 'calibration failed', 3: 'no liquid on the prism', 4: 'beyond the measuring range' })
+  });
+  const r2Sum = (bytes) => bytes.reduce((a, x) => a + x, 0) & 0xff;
+  /** Build one command frame. */
+  function r2Frame(func, cmd, data = []) {
+    const b = [0xdf, 0xdf, func & 0xff, cmd & 0xff, data.length & 0xff, ...data.map((x) => x & 0xff)];
+    b.push(r2Sum(b));
+    return b;
+  }
+  const R2_COMMANDS = Object.freeze({
+    serial: () => r2Frame(0, 0), model: () => r2Frame(0, 1), firmware: () => r2Frame(0, 2),
+    singleTest: () => r2Frame(3, 0), averageTest: (n) => r2Frame(3, 1, [Math.max(1, Math.min(10, Math.round(n)))]),
+    calibrate: () => r2Frame(3, 2)
+  });
+  /** Split a byte stream (notifications may carry several frames or split one) into verified frames. */
+  function r2Parser() {
+    let buf = [];
+    return {
+      push(bytes) {
+        buf.push(...Array.from(bytes, (x) => x & 0xff));
+        const out = [];
+        for (;;) {
+          let i = -1;
+          for (let k = 0; k + 1 < buf.length; k++) if (buf[k] === 0xdf && buf[k + 1] === 0xdf) { i = k; break; }
+          if (i < 0) { buf = buf.length && buf[buf.length - 1] === 0xdf ? [0xdf] : []; break; }
+          if (i > 0) buf = buf.slice(i);
+          if (buf.length < 5) break;
+          const len = buf[4];
+          if (len > 32) { out.push({ ok: false, error: 'implausible length' }); buf = buf.slice(1); continue; }
+          const total = 6 + len;
+          if (buf.length < total) break;
+          const fr = buf.slice(0, total);
+          if (r2Sum(fr.slice(0, -1)) !== fr[total - 1]) { out.push({ ok: false, error: 'checksum mismatch', bytes: fr }); buf = buf.slice(1); continue; }
+          out.push({ ok: true, func: fr[2], cmd: fr[3], data: fr.slice(5, 5 + len), bytes: fr });
+          buf = buf.slice(total);
+        }
+        return out;
+      },
+      pending: () => buf.length
+    };
+  }
+  const i16 = (hi, lo) => { const v = (hi << 8) | lo; return v & 0x8000 ? v - 0x10000 : v; };
+  const u32 = (a, b, c, d) => ((a << 24) >>> 0) + (b << 16) + (c << 8) + d;
+  const fToC = (f) => (f - 32) * 5 / 9;
+  /**
+   * Turn verified frames into events: info (serial/model/firmware), started, reading (one test),
+   * done (single or average finished), calibrated, error. Temperatures are returned in °C.
+   */
+  function r2Session() {
+    let unit = 0, temps = null, serialParts = [], avg = null, finished = false, readings = 0;
+    const toC = (x) => (unit === 1 ? fToC(x) : x);
+    return {
+      frame(f) {
+        const ev = [];
+        if (!f || !f.ok) return ev;
+        const d = f.data;
+        if (f.func === 0) {
+          if (f.cmd === 0 && d.length >= 1) {
+            serialParts[d[0]] = String.fromCharCode(...d.slice(1));
+            if (serialParts.filter((x) => x !== undefined).length >= 3) ev.push({ type: 'info', key: 'serial', value: serialParts.join('') });
+          } else if (f.cmd === 1) ev.push({ type: 'info', key: 'model', value: String.fromCharCode(...d) });
+          else if (f.cmd === 2) ev.push({ type: 'info', key: 'firmware', value: String.fromCharCode(...d) });
+          return ev;
+        }
+        if (f.func !== 3) return ev;
+        if (f.cmd === 254) {
+          const kind = d[0] === 3 ? 'hardware error' : 'error';
+          ev.push({ type: 'error', code: d[1] ?? null, message: d[0] === 2 ? `R2 ${R2.errors[d[1]] || 'error ' + d[1]}` : `R2 ${kind} ${d[1] ?? ''}`.trim() });
+          return ev;
+        }
+        if (f.cmd === 255) { ev.push({ type: 'error', code: null, message: 'R2 reported an unknown error' }); return ev; }
+        const mode = f.cmd === 0 ? 'single' : f.cmd === 1 ? 'average' : 'calibration';
+        const pkg = d[0];
+        if (pkg === 0) {
+          const st = d[1];
+          if (st === 11 || st === 4 || st === 12) { finished = false; avg = null; readings = 0; ev.push({ type: 'started', mode }); }
+          if (st === 6 && !finished) { finished = true; ev.push({ type: 'done', mode, average: avg }); }
+        } else if (pkg === 1 && d.length >= 6) {
+          unit = d[5];
+          temps = { prismTempC: toC(i16(d[1], d[2]) / 10), sampleTempC: toC(i16(d[3], d[4]) / 10), unit: unit === 1 ? 'F' : 'C' };
+        } else if (pkg === 2 && d.length >= 7) {
+          const r = { tdsPercent: i16(d[1], d[2]) / 100, refractiveIndex: u32(d[3], d[4], d[5], d[6]) / 100000,
+            prismTempC: temps ? temps.prismTempC : null, sampleTempC: temps ? temps.sampleTempC : null };
+          if (mode === 'calibration') { ev.push({ type: 'calibrated', ok: Math.abs(r.tdsPercent) < 1e-9, ...r }); return ev; }
+          readings++;
+          ev.push({ type: 'reading', mode, ...r });
+          if (mode === 'single') { finished = true; ev.push({ type: 'done', mode, average: null }); }
+        } else if (pkg === 3 && d.length >= 7) {
+          const ri = u32(d[3], d[4], d[5], d[6]) / 100000;
+          avg = { tdsPercent: i16(d[1], d[2]) / 100, refractiveIndex: ri > 1 && ri < 2 ? ri : null };
+        } else if (pkg === 4 && d.length >= 7) {
+          const count = d[5], total = d[6];
+          if (avg) Object.assign(avg, { prismTempC: toC(i16(d[1], d[2]) / 10), sampleTempC: toC(i16(d[3], d[4]) / 10), count, total });
+          ev.push({ type: 'progress', count, total });
+          if (count >= total && total > 0 && !finished) { finished = true; ev.push({ type: 'done', mode, average: avg }); }
+        }
+        return ev;
+      }
+    };
+  }
+
+  /** Summary of one or more readings of the same sample, with plain-language flags. */
+  function refractometerSummary(values, { sampleTempC = null } = {}) {
+    const v = (values || []).filter(isNum);
+    if (!v.length) return { ok: false, n: 0, flags: ['No reading'] };
+    const n = v.length, mean = sum(v) / n;
+    const sd = n > 1 ? Math.sqrt(sum(v.map((x) => (x - mean) ** 2)) / (n - 1)) : null;
+    const flags = [];
+    if (v.some((x) => x < 0)) flags.push('A reading is below zero. Zero the R2 with distilled water, then re-read.');
+    if (v.some((x) => x > R2.rangePercent[1])) flags.push('A reading is above the R2’s 30 % range.');
+    if (isNum(sd) && sd > R2.precisionPercent + 1e-9) flags.push(`The readings spread more (SD ${sd.toFixed(3)} %) than the R2’s stated ±${R2.precisionPercent} % precision. Re-sample: stir, wipe the prism, let the sample settle to room temperature.`);
+    if (isNum(sampleTempC) && (sampleTempC < R2.sampleTempC[0] || sampleTempC > R2.sampleTempC[1])) {
+      flags.push(`The sample was ${sampleTempC.toFixed(1)} °C. The R2 expects ${R2.sampleTempC[0]}–${R2.sampleTempC[1]} °C; let a hot sample cool in a covered container first.`);
+    }
+    // Stated accuracy is systematic (same for every reading); the spread of repeats adds a random part.
+    const uncertaintyPercent = Math.sqrt(R2.accuracyPercent ** 2 + (isNum(sd) ? (sd / Math.sqrt(n)) ** 2 : 0));
+    return { ok: true, n, mean, sd, min: Math.min(...v), max: Math.max(...v), flags, uncertaintyPercent };
+  }
+
+  /**
+   * A stored concentration from refractometer readings. value = mean of the readings (decimal).
+   * Optional details are omitted rather than written as null so both editions round-trip losslessly.
+   */
+  function refractometerRecord({ values, mode = 'single', origin = 'manual', sampleTempC, prismTempC, refractiveIndex, sampleGrams, serial, model, firmware, zeroedAt }, at) {
+    const sm = refractometerSummary(values, { sampleTempC });
+    if (!sm.ok) throw new Error('No reading');
+    const reading = { device: R2.device, origin, mode, tdsPercent: values.filter(isNum).slice() };
+    const opt = { sampleTempC, prismTempC, refractiveIndex, sampleGrams, zeroedAt };
+    for (const [k, x] of Object.entries(opt)) if (isNum(x)) reading[k] = x;
+    for (const [k, x] of Object.entries({ serial, model, firmware })) if (typeof x === 'string' && x) reading[k] = x;
+    return { value: sm.mean / 100, provenance: PROV.MEASURED_TDS, instrument: R2.device, recordedAt: at, reading };
+  }
+
+  /** Extraction uncertainty implied by a TDS uncertainty: EY = TDS × cup mass ÷ dose. */
+  const extractionUncertainty = (tdsUncertaintyPercent, cupMassGrams, doseGrams) =>
+    (isNum(tdsUncertaintyPercent) && cupMassGrams > 0 && doseGrams > 0 ? tdsUncertaintyPercent * cupMassGrams / doseGrams : null);
+
+  /**
+   * Cup reading vs the cup its measured fractions predict (mass balance: cup TDS = Σ mᵢcᵢ ÷ M).
+   * Both use the same instrument, so agreement within √2 × accuracy is all a refractometer can show.
+   */
+  function refractometerCheck(evaluation) {
+    const mc = evaluation && evaluation.measuredCup;
+    if (!mc || !isNum(mc.residualPercentPoints)) return null;
+    const tol = Math.SQRT2 * R2.accuracyPercent;
+    const r = mc.residualPercentPoints;
+    const within = Math.abs(r) <= tol + 1e-9;
+    return { predictedTdsPercent: mc.predictedTdsPercent, measuredTdsPercent: mc.cupTdsPercent, residualPercentPoints: r, tolerancePercentPoints: tol, within,
+      message: within
+        ? `The cup reading agrees with its fractions within what the R2 can resolve (±${tol.toFixed(2)} %).`
+        : r > 0
+          ? `The cup reads ${r.toFixed(2)} % higher than its fractions predict. Usual causes: the cup sample evaporated while it cooled, or a fraction was sampled before it was swirled.`
+          : `The cup reads ${(-r).toFixed(2)} % lower than its fractions predict. Usual causes: a fraction sample evaporated while it cooled, or the cup wasn't stirred before sampling.` };
   }
 
   // ------------------------------------------------ experiment planning
@@ -1160,9 +1373,20 @@
     ['bypass_g', 'Bypass water in cup 1 (g)'], ['cup_model_mass_g', 'Cup 1 mass from logged streams (g)'],
     ['cup_measured_mass_g', 'Cup 1 weighed mass (g)'], ['cup_mass_status', 'Final mass reconciliation status'],
     ['cup_tds_percent', 'Cup 1 TDS (%) — blank unless measured or scenario'], ['served_yield_percent', 'Delivered solids ÷ dose (%)'],
-    ['strength_provenance', 'derived (from measured) / scenario / blank'], ['liking_best', 'Highest overall liking (1–9) recorded for cup 1']
+    ['strength_provenance', 'derived (from measured) / scenario / blank'], ['liking_best', 'Highest overall liking (1–9) recorded for cup 1'],
+    ['fraction_tds_instrument', 'Instrument for the fraction TDS'], ['fraction_tds_readings', 'Number of readings averaged for the fraction TDS'],
+    ['fraction_tds_sd', 'Standard deviation of those readings (% TDS)'], ['fraction_sample_temp_c', 'Sample temperature reported or entered (°C)'],
+    ['cup_measured_tds_percent', 'Cup 1 TDS read directly from the cup (%)'], ['cup_tds_instrument', 'Instrument for the cup reading'],
+    ['cup_tds_readings', 'Number of readings averaged for the cup'], ['cup_tds_sd', 'Standard deviation of the cup readings (% TDS)'], ['cup_vs_fractions_pp', 'Cup reading minus the TDS its measured fractions predict (percentage points)']
   ];
 
+  function readingCells(c, withTemp) {
+    const r = c && c.reading;
+    const sm = r ? refractometerSummary(r.tdsPercent) : null;
+    const cells = [c ? c.instrument || '' : '', r ? r.tdsPercent.length : '', sm && isNum(sm.sd) ? sm.sd : ''];
+    if (withTemp) cells.push(r && isNum(r.sampleTempC) ? r.sampleTempC : '');
+    return cells;
+  }
   function sessionsToCSV(sessions) {
     const header = CSV_COLUMNS.map((c) => c[0]).join(',');
     const lines = [header];
@@ -1187,7 +1411,11 @@
           fTds, f.concentration && f.concentration.provenance === PROV.MEASURED_TDS ? 'measured_tds' : (fTds !== null ? 'scenario' : 'missing'),
           ev ? ev.masses.bypassGrams : '', ev ? ev.masses.modelMass : '', ev ? ev.masses.measuredFinalMass : '', ev ? ev.masses.finalMassStatus : '',
           ev && ev.strength ? ev.strength.cupTdsPercent : '', ev && ev.strength ? ev.strength.servedYieldPercent : '',
-          ev && ev.strength ? ev.strength.provenance : '', liking.length ? Math.max(...liking) : ''
+          ev && ev.strength ? ev.strength.provenance : '', liking.length ? Math.max(...liking) : '',
+          ...readingCells(f.concentration && f.concentration.provenance === PROV.MEASURED_TDS ? f.concentration : null, true),
+          cup && cup.measuredCupTds ? cup.measuredCupTds.value * 100 : '',
+          ...readingCells(cup ? cup.measuredCupTds : null, false),
+          ev && ev.measuredCup && isNum(ev.measuredCup.residualPercentPoints) ? ev.measuredCup.residualPercentPoints : ''
         ];
         lines.push(row.map(csvCell).join(','));
       }
@@ -1270,9 +1498,10 @@
     evaluateCup, cupInputFromSession, evaluateSessionCup, massBalance, stageTiming, mixTemperature,
     chartPoint, bypassPath, earlyReturnPath, sensitivityGrid, checkReservations, planEqualMassCups,
     MODEL, modelInputFromSession, simulateStages, modelGrid, modelCupEstimate,
-    SENSORY, sensoryIndex, expectedTaste, expectedTasteForEstimate, compareTasting, compareWithPrevious,
+    SENSORY, sensoryIndex, expectedTaste, expectedTasteForEstimate, expectedTasteForSession, compareTasting, compareWithPrevious,
     mulberry32, shuffle, blindCodes, binomialTailAtLeast, preferenceSummary, triangleSummary,
     canonicalJSON, sha256Hex, buildExport, validateImport, planMerge, migrateSession,
-    sessionsToCSV, csvDictionary
+    sessionsToCSV, csvDictionary,
+    R2, R2_COMMANDS, r2Frame, r2Parser, r2Session, refractometerSummary, refractometerRecord, extractionUncertainty, refractometerCheck
   };
 });

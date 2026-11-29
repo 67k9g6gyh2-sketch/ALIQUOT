@@ -30,7 +30,7 @@ struct ImportPreview {
 
 @MainActor
 final class AppModel: ObservableObject {
-    static let appVersion = "1.3.0"
+    static let appVersion = "1.4.0"
     enum Tab: Hashable { case brew, mix, taste, journal }
 
     @Published var sessions: [Session] = []
@@ -409,17 +409,31 @@ final class AppModel: ObservableObject {
     }
 
     // MARK: explore
-    func setFractionTDS(sessionId: String, fractionId: String, percent: Double?, instrument: String) {
+    /// Typed refractometer readings (one or several). Several readings, or an R2 named as the instrument,
+    /// keep the individual values as a RefractometerReading; the stored value is their mean.
+    func readingRecord(_ values: [Double], instrument: String) -> (value: Double, reading: RefractometerReading?) {
+        let mean = values.reduce(0, +) / Double(values.count)
+        let isR2 = instrument.localizedCaseInsensitiveContains("R2")
+        guard values.count > 1 || isR2 else { return (mean / 100, nil) }
+        return (mean / 100, RefractometerReading(device: isR2 ? "DiFluid R2 Extract" : (instrument.isEmpty ? "Refractometer" : instrument),
+                                                 origin: "manual", mode: "single", tdsPercent: values))
+    }
+
+    func setFractionTDS(sessionId: String, fractionId: String, readings: [Double], instrument: String) {
         mutate(sessionId) { s in
             guard let i = s.fractions.firstIndex(where: { $0.id == fractionId }) else { return }
-            s.fractions[i].concentration = percent.map { Concentration(value: $0 / 100, provenance: Prov.measuredTDS, instrument: instrument, recordedAt: nowMs()) } ?? .missing
+            if readings.isEmpty { s.fractions[i].concentration = .missing; return }
+            let r = self.readingRecord(readings, instrument: instrument)
+            s.fractions[i].concentration = Concentration(value: r.value, provenance: Prov.measuredTDS, instrument: r.reading?.device ?? instrument, recordedAt: nowMs(), reading: r.reading)
         }
     }
 
-    func setCupTDS(sessionId: String, cupId cid: String, percent: Double?, instrument: String) {
+    func setCupTDS(sessionId: String, cupId cid: String, readings: [Double], instrument: String) {
         mutate(sessionId) { s in
             guard let k = s.cups.firstIndex(where: { $0.id == cid }) else { return }
-            s.cups[k].measuredCupTds = percent.map { MeasuredTDS(value: $0 / 100, provenance: Prov.measuredTDS, instrument: instrument, recordedAt: nowMs()) }
+            if readings.isEmpty { s.cups[k].measuredCupTds = nil; return }
+            let r = self.readingRecord(readings, instrument: instrument)
+            s.cups[k].measuredCupTds = MeasuredTDS(value: r.value, provenance: Prov.measuredTDS, instrument: r.reading?.device ?? instrument, recordedAt: nowMs(), reading: r.reading)
         }
     }
 
@@ -552,6 +566,12 @@ final class AppModel: ObservableObject {
 func fmt1(_ x: Double?) -> String { x.map { String(format: "%.1f", $0) } ?? "—" }
 func fmt2(_ x: Double?) -> String { x.map { String(format: "%.2f", $0) } ?? "—" }
 func fmtPct(_ x: Double) -> String { x == x.rounded() ? String(Int(x)) : String(format: "%.1f", x) }
+/// "1.42 1.43 1.41" → [1.42, 1.43, 1.41]; a decimal comma is accepted for a single value ("1,42").
+func parseReadings(_ text: String) -> [Double] {
+    let parts = text.split(whereSeparator: { $0 == " " || $0 == ";" || $0 == "\n" }).map(String.init)
+    if parts.count == 1, let v = parseNumber(parts[0]) { return [v] }
+    return parts.flatMap { $0.split(separator: ",").map(String.init) }.compactMap { parseNumber($0) }
+}
 func parseNumber(_ text: String) -> Double? {
     let t = text.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")
     guard !t.isEmpty, let v = Double(t), v.isFinite else { return nil }

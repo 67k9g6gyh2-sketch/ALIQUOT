@@ -131,3 +131,41 @@ console.log('extra fixtures written');
   }, null, 2) + '\n');
   console.log('model fixture written');
 }
+
+// ---- DiFluid R2 readings: a web export carrying refractometer details (Swift lossless decode + CSV parity)
+(async () => {
+  const sample = JSON.parse(fs.readFileSync(path.join(out, 'web-export-sample.json'), 'utf8'));
+  const s = JSON.parse(JSON.stringify(sample.payload.sessions[0]));
+  s.id = 'r2-fixture';
+  const t0 = s.createdAt + 600000;
+  const fr = { E: [2.84, 2.86, 2.85], M: [1.31, 1.30], L: [0.62] };
+  for (const f of s.fractions) {
+    f.concentration = C.refractometerRecord({ values: fr[f.id], mode: f.id === 'E' ? 'average' : 'single', origin: f.id === 'M' ? 'bluetooth' : 'manual',
+      sampleTempC: f.id === 'L' ? 45.5 : 24.6, prismTempC: f.id === 'M' ? 24.9 : undefined, refractiveIndex: f.id === 'M' ? 1.33622 : undefined,
+      sampleGrams: f.id === 'E' ? 0.8 : undefined, serial: f.id === 'M' ? '68B6B32417B0000' : undefined, firmware: f.id === 'M' ? 'T003' : undefined, model: f.id === 'M' ? 'DFT-R102' : undefined }, t0);
+    // Only E has grams to spare after the cup (M and L went in whole), so only E logs its sample.
+    if (f.id === 'E') f.transactions.push({ id: 'r2-E', type: 'sample', grams: 0.8, at: t0, note: 'R2 sample' });
+  }
+  s.cups[0].measuredCupTds = C.refractometerRecord({ values: [1.25, 1.27, 1.26], mode: 'single', origin: 'manual', sampleTempC: 23.8, zeroedAt: t0 - 60000 }, t0 + 900000);
+  const exp = await C.buildExport({ sessions: [s] }, 'web', 'fixture');
+  exp.exportedAt = '2026-11-29T00:00:00.000Z';
+  const cupIn = C.cupInputFromSession(s, s.cups[0].id);
+  const ev = C.evaluateCup(cupIn);
+  const csv = C.sessionsToCSV([s]).split('\r\n').filter(Boolean);
+  fs.writeFileSync(path.join(out, 'web-export-r2.json'), JSON.stringify({
+    description: 'Web-edition export with DiFluid R2 readings on every fraction and the cup (synthetic values). Swift must decode and re-encode it losslessly and reproduce the refractometer CSV columns.',
+    export: exp,
+    expected: {
+      fractionMeans: Object.fromEntries(s.fractions.map((f) => [f.id, f.concentration.value])),
+      cupMeasuredPercent: ev.measuredCup.cupTdsPercent, predictedPercent: ev.measuredCup.predictedTdsPercent, residual: ev.measuredCup.residualPercentPoints,
+      check: C.refractometerCheck(ev),
+      csvHeader: csv[0], csvTail: csv.slice(1).map((l) => l.split(',').slice(-10).join(',')),
+      taste: (() => {
+        const cupOnly = JSON.parse(JSON.stringify(s)); cupOnly.fractions.forEach((f) => { f.concentration = { value: null, provenance: 'missing' }; });
+        const pack = (x) => { const e = C.expectedTasteForSession(x, x.cups[0].id); return { source: e.source, headline: e.headline, agreement: e.agreement, words: e.items.map((i) => i.word), agree: e.items.map((i) => i.agree), design: e.design }; };
+        return { measured: pack(s), cupOnly: pack(cupOnly) };
+      })()
+    }
+  }, null, 2) + '\n');
+  console.log('R2 fixture written');
+})();

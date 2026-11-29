@@ -14,7 +14,7 @@ struct ExpectedTasteView: View {
     private let arrows: [Int: String] = [2: "▲▲", 1: "▲", 0: "＝", -1: "▼", -2: "▼▼"]
 
     var body: some View {
-        if let ex = ExpectedTaste.forEstimate(estimate, cupInput: input) {
+        if let ex = (cupId.flatMap { ExpectedTaste.forSession(session, cupId: $0)?.result }) ?? ExpectedTaste.forEstimate(estimate, cupInput: input) {
             let mine = session.tastings.filter { $0.cupId != nil && $0.cupId == cupId && $0.fractionId == nil }.sorted { $0.at < $1.at }
             let latest = mine.last
             DisclosureGroup(isExpanded: Binding(get: { expanded ?? (latest != nil) }, set: { expanded = $0 })) {
@@ -34,7 +34,7 @@ struct ExpectedTasteView: View {
                 Text("Taste first, then reveal: knowing a prediction changes what you notice (expectation bias).").font(.caption).foregroundStyle(Theme.muted)
             }
             Text(ex.headline).font(.subheadline.weight(.semibold))
-            if let a = ex.agreement { Text(a + " A refractometer reading would settle the strength and sharpen every line.").font(.caption).foregroundStyle(Theme.muted) }
+            if let a = ex.agreement { Text(a + (ex.headline.hasPrefix("Central estimate") ? " A refractometer reading would settle the strength and sharpen every line." : "")).font(.caption).foregroundStyle(Theme.muted) }
             ForEach(ex.items) { i in
                 HStack(alignment: .firstTextBaseline) {
                     Text(i.label).font(.subheadline)
@@ -83,8 +83,8 @@ struct ExpectedTasteView: View {
         let earlier = model.sessions.filter { $0.id != session.id && $0.createdAt < session.createdAt && $0.recipe.id == session.recipe.id }
             .sorted { $0.createdAt > $1.createdAt }
         for s in earlier {
-            guard let cup = s.cups.first(where: { $0.blendedAt != nil }), let inp = cupInput(from: s, cupId: cup.id) else { continue }
-            if let p = ExpectedTaste.forEstimate(ExtractionModel.estimate(session: s, cupInput: inp), cupInput: inp) { return ExpectedTaste.compare(ex, previous: p) }
+            guard let cup = s.cups.first(where: { $0.blendedAt != nil }) else { continue }
+            if let p = ExpectedTaste.forSession(s, cupId: cup.id)?.result { return ExpectedTaste.compare(ex, previous: p) }
         }
         return nil
     }

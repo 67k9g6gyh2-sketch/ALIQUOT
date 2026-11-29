@@ -134,7 +134,12 @@ public enum Journal {
         ("bypass_g", "Bypass water in cup 1 (g)"), ("cup_model_mass_g", "Cup 1 mass from logged streams (g)"),
         ("cup_measured_mass_g", "Cup 1 weighed mass (g)"), ("cup_mass_status", "Final mass reconciliation status"),
         ("cup_tds_percent", "Cup 1 TDS (%) — blank unless measured or scenario"), ("served_yield_percent", "Delivered solids ÷ dose (%)"),
-        ("strength_provenance", "derived (from measured) / scenario / blank"), ("liking_best", "Highest overall liking (1–9) recorded for cup 1")
+        ("strength_provenance", "derived (from measured) / scenario / blank"), ("liking_best", "Highest overall liking (1–9) recorded for cup 1"),
+        ("fraction_tds_instrument", "Instrument for the fraction TDS"), ("fraction_tds_readings", "Number of readings averaged for the fraction TDS"),
+        ("fraction_tds_sd", "Standard deviation of those readings (% TDS)"), ("fraction_sample_temp_c", "Sample temperature reported or entered (°C)"),
+        ("cup_measured_tds_percent", "Cup 1 TDS read directly from the cup (%)"), ("cup_tds_instrument", "Instrument for the cup reading"),
+        ("cup_tds_readings", "Number of readings averaged for the cup"), ("cup_tds_sd", "Standard deviation of the cup readings (% TDS)"),
+        ("cup_vs_fractions_pp", "Cup reading minus the TDS its measured fractions predict (percentage points)")
     ]
 
     static func cell(_ v: Any?) -> String {
@@ -173,7 +178,15 @@ public enum Journal {
                     ev?.masses.bypassGrams, ev?.masses.modelMass, ev?.masses.measuredFinalMass, ev?.masses.finalMassStatus,
                     ev?.strength?.cupTdsPercent, ev?.strength?.servedYieldPercent, ev?.strength?.provenance, likings.max()
                 ]
-                lines.append(row.map { cell($0) }.joined(separator: ","))
+                let fc: Concentration? = f.concentration.provenance == Prov.measuredTDS ? f.concentration : nil
+                let fr = fc?.reading
+                let cr = cup?.measuredCupTds?.reading
+                let more: [Any?] = [
+                    fc.map { $0.instrument ?? "" } ?? "", fr.map { $0.tdsPercent.count }, fr?.sd, fr?.sampleTempC,
+                    cup?.measuredCupTds.map { $0.value * 100 }, cup?.measuredCupTds.map { $0.instrument ?? "" } ?? "", cr.map { $0.tdsPercent.count }, cr?.sd,
+                    ev?.measuredCup?.residualPercentPoints
+                ]
+                lines.append((row + more).map { cell($0) }.joined(separator: ","))
             }
         }
         return lines.joined(separator: "\r\n") + "\r\n"

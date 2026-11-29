@@ -79,13 +79,16 @@ public enum ExpectedTaste {
         public let design: String?
     }
 
-    public struct Reserved { public let fractionId: String; public let share: Double; public let concentration: Double? }
+    public struct Reserved { public let fractionId: String; public let share: Double; public let concentration: Double?; public var measured = false }
 
     static func fixed(_ v: Double, _ d: Int) -> String { String(format: "%.\(d)f", v) }
     static func join(_ l: [String]) -> String { l.count <= 1 ? l.joined() : l.dropLast().joined(separator: ", ") + " and " + l.last! }
     static func sign(_ v: Int) -> Int { v > 0 ? 1 : v < 0 ? -1 : 0 }
 
-    public static func evaluate(tds: Double, pe: Double, runs: [(tds: Double, pe: Double)] = [], reserved: Reserved? = nil) -> Result? {
+    static func countPhrase(_ lo: Int, _ hi: Int, _ n: Int) -> String { lo != hi ? "\(lo)–\(hi) of \(n)" : lo == n ? "All \(n)" : "\(lo) of \(n)" }
+
+    public static func evaluate(tds: Double, pe: Double, runs: [(tds: Double, pe: Double)] = [], reserved: Reserved? = nil,
+                                lead: String = "Central estimate", runsNoun: String = "plausible model variants") -> Result? {
         guard tds.isFinite, pe.isFinite else { return nil }
         let runs = runs.filter { $0.tds.isFinite && $0.pe.isFinite }
         var flags: [String] = []
@@ -111,37 +114,73 @@ public enum ExpectedTaste {
             guard !g.isEmpty else { return nil }
             return w == "about typical" ? "\(join(g.map { $0.short })) about typical" : "\(w) \(join(g.map { $0.short }))"
         }
-        let headline = "Central estimate, compared with a classic 1.25 % / 20 % drip cup: \(phrases.joined(separator: "; "))."
+        let headline = "\(lead), compared with a classic 1.25 % / 20 % drip cup: \(phrases.joined(separator: "; "))."
         let firm = items.filter { $0.dir != 0 }
         var agreement: String? = nil
         if !runs.isEmpty, !firm.isEmpty {
             let a = firm.compactMap { $0.agree }
-            agreement = "\(a.min()!)–\(a.max()!) of \(runs.count) plausible model variants agree with the \(firm.count > 1 ? "more/less calls" : "call")."
+            agreement = "\(countPhrase(a.min()!, a.max()!, runs.count)) \(runsNoun) agree with the \(firm.count > 1 ? "more/less calls" : "call")."
         }
         var design: String? = nil
         if let r = reserved, r.share > 0.02 {
-            let conc = r.concentration.map { " (model ≈ \(fixed(100 * $0, 1)) % TDS, your most concentrated fraction)" } ?? ""
+            let conc = r.concentration.map { " (\(r.measured ? "measured" : "model ≈") \(fixed(100 * $0, r.measured ? 2 : 1)) % TDS, your most concentrated fraction)" } ?? ""
             design = "You held back \(Int((r.share * 100).rounded())) % of \(r.fractionId)\(conc). In time-fractionated drip brews the first fractions were the most sour, bitter and smoky, later ones sweeter, fruitier and more floral (Batali 2020) — so holding early liquid back should, if anything, push this cup further toward sweet and tea/floral and away from sour and bitter than its strength alone suggests. Direction only: drip fractions are not V4.2 stages."
         }
         return Result(tds: tds, pe: pe, items: items, headline: headline, agreement: agreement, flags: flags, design: design)
     }
 
-    /// From a model estimate: central cup TDS × whole-brew (recovered) extraction, all runs, and the most concentrated reserved fraction.
-    public static func forEstimate(_ est: ExtractionModel.Estimate, cupInput: CupInput) -> Result? {
-        guard est.ok, let c = est.central else { return nil }
+    /// The reserved fraction that matters most: held back by more than 2 % and the most concentrated.
+    static func reservedShare(_ cupInput: CupInput, _ concOf: (FractionInput) -> Double?) -> Reserved? {
         var reserved: Reserved? = nil
         for f in cupInput.fractions {
             guard let col = f.collected, col > 0 else { continue }
             let avail = max(0, col - f.sampled - f.lost - f.allocatedElsewhere)
             let sel = cupInput.selected[f.id] ?? 0
             let share = avail > 0 ? (avail - sel) / avail : 0
-            let conc = c.concentrations[f.id]
+            let conc = concOf(f)
             if share > 0.02, reserved == nil || (conc != nil && conc! > (reserved!.concentration ?? 0)) {
                 reserved = Reserved(fractionId: f.id, share: share, concentration: conc)
             }
         }
+        return reserved
+    }
+
+    /// From a model estimate: central cup TDS × whole-brew (recovered) extraction, all runs, and the most concentrated reserved fraction.
+    public static func forEstimate(_ est: ExtractionModel.Estimate, cupInput: CupInput) -> Result? {
+        guard est.ok, let c = est.central else { return nil }
         return evaluate(tds: c.cupTdsPercent, pe: c.recoveredYieldPercent,
-                        runs: est.allRuns.map { ($0.cupTdsPercent, $0.recoveredYieldPercent) }, reserved: reserved)
+                        runs: est.allRuns.map { ($0.cupTdsPercent, $0.recoveredYieldPercent) },
+                        reserved: reservedShare(cupInput) { c.concentrations[$0.id] })
+    }
+
+    /// Readings first: every fraction measured → readings (agreement over the ±0.03 % accuracy corners);
+    /// only the cup → its TDS with extraction scaled from the model; nothing → the model. Mirrors core.js.
+    public static func forSession(_ s: Session, cupId: String) -> (result: Result, source: String)? {
+        guard let input = cupInput(from: s, cupId: cupId) else { return nil }
+        let est = ExtractionModel.estimate(session: s, cupInput: input)
+        let ev = evaluateCup(input)
+        let acc = 0.03
+        if ev.mode == .measured, let st = ev.strength, let d = input.doseGrams, d > 0 {
+            let tds = ev.measuredCup?.cupTdsPercent ?? st.cupTdsPercent
+            let pe = st.recoveredYieldPercent
+            let collected = input.fractions.compactMap { $0.collected }.reduce(0, +)
+            let dPe = acc * collected / d
+            let runs = [(-1.0, -1.0), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)].map { (tds: tds + $0.0 * acc, pe: pe + $0.1 * dPe) }
+            var res = reservedShare(input) { $0.concentration }
+            res?.measured = true
+            guard let r = evaluate(tds: tds, pe: pe, runs: runs, reserved: res,
+                                   lead: "From your refractometer readings", runsNoun: "corners of the ±0.03 % reading accuracy") else { return nil }
+            return (r, "measured")
+        }
+        if let mc = ev.measuredCup, est.ok, let c = est.central {
+            let tds = mc.cupTdsPercent
+            let pe = c.recoveredYieldPercent * tds / c.cupTdsPercent
+            let runs = est.allRuns.map { (tds: tds, pe: $0.recoveredYieldPercent * tds / $0.cupTdsPercent) }
+            guard let r = evaluate(tds: tds, pe: pe, runs: runs, reserved: reservedShare(input) { c.concentrations[$0.id] },
+                                   lead: "From your cup reading", runsNoun: "model splits of that measured strength") else { return nil }
+            return (r, "measured-cup")
+        }
+        return forEstimate(est, cupInput: input).map { ($0, "model") }
     }
 
     public struct Change { public let id: String, label: String, short: String; public let delta: Double; public let word: String }

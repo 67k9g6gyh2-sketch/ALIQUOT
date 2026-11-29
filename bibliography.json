@@ -290,7 +290,7 @@
       "rereadThisBuild": false,
       "supports": "Safari (and so the iPhone web edition) cannot use Web Bluetooth.",
       "notEstablished": "—",
-      "usedFor": "Web edition shows Scale: Manual only."
+      "usedFor": "Web edition shows Scale: Manual only; R2 Bluetooth is offered only where navigator.bluetooth exists (v1.4)."
     },
     {
       "id": "PLAT-TestFlight",
@@ -314,6 +314,78 @@
       "supports": "Setting 4.2 = 42 clicks ≈ 0.92 mm of burr travel from zero.",
       "notEstablished": "Median particle size. Burr travel is not x50; the model therefore spans grind effects in its rate range instead of converting clicks.",
       "usedFor": "Context for choosing the model's rate range only."
+    },
+    {
+      "id": "DIFLUID-SDK",
+      "short": "DiFluid — SDK demo and R2 Extract transmission protocol v1.0.0 (MIT)",
+      "doi": "https://github.com/DiFluid/difluid-sdk-demo",
+      "access": "full-text",
+      "dossierStatus": "not in dossier",
+      "rereadThisBuild": true,
+      "accessedOn": "2026-11-29",
+      "supports": "Frame format DF DF func cmd len data… checksum (low byte of the sum); advertised service 0x00FF; cleartext channel 0xAA01 and encrypted 0xFF01, both on by default; R2 firmware ≥ 2.1.2; single test, average test and calibration commands; result packages with concentration ×100, refractive index ×100000, prism and sample-tank temperature ×10 and a °C/°F unit byte; error codes (no liquid, beyond range…). Worked example frames used as test vectors.",
+      "notEstablished": "Behaviour on firmware older than 2.1.2; whether tests started with the R2's own button are pushed to a connected app; anything about a specific R2 unit. Not yet run against real hardware.",
+      "usedFor": "R2 frame encoder/parser, test-result decoding, Web Bluetooth client (v1.4)."
+    },
+    {
+      "id": "R2-SPEC",
+      "short": "DiFluid R2 Extract specifications (retailer sheets, consistent across sellers)",
+      "doi": "https://eightouncecoffee.ca/products/difluid-r2-extract-refractometer",
+      "access": "full-text",
+      "dossierStatus": "not in dossier",
+      "rereadThisBuild": true,
+      "accessedOn": "2026-11-29",
+      "supports": "Range 0–30 % TDS; accuracy ±0.03 % TDS; precision ±0.02 %; resolution 0.01 %; operating temperature 5–40 °C; three test modes (single, multiple/average, after temperature stabilisation).",
+      "notEstablished": "Independent verification of the accuracy figure for any one unit.",
+      "usedFor": "Reading uncertainty (±0.03 %), spread flag (±0.02 %), range checks (v1.4)."
+    },
+    {
+      "id": "DCN-RS-2026",
+      "short": "Daily Coffee News (26 Oct 2026) — DiFluid RS Extract expands the temperature range",
+      "doi": "https://dailycoffeenews.com/2026/10/26/difluid-rs-extract-expands-the-temperature-range-for-coffee-tds/",
+      "access": "full-text",
+      "dossierStatus": "not in dossier",
+      "rereadThisBuild": true,
+      "accessedOn": "2026-11-29",
+      "supports": "The R2 Extract requires samples within 20–40 °C.",
+      "notEstablished": "Size of the error outside that range.",
+      "usedFor": "Sample-temperature flag (v1.4)."
+    },
+    {
+      "id": "VST-PRECISION",
+      "short": "VST — LAB Coffee III precision notes (sample handling)",
+      "doi": "https://cdn.shopify.com/s/files/1/0092/7622/files/VST_LAB_Coffee_PRECISION_Notes.pdf",
+      "access": "full-text",
+      "dossierStatus": "not in dossier",
+      "rereadThisBuild": true,
+      "accessedOn": "2026-11-29",
+      "supports": "Stir to remove stratification, take a small sample (≈0.5 ml), let it equilibrate to ambient temperature before measuring; clarified samples are needed to reach specified accuracy.",
+      "notEstablished": "R2-specific drop counts or timings.",
+      "usedFor": "'How to get a good reading' steps (v1.4)."
+    },
+    {
+      "id": "BH-REFRACTOMETER",
+      "short": "Barista Hustle — How to use a coffee refractometer",
+      "doi": "https://www.baristahustle.com/?p=970",
+      "access": "partial",
+      "dossierStatus": "not in dossier",
+      "rereadThisBuild": true,
+      "accessedOn": "2026-11-29",
+      "supports": "Test samples cooled to room temperature while avoiding evaporation; draw the sample into a syringe immediately after stirring.",
+      "notEstablished": "Quantified evaporation bias.",
+      "usedFor": "Covered-cup/syringe advice and the cup-vs-fractions explanations (v1.4)."
+    },
+    {
+      "id": "PLAT-Bluefy",
+      "short": "Bluefy – Web BLE Browser (App Store listing)",
+      "doi": "https://apps.apple.com/app/id1492822055",
+      "access": "metadata",
+      "dossierStatus": "not in dossier",
+      "rereadThisBuild": true,
+      "accessedOn": "2026-11-29",
+      "supports": "An iOS browser that implements the Web Bluetooth API for web apps served over HTTPS.",
+      "notEstablished": "That it works with the R2 or with this app; its storage is separate from Safari's Home Screen app.",
+      "usedFor": "Suggested route for direct R2 readings on iPhone (v1.4)."
     }
   ]
 }

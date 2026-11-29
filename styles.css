@@ -339,6 +339,27 @@ ul.tendencies .conf { grid-column: 2; justify-self: end; }
 .conf-uncertain { color: var(--pencil); border-style: dotted; }
 table.taste-exp td, table.taste-exp th { text-align: left; vertical-align: top; }
 
+/* ---- refractometer */
+.r2row { display: flex; gap: 8px; flex-wrap: wrap; }
+.r2chip { display: inline-flex; align-items: center; gap: 6px; min-height: 48px; padding: 6px 14px 6px 12px; border-radius: 14px;
+  border: 1.5px dashed var(--edge); background: transparent; font-size: .9375rem; font-variant-numeric: tabular-nums; }
+.r2chip b { font-family: var(--serif); }
+.r2chip.done { border-style: solid; border-color: var(--ink); }
+.r2chip .sw { margin-right: 0; }
+.r2vals { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 6px; }
+.r2vals .chip { font-variant-numeric: tabular-nums; }
+.r2sum { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin: 12px 0 4px; padding: 10px 12px; border-radius: 12px; background: var(--paper); }
+.r2sum .val { font-family: var(--serif); font-weight: 500; font-size: 1.75rem; font-variant-numeric: tabular-nums; }
+.measured-line { margin: 12px 0 8px; }
+.measured-line p { margin: 4px 0; }
+.linkish { border: 0; background: none; padding: 0; color: var(--ink); font: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; min-height: 32px; }
+pre.log { font-size: .75rem; white-space: pre-wrap; word-break: break-all; max-height: 220px; overflow: auto; background: var(--paper); padding: 8px; border-radius: 8px; }
+ol.howto { padding-left: 1.3em; margin: 4px 0 8px; }
+ol.howto li { margin: 5px 0; }
+.kv dd.txt { font-variant-numeric: tabular-nums; }
+svg.chart .errbar { stroke: var(--ink); stroke-width: 7; stroke-linecap: round; opacity: .22; }
+.k-meas { width: 10px; height: 10px; border-radius: 50%; background: var(--ink); }
+
 /* ---- transient */
 .toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(90px + env(safe-area-inset-bottom)); z-index: 30;
   background: var(--ink); color: var(--on-ink); padding: 11px 18px; border-radius: 14px; font-size: .9375rem; max-width: 90vw;
