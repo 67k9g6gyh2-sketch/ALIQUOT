@@ -56,6 +56,10 @@ async function brewStage(page, grams, holdSec, label) {
     await page.screenshot({ path: path.join(SHOTS, '390-01-brew-home.png'), fullPage: true });
     await act(page, 'start');
     ok(await page.locator('.target .val').first().textContent().then((t) => t.includes('60.0')), 'E pour target 60 g');
+    ok(await page.locator('.rack.brew figure.vessel').count() === 3, 'brew rack shows three fraction vessels');
+    ok(await page.locator('.rack.brew figure.vessel.now').count() === 1, 'current vessel marked');
+    ok(await page.evaluate(async () => { await document.fonts.ready; return document.fonts.check('500 20px Bitter') && document.fonts.check('400 16px "Fira Sans"'); }), 'bundled fonts load offline');
+    ok(await page.evaluate(() => !/mono/i.test(getComputedStyle(document.querySelector('.target .val')).fontFamily)), 'figures are not monospace');
     await page.screenshot({ path: path.join(SHOTS, '390-02-stage-E.png') });
     await act(page, 'pourDone');
     await page.clock.runFor(10_000);
@@ -81,20 +85,21 @@ async function brewStage(page, grams, holdSec, label) {
 
     // ---------------------------------------------------------------- mix
     const readings = ['80.0', '120.0', '135.0', '150.0', '180.0'];
-    const expectLabels = [/Pour M/, /Pour L/, /Pour E/, /Add Room/, /Add Hot/];
+    const expectLabels = [/Pour all of Middle \(M\)/, /Pour all of Late \(L\)/, /Pour Early \(E\)/, /Add room/, /Add hot/];
     for (let i = 0; i < readings.length; i++) {
       const h2 = await page.locator('.card h2').first().textContent();
       ok(expectLabels[i].test(h2), `mix step ${i + 1}: ${h2}`);
       if (i === 2) {
-        const target = await page.locator('.card .target .val').first().textContent();
+        const target = await page.locator('.card .target .val.pour').first().textContent();
         ok(/15\.0 g|14\.9 g|15\.0/.test(target), `E grams now ≈ 14.95 (shown ${target})`);
       }
       await page.fill('#mix-reading', readings[i]);
       await act(page, 'record');
     }
+    ok(await page.locator('.rack.mix figure.vessel.cup rect.liq').count() >= 5, 'mixed cup drawn in layers');
     const summary = await page.locator('main').textContent();
     ok(/is mixed/.test(summary), 'cup mixed');
-    ok(/E RESERVED 8\.00 g/.test(summary), 'E reserved 8.00 g shown');
+    ok(/E reserved 8\.00 g/.test(summary), 'E reserved 8.00 g shown');
     ok(/180\.0 g/.test(summary), 'cup mass 180.0 g from logged pours');
     ok(/Measured strength: unknown/.test(summary), 'measured strength still reported unknown without refractometer');
     ok(/theoretical ≈ [0-9.]+ % TDS at [0-9.]+ % extraction/i.test(summary.replace(/\s+/g, ' ')), 'theoretical teaser near the top of the mixed card');
@@ -103,12 +108,12 @@ async function brewStage(page, grams, holdSec, label) {
     ok(/expectation bias/.test(await expDetails.textContent()), 'reason for hiding is stated');
     ok(/compared with a classic 1\.25 % \/ 20 % drip cup/.test(await expDetails.textContent()), 'expected-taste headline built');
     ok(await expDetails.locator('ul.tendencies li').count() === 8, 'eight attribute tendencies listed');
-    ok(/Where this brew sits/.test(summary) && /theoretical · not measured/i.test(summary), 'post-brew theoretical position card shown');
+    ok(/Where this brew sits/.test(summary) && /theoretical, not measured/i.test(summary), 'post-brew theoretical position card shown');
     ok(await page.locator('svg.chart polygon.pt-model').count() === 1, 'model point drawn');
     ok(await page.locator('svg.chart line.ratio').count() === 1, 'exact mass ratio line drawn');
     ok(await page.locator('svg.chart line.band').count() === 1, 'model range band drawn');
     ok(/TDS = extraction × 0\.0833/.test(summary), 'ratio line equation uses 15 g ÷ 180 g');
-    const tdsTxt = (summary.match(/Cup strength≈ ([0-9.]+) %/) || [])[1];
+    const tdsTxt = (summary.match(/Cup strength \(TDS\)≈ ([0-9.]+) %/) || [])[1];
     ok(tdsTxt && +tdsTxt > 0.5 && +tdsTxt < 2.5, `model cup TDS plausible (${tdsTxt})`);
     await page.locator('.position').first().screenshot({ path: path.join(SHOTS, '390-07b-position.png') });
     await page.screenshot({ path: path.join(SHOTS, '390-07-mixed.png'), fullPage: true });
@@ -165,6 +170,8 @@ async function brewStage(page, grams, holdSec, label) {
     const s0 = exp.payload.sessions[0];
     ok(s0.fractions.every((f) => f.collected.provenance === 'observed_manual'), 'fraction weights exported as observed_manual');
     ok(s0.fractions.every((f) => f.concentration.provenance === 'measured_tds'), 'TDS exported as measured_tds');
+    await page.locator('details.sec summary', { hasText: 'Backup and files' }).click();
+    ok(await page.locator('[data-act="exportCSV"]').isVisible(), 'file tools live under Backup and files');
     const [csvDl] = await Promise.all([page.waitForEvent('download'), act(page, 'exportCSV')]);
     const csvPath = path.join(SHOTS, 'export.csv'); await csvDl.saveAs(csvPath);
     ok(fs.readFileSync(csvPath, 'utf8').split('\r\n')[0].startsWith('session_id,'), 'CSV header');

@@ -6,7 +6,7 @@
   'use strict';
   const C = window.AliquotCore;
   const PROV = C.PROV;
-  const APP_VERSION = '1.2.0';
+  const APP_VERSION = '1.3.0';
   const root = document.getElementById('app');
   const announcer = document.getElementById('announce');
 
@@ -34,8 +34,8 @@
   let toastTimer = null;
   function toast(msg) { state.toast = msg; clearTimeout(toastTimer); toastTimer = setTimeout(() => { state.toast = null; render(); }, 2600); render(); }
   const provTag = (p) => {
-    const map = { model: ['model', 'theoretical · not measured'], observed_manual: ['measured', 'scale · manual'], observed_ble: ['measured', 'scale · bluetooth'], measured_tds: ['measured', 'measured TDS'],
-      nominal: ['nominal', 'nominal'], assumed: ['scenario', 'assumed'], derived: ['measured', 'from measured TDS'], scenario: ['scenario', 'scenario · not measured'], missing: ['missing', 'not recorded'], sensor_time: ['measured', 'tap time'] };
+    const map = { model: ['model', 'theoretical'], observed_manual: ['measured', 'weighed'], observed_ble: ['measured', 'weighed by Bluetooth'], measured_tds: ['measured', 'measured TDS'],
+      nominal: ['nominal', 'recipe target'], assumed: ['scenario', 'assumed'], derived: ['measured', 'from measured TDS'], scenario: ['scenario', 'scenario'], missing: ['missing', 'not recorded'], sensor_time: ['measured', 'tapped'] };
     const [cls, txt] = map[p] || ['missing', p || 'unknown'];
     return `<span class="tag ${cls}">${esc(txt)}</span>`;
   };
@@ -626,9 +626,9 @@
   // ============================================================== views
   function header() {
     return `<header class="top">
-      <div class="wordmark" aria-label="ALIQUOT Coffee Lab">ALIQUOT<small>COFFEE LAB</small></div>
+      <div class="wordmark" aria-label="ALIQUOT Coffee Lab"><svg class="mark" viewBox="0 0 26 22" aria-hidden="true"><rect class="fe" x="1" y="7" width="6" height="14" rx="1.5"/><rect class="fm" x="10" y="2" width="6" height="19" rx="1.5"/><rect class="fl" x="19" y="11.5" width="6" height="9.5" rx="1.5"/></svg><span>Aliquot</span></div>
       <div class="spacer"></div>
-      <button class="pill" data-act="scale" aria-label="Scale connection: Manual. Tap for details."><span class="dot" aria-hidden="true"></span><span class="pfx">Scale: </span>Manual</button>
+      <button class="pill" data-act="scale" aria-label="Scale connection: Manual. Tap for details."><span class="dot" aria-hidden="true"></span>Manual<span class="pfx"> scale</span></button>
       <button class="pill" data-act="open" aria-label="Explore: fraction data, charts, research">Explore</button>
     </header>`;
   }
@@ -641,6 +641,57 @@
     };
     const t = [['brew', 'Brew'], ['mix', 'Mix'], ['taste', 'Taste'], ['journal', 'Journal']];
     return `<nav class="tabs" aria-label="Main">${t.map(([id, label]) => `<button data-act="tab" data-v="${id}" ${state.tab === id ? 'aria-current="page"' : ''}><svg class="ico" viewBox="0 0 24 24" aria-hidden="true">${icon[id]}</svg>${label}</button>`).join('')}</nav>`;
+  }
+  /** "M — Middle" reads as "Middle (M)"; other labels pass through. */
+  const fracName = (label) => { const m = /^(\S{1,3}) — (.+)$/.exec(label || ''); return m ? `${m[2]} (${m[1]})` : (label || ''); };
+  /** Coffee colour of a fraction by collection order: first (strongest) dark, last pale. */
+  function fracColor(s, id) {
+    const i = s.fractions.findIndex((f) => f.id === id); const n = s.fractions.length;
+    if (i < 0) return 'var(--pencil)';
+    if (n === 1) return 'var(--m)';
+    const t = i / (n - 1);
+    if (t === 0) return 'var(--e)'; if (t === 1) return 'var(--l)'; if (Math.abs(t - 0.5) < 1e-9) return 'var(--m)';
+    return t < 0.5 ? `color-mix(in srgb, var(--e) ${Math.round((1 - 2 * t) * 100)}%, var(--m))` : `color-mix(in srgb, var(--m) ${Math.round((2 - 2 * t) * 100)}%, var(--l))`;
+  }
+  let vid = 0;
+  /** A small beaker; layers = [{ frac: 0..1, color, water }] stacked from the bottom. */
+  function beaker(layers, { wide = false } = {}) {
+    const w = wide ? 64 : 48, x0 = 8, x1 = w - 8, top = 6, bot = 58, H = bot - top, id = `bk${++vid}`;
+    const inner = `M${x0} ${top} V${bot - 4} Q${x0} ${bot} ${x0 + 4} ${bot} H${x1 - 4} Q${x1} ${bot} ${x1} ${bot - 4} V${top} Z`;
+    let y = bot; const liq = [];
+    for (const l of layers) {
+      const h = Math.max(0, Math.min(1, l.frac)) * H; if (h <= 0.01) continue;
+      y -= h; liq.push(`<rect class="liq${l.water ? ' water' : ''}" x="${x0}" y="${y.toFixed(2)}" width="${x1 - x0}" height="${(h + 0.4).toFixed(2)}"${l.water ? '' : ` style="fill:${l.color}"`}/>`);
+    }
+    const ticks = [0.25, 0.5, 0.75].map((f, k) => `M${x1} ${(bot - f * H).toFixed(1)} h-${k === 1 ? 7 : 4}`).join(' ');
+    return `<svg class="beaker" viewBox="0 0 ${w} 62" aria-hidden="true"><defs><clipPath id="${id}"><path d="${inner}"/></clipPath></defs>
+      <path class="glass-in" d="${inner}"/><g clip-path="url(#${id})">${liq.join('')}</g>
+      <path class="ticks" d="${ticks}"/><path class="glass" d="M${x0 - 4} ${top - 1} H${x0} V${bot - 4} Q${x0} ${bot} ${x0 + 4} ${bot} H${x1 - 4} Q${x1} ${bot} ${x1} ${bot - 4} V${top - 1} H${x1 + 4}"/></svg>`;
+  }
+  /** The fraction rack: brew mode shows what each vessel holds; mix mode shows what is left and the cup filling in layers. */
+  function rack(s, mode, cup) {
+    const inv = C.inventory(s);
+    const cap = Math.max(40, ...s.stages.map((st) => (st.waterTarget || 0) / Math.max(1, stageFractions(s, st).length)),
+      ...s.fractions.map((f) => (f.collected ? f.collected.valueGrams : 0)));
+    const cur = mode === 'brew' ? curStage(s) : null;
+    const said = [];
+    const items = s.fractions.map((f) => {
+      const g = mode === 'brew' ? (f.collected ? f.collected.valueGrams : null) : (inv[f.id] && isNum(inv[f.id].remaining) ? inv[f.id].remaining : null);
+      const isNow = cur && f.stageId === cur.id;
+      const fresh = mode === 'brew' && f.collected && now() - f.collected.recordedAt < 1500;
+      said.push(`${f.id} ${isNum(g) ? g1(g) + ' grams' + (mode === 'mix' ? ' left' : '') : 'empty'}`);
+      return `<figure class="vessel${isNow ? ' now' : ''}${isNum(g) ? '' : ' empty'}${fresh ? ' fresh' : ''}">${beaker([{ frac: isNum(g) ? g / cap : 0, color: fracColor(s, f.id) }])}
+        <figcaption><b>${esc(f.id)}</b><span>${isNum(g) ? `${g1(g)}<small> g${mode === 'mix' ? ' left' : ''}</small>` : '<small>empty</small>'}</span></figcaption></figure>`;
+    });
+    if (mode === 'mix' && cup) {
+      const steps = mixSteps(s, cup);
+      const total = Math.max(1, steps.length ? steps[steps.length - 1].cumulative : 0);
+      const layers = steps.filter((x) => x.done).map((x) => ({ frac: x.logged.actualGrams / total, color: x.kind === 'fraction' ? fracColor(s, x.ref) : null, water: x.kind !== 'fraction' }));
+      const inCup = steps.filter((x) => x.done).reduce((a, x) => a + x.logged.actualGrams, 0);
+      said.push(`cup ${g1(inCup)} of ${g1(total)} grams`);
+      items.push(`<figure class="vessel cup">${beaker(layers, { wide: true })}<figcaption><b>Cup</b><span>${g1(inCup)}<small> of ${g1(total)} g</small></span></figcaption></figure>`);
+    }
+    return `<div class="rack ${mode}" role="img" aria-label="${esc(said.join(', '))}">${items.join('')}</div>`;
   }
   function stepsBar(s) {
     return `<div class="steps" aria-hidden="true">${s.stages.map((st, i) => `<span class="${i < s.stageIndex ? 'done' : i === s.stageIndex ? 'now' : ''}"></span>`).join('')}</div>`;
@@ -659,7 +710,7 @@
       ${drafts.length ? `<div class="banner">${drafts.length} unfinished brew${drafts.length > 1 ? 's' : ''} saved. <button class="btn small" data-act="resume" data-id="${drafts.sort((a, b) => b.updatedAt - a.updatedAt)[0].id}">Resume latest</button></div>` : ''}
       <h1>Brew</h1>
       <button class="btn primary giant" data-act="start" aria-describedby="startdesc">Start ${esc(r.name.split(' ')[0])}</button>
-      <p id="startdesc" class="muted small">${esc(r.name)} · ${g1(parseNum(setup.dose))} g · ${r.stages.map((x) => x.waterGrams + ' g').join(' / ')}${r.bypass.length ? ' · bypass ' + r.bypass.map((b) => b.grams + ' g').join(' + ') : ''}</p>
+      <p id="startdesc" class="muted small">${esc(r.name)}: ${g1(parseNum(setup.dose))} g of coffee, pours of ${r.stages.map((x) => x.waterGrams).join(', ').replace(/, (\d+)$/, ' and $1')} g${r.bypass.length ? `, then ${r.bypass.map((b) => b.grams + ' g').join(' + ')} bypass water` : ''}.</p>
       ${lastBrewCard()}
       <label class="field"><span>Bean</span><input data-field="setup" data-key="bean" value="${esc(setup.bean)}" list="beans" placeholder="e.g. Victrola Colombia Nohora Nelly" autocomplete="off"></label>
       <datalist id="beans">${state.settings.beans.map((b) => `<option value="${esc(b)}">`).join('')}</datalist>
@@ -673,72 +724,80 @@
         <label class="field"><span>Water</span><input data-field="setup" data-key="water" value="${esc(setup.water)}" list="waters" placeholder="e.g. 52 ppm mineralised (drops)"></label>
         <datalist id="waters">${state.settings.waters.map((w) => `<option value="${esc(w.name)}">`).join('')}</datalist>
       </div></details>
-      <p class="small muted">Times start when each pour ends. Weights are what you read on the scale — the app never invents them.</p>`;
+      <p class="small muted">Holds are timed from the end of each pour. Every weight is what you read on the scale; the app never fills one in for you.</p>`;
   }
   function lastBrewCard() {
     const last = [...state.sessions].filter((x) => x.cups.some((c) => c.blendedAt)).sort((a, b) => b.createdAt - a.createdAt)[0];
     if (!last) return '';
     const e = sessionEstimate(last); const l = bestLiking(last);
     return `<button class="entry lastbrew" data-act="openEntry" data-id="${last.id}" aria-label="Open last brew">
-      <span class="t">Last brew · ${esc(last.bean.name || 'Unnamed bean')}</span><span class="mono">${isNum(l) ? `♥ ${l}` : ''}</span>
-      <span class="s">${when(last.createdAt)}${e ? ` · ≈${r2(e.est.central.cupTdsPercent)} % TDS at ${r1(e.est.central.servedYieldPercent)} % <span class="tag model">model</span>` : ''}${isNum(l) ? '' : ' · not tasted yet'}</span></button>`;
+      <span class="t"><small>Last brew</small>${esc(last.bean.name || 'Unnamed bean')}</span><span class="like">${isNum(l) ? `♥ ${l}` : ''}</span>
+      <span class="s">${when(last.createdAt)}${isNum(l) ? '' : ', not tasted yet'}</span>
+      ${e ? `<span class="pos">≈ ${r2(e.est.central.cupTdsPercent)} % TDS at ${r1(e.est.central.servedYieldPercent)} % extraction <span class="tag model">model</span></span>` : ''}</button>`;
   }
   function viewStage(s) {
     const st = curStage(s); const i = s.stageIndex; const n = s.stages.length;
     const tm = C.stageTiming(st, now(), s.brewStartAt);
     const fracs = stageFractions(s, st);
     const nextSt = s.stages[i + 1];
-    let body = '';
+    const col = fracs.length ? fracColor(s, fracs[0].id) : 'var(--m)';
+    const kettle = isNum(s.equipment.kettleTempC.value) ? `Kettle ${s.equipment.kettleTempC.value} °C <span class="tag nominal">setting</span>` : '';
+    let phase = 'pour', body = '';
     if (tm.phase === 'pour') {
       const needStart = isNum(st.holdUntilBrewClockSec) && !isNum(st.events.pourStartAt);
       body = `
-        <div class="clock" data-tick="clock">${isNum(st.events.pourStartAt) ? mmss((now() - st.events.pourStartAt) / 1000) : '00:00'}</div>
-        <p class="phase">${st.kind === 'closed' ? 'Switch CLOSED. ' : 'Valve OPEN. '}Tare, then pour ${st.waterTarget} g.</p>
+        ${isNum(st.events.pourStartAt) ? `<div class="clock small-clock" data-tick="clock">${mmss((now() - st.events.pourStartAt) / 1000)}</div>` : ''}
+        <p class="phase">${st.kind === 'closed' ? 'Valve closed. ' : 'Valve open. '}Tare, then pour ${st.waterTarget} g.</p>
         ${needStart ? `<button class="btn primary giant" data-act="pourStart">Start pouring</button>` :
           `<button class="btn primary giant" data-act="pourDone">I finished pouring</button>
            ${isNum(st.events.pourStartAt) ? '' : `<button class="btn ghost block small" data-act="pourStart">Tap when you start pouring (optional)</button>`}`}`;
     } else if (tm.phase === 'hold' || tm.phase === 'open-now' || tm.phase === 'ready-to-open') {
       const alert = tm.phase === 'open-now';
+      phase = tm.phase === 'hold' ? 'hold' : alert ? 'open-now' : 'ready';
+      const p = tm.phase === 'hold' && isNum(st.holdSec) && st.holdSec > 0 ? Math.min(1, 1 - tm.holdRemainingSec / st.holdSec) : 1;
       body = `
         <div class="clock ${alert ? 'alert' : ''}" data-tick="clock" aria-hidden="true">${tm.phase === 'hold' ? mmss(tm.holdRemainingSec) : alert ? '+' + mmss(tm.overrunSec) : mmss(tm.holdElapsedSec)}</div>
-        <p class="phase" data-tick="phase">${tm.phase === 'hold' ? `Holding ${st.holdSec ?? ''} s after pour end` : alert ? 'Hold complete — open the valve' : 'No timed hold — open when ready'}</p>
-        <button class="btn ${alert || tm.phase === 'ready-to-open' ? 'primary' : ''} giant" data-act="valveOpen">Open valve</button>
-        ${st.stir !== 'none' ? `<p class="small muted">Stir: ${esc(st.stir)}</p>` : ''}`;
+        ${isNum(st.holdSec) && st.holdSec > 0 ? `<div class="level" aria-hidden="true"><span data-tick="level" style="--p:${p.toFixed(3)}"></span></div>` : ''}
+        <p class="phase" data-tick="phase">${tm.phase === 'hold' ? `Holding ${st.holdSec ?? ''} s after the pour` : alert ? 'Hold done. Open the valve now.' : 'No timed hold. Open the valve when ready.'}</p>
+        ${st.stir !== 'none' ? `<p class="stir">Stir: ${esc(st.stir)}</p>` : ''}
+        <button class="btn ${alert || tm.phase === 'ready-to-open' ? 'primary' : ''} giant" data-act="valveOpen">Open valve</button>`;
     } else if (tm.phase === 'draining') {
+      phase = 'drain';
       const switches = st.vesselSwitches.length;
       body = `
         <div class="clock" data-tick="clock">${mmss(tm.drainElapsedSec)}</div>
-        <p class="phase">Draining${fracs.length > 1 ? ` into <b>${esc(fracs[Math.min(switches, fracs.length - 1)].label)}</b>` : ''} · actual hold ${Math.round(tm.actualHoldSec)} s</p>
-        ${fracs.length > 1 && switches < fracs.length - 1 ? `<button class="btn block" data-act="vesselSwitch">Switch to next vessel → ${esc(fracs[switches + 1].label)}</button><div style="height:10px"></div>` : ''}
+        <p class="phase">Draining${fracs.length ? ` into <b>${esc(fracs[Math.min(switches, fracs.length - 1)].id)}</b>` : ''}. The hold was ${Math.round(tm.actualHoldSec)} s.</p>
+        ${fracs.length > 1 && switches < fracs.length - 1 ? `<button class="btn block" data-act="vesselSwitch">Switch to the next vessel (${esc(fracName(fracs[switches + 1].label))})</button><div style="height:10px"></div>` : ''}
         <button class="btn primary giant" data-act="flowStop">Flow stopped</button>`;
     } else if (tm.phase === 'drained') {
-      body = `<p class="phase">Drawdown ${Math.round(tm.drawdownSec)} s · hold ${Math.round(tm.actualHoldSec)} s</p>
-        ${fracs.map((f) => `<div class="card"><label class="field"><span>Weigh ${esc(f.label)} (tared vessel)</span>
+      phase = 'weigh';
+      body = `<p class="phase">Drawdown took ${Math.round(tm.drawdownSec)} s; the hold was ${Math.round(tm.actualHoldSec)} s.</p>
+        ${fracs.map((f) => `<div class="weigh"><label class="field"><span>Weigh ${esc(fracName(f.label))} in its tared vessel</span>
           <div class="row"><input id="w-${esc(f.id)}" class="bignum grow" inputmode="decimal" placeholder="0.0" value="${f.collected ? f.collected.valueGrams : ''}" aria-label="${esc(f.label)} grams"><span class="unit">g</span></div></label>
           <button class="btn primary block" data-act="saveFraction" data-frac="${esc(f.id)}">${f.collected ? 'Update' : 'Save'} ${esc(f.id)} weight</button></div>`).join('')}`;
     }
     return `
-      ${stepsBar(s)}
-      <div class="stagehead"><span class="frac">Fraction ${esc(st.label)}</span><span class="count">${i + 1} / ${n}</span></div>
-      <div class="target">
-        <span class="lab">Pour until</span><span class="val">${g1(st.waterTarget)} g</span>
-        <span class="lab">Water temp</span><span class="val" style="font-size:1.3rem">${isNum(s.equipment.kettleTempC.value) ? s.equipment.kettleTempC.value + ' °C' : '—'} <span class="tag nominal">kettle setting</span></span>
-      </div>
-      ${body}
-      <details class="sec"><summary>Water actually added ${st.water ? provTag(st.water.provenance) : provTag('nominal')}</summary><div class="body">
-        <label class="field"><span>Grams added in ${esc(st.label)} (leave blank to keep the ${st.waterTarget} g target, marked nominal)</span>
+      ${rack(s, 'brew')}
+      <div class="stagehead"><h1><span class="sw" style="background:${col}" aria-hidden="true"></span>${esc(st.label)}</h1><span class="count">Stage ${i + 1} of ${n}</span></div>
+      <section class="now" data-phase="${phase}" style="--frac:${col}">
+        <div class="target"><span class="lab">${phase === 'pour' ? 'Pour to' : 'Poured'}</span><span class="val">${g1(st.waterTarget)} g</span></div>
+        ${phase === 'pour' && kettle ? `<p class="kettle">${kettle}</p>` : ''}
+        ${body}
+      </section>
+      <p class="next">Next: ${nextSt ? `${nextSt.kind === 'closed' ? 'close the valve, then ' : ''}add ${nextSt.waterTarget} g for ${esc(nextSt.label)}` : 'mix the cup'}.</p>
+      <div class="row tools"><button class="btn small ghost" data-act="undo">Undo</button><button class="btn small ghost" data-act="pause">Save &amp; leave</button><span class="grow"></span><button class="btn small ghost danger" data-act="discard">Discard</button></div>
+      <details class="sec"><summary>Water actually added <span class="small muted">${st.water ? 'entered' : `using the ${st.waterTarget} g target`}</span></summary><div class="body">
+        <label class="field"><span>Grams added in ${esc(st.label)}. Leave blank to keep the ${st.waterTarget} g recipe target.</span>
         <input inputmode="decimal" data-field="water" data-stage="${esc(st.id)}" value="${st.water ? st.water.valueGrams : ''}" placeholder="${st.waterTarget}"></label>
       </div></details>
-      <div class="row" style="margin-top:8px"><button class="btn small" data-act="undo">Undo</button><button class="btn small" data-act="pause">Save &amp; leave</button><span class="grow"></span><button class="btn small danger" data-act="discard">Discard</button></div>
-      <p class="next">Next: ${nextSt ? `${nextSt.kind === 'closed' ? 'close valve, ' : ''}add ${nextSt.waterTarget} g for ${esc(nextSt.label)}` : 'Mix the cup'}</p>
-      <p class="small muted">If you switch apps the clock keeps time from the tap timestamps; the beep cannot play while ALIQUOT is in the background.</p>`;
+      ${i === 0 && phase === 'pour' ? '<p class="small muted">If you switch apps, the clock keeps time from your taps. The beep can only play while Aliquot is open.</p>' : ''}`;
   }
 
   // ---- Mix
   function viewMix() {
     const s = active() || (state.journalId && byId(state.journalId));
-    if (!s) return `<h1>Mix</h1><div class="card">No brew in progress. Start one on Brew, or open a brew from Journal.</div>`;
-    if (s.status === 'brewing') return `<h1>Mix</h1><div class="card">Finish collecting the fractions first (stage ${s.stageIndex + 1} of ${s.stages.length}).<br><br><button class="btn" data-act="tab" data-v="brew">Back to Brew</button></div>`;
+    if (!s) return `<h1>Mix</h1><div class="empty-state"><p>Nothing to mix yet. Start a brew, or open one from the journal.</p><button class="btn" data-act="tab" data-v="brew">Go to Brew</button></div>`;
+    if (s.status === 'brewing') return `<h1>Mix</h1>${rack(s, 'brew')}<div class="empty-state"><p>Collect all the fractions first. You're on stage ${s.stageIndex + 1} of ${s.stages.length}.</p><button class="btn" data-act="tab" data-v="brew">Back to Brew</button></div>`;
     const cup = cupOf(s);
     const steps = mixSteps(s, cup);
     const inv = C.inventory(s);
@@ -752,10 +811,10 @@
     }).join('');
     const planEditor = !started ? `<details class="sec"><summary>Blend plan</summary><div class="body">
         ${steps.filter((x) => x.kind === 'fraction').map((x) => x.spec.mode === 'percent' ? `
-          <div class="attr"><div class="name"><span>${esc(x.label)}</span><span class="mono">${x.spec.value} % = ${g1(x.target)} g</span></div>
+          <div class="attr"><div class="name"><span>${esc(fracName(x.label))}</span><span class="mono">${x.spec.value} % = ${g1(x.target)} g</span></div>
           <input type="range" min="0" max="100" step="5" value="${x.spec.value}" data-field="plan" data-kind="fraction" data-ref="${esc(x.ref)}" aria-label="${esc(x.label)} return percent">
           <button class="btn small ghost" data-act="planMode" data-ref="${esc(x.ref)}">Use grams instead</button></div>` : `
-          <div class="attr"><div class="name"><span>${esc(x.label)}</span><span class="mono">${g1(x.target)} g of ${g1(x.available)} g</span></div>
+          <div class="attr"><div class="name"><span>${esc(fracName(x.label))}</span><span class="mono">${g1(x.target)} g of ${g1(x.available)} g</span></div>
           <input inputmode="decimal" value="${x.spec.value}" data-field="plan" data-kind="fraction" data-mode="grams" data-ref="${esc(x.ref)}" aria-label="${esc(x.label)} grams">
           ${cup.fixedTargets ? '' : `<button class="btn small ghost" data-act="planMode" data-ref="${esc(x.ref)}">Use percent instead</button>`}</div>`).join('')}
         ${cup.bypassPlan.map((b) => `<label class="field"><span>${esc(b.label)} (g)</span><input inputmode="decimal" value="${b.grams}" data-field="plan" data-kind="bypass" data-ref="${esc(b.id)}"></label>`).join('')}
@@ -771,43 +830,45 @@
       const st = steps[cur];
       const prev = cur > 0 ? cup.steps[cur - 1].reading : 0;
       const target = (prev + (st.target || 0));
-      current = `<div class="card">
-        <div class="stagehead"><span class="frac">Step ${cur + 1} of ${steps.length}</span>${cup.code ? `<span class="count">code ${esc(cup.code)}</span>` : ''}</div>
-        <h2 style="margin-top:6px">${st.kind === 'fraction' ? `Pour ${esc(st.label)}` : `Add ${esc(st.label)}`}</h2>
-        ${cur === 0 ? '<p class="small">Place the empty mixing carafe on the scale and tare to 0.0 g.</p>' : ''}
-        <div class="target"><span class="lab">${st.kind === 'fraction' && st.spec.mode === 'percent' && st.spec.value === 100 ? 'Pour all · grams now' : 'Grams now'}</span><span class="val">${g1(st.target)} g</span>
-        <span class="lab">Scale target</span><span class="val">${g1(target)} g</span></div>
-        ${st.kind === 'fraction' && st.ref === 'E' && st.target > 0 ? '<p class="small muted">E is the most concentrated part — pour slowly near the end.</p>' : ''}
-        <label class="field"><span>Scale now reads</span><div class="row"><input id="mix-reading" class="bignum grow" inputmode="decimal" value="${g1(target)}" aria-label="Scale reading after this pour, grams"><span class="unit">g</span></div></label>
+      const all = st.kind === 'fraction' && st.spec.mode === 'percent' && st.spec.value === 100;
+      const col = st.kind === 'fraction' ? fracColor(s, st.ref) : 'var(--water)';
+      current = `<div class="card now mixnow" style="--frac:${col}">
+        <div class="stagehead"><span class="count">Step ${cur + 1} of ${steps.length}</span>${cup.code ? `<span class="count">Code ${esc(cup.code)}</span>` : ''}</div>
+        <h2><span class="sw${st.kind === 'fraction' ? '' : ' water'}" style="background:${col}" aria-hidden="true"></span>${st.kind === 'fraction' ? `Pour ${all ? 'all of ' : ''}${esc(fracName(st.label))}` : `Add ${esc(st.label.charAt(0).toLowerCase() + st.label.slice(1))}`}</h2>
+        ${cur === 0 ? '<p class="small">Put the empty mixing carafe on the scale and tare it to 0.0 g.</p>' : ''}
+        <div class="target"><span class="lab">Scale should read</span><span class="val">${g1(target)} g</span>
+        <span class="lab sub">This pour</span><span class="val pour">${g1(st.target)} g</span></div>
+        ${st.kind === 'fraction' && st.ref === 'E' && st.target > 0 ? '<p class="small muted">E is the most concentrated part. Pour slowly near the end.</p>' : ''}
+        <label class="field"><span>The scale now reads</span><div class="row"><input id="mix-reading" class="bignum grow" inputmode="decimal" value="${g1(target)}" aria-label="Scale reading after this pour, grams"><span class="unit">g</span></div></label>
         <button class="btn primary giant" data-act="record" data-i="${cur}">Record</button>
       </div>`;
     } else {
       const m = ev.masses;
-      current = `<div class="card">
+      current = `<div class="card done-card">
         <h2 style="margin-top:0">${esc(cup.label)} is mixed</h2>
         <dl class="kv"><dt>Cup mass from logged pours</dt><dd>${g1(m.modelMass)} g</dd>
         ${m.perFraction.filter((p) => p.selected > 0).map((p) => `<dt>${esc(p.id)} in cup</dt><dd>${g2(p.selected)} g</dd>`).join('')}
         <dt>Bypass water</dt><dd>${g1(m.bypassGrams)} g</dd></dl>
-        ${reserved.length ? `<p style="margin-top:10px">${reserved.map((p) => `<span class="reserve">${esc(p.id)} RESERVED ${g2(p.reserved)} g</span>`).join(' ')}</p>` : ''}
+        ${reserved.length ? `<p style="margin-top:10px">${reserved.map((p) => `<span class="reserve" style="--frac:${fracColor(s, p.id)}"><span class="sw" aria-hidden="true"></span>${esc(p.id)} reserved ${g2(p.reserved)} g</span>`).join(' ')}</p>` : ''}
         <label class="field"><span>Weighed the served cup separately? (optional)</span><input inputmode="decimal" data-field="finalMass" value="${cup.measuredFinalMass ? cup.measuredFinalMass.valueGrams : ''}" placeholder="grams"></label>
         ${m.finalMassStatus === 'discrepancy' || (m.finalMassStatus || '').startsWith('reconciled') ? reconcileBox(m, cup) : ''}
-        ${m.finalMassStatus === 'consistent' ? '<p class="small"><span class="tag measured">consistent</span> weighed cup matches the logged streams.</p>' : ''}
-        ${(() => { const e = C.modelCupEstimate(s, C.cupInputFromSession(s, cup.id)); return e.ok ? `<p class="teaser"><span class="tag model">theoretical</span> ≈ <b>${r2(e.central.cupTdsPercent)} % TDS</b> at <b>${r1(e.central.servedYieldPercent)} %</b> extraction — chart and expected taste below.</p>` : ''; })()}
+        ${m.finalMassStatus === 'consistent' ? '<p class="small"><span class="tag measured">consistent</span> The weighed cup matches the logged pours.</p>' : ''}
+        ${(() => { const e = C.modelCupEstimate(s, C.cupInputFromSession(s, cup.id)); return e.ok ? `<p class="teaser"><span class="tag model">theoretical</span> ≈ <b>${r2(e.central.cupTdsPercent)} % TDS</b> at <b>${r1(e.central.servedYieldPercent)} %</b> extraction. The chart and expected taste are below.</p>` : ''; })()}
         <p class="small muted">Measured strength: ${ev.mode === 'measured' ? 'from your TDS readings — see Explore' : ev.mode === 'scenario' ? 'scenario only — see Explore' : '<b>unknown</b> (no refractometer). Only a reading can measure it.'}</p>
         <div class="row"><button class="btn primary grow" data-act="toTaste">Taste</button><button class="btn small ghost" data-act="restart">Restart mix</button></div>
       </div>${positionCard(s, cup, C.cupInputFromSession(s, cup.id))}`;
     }
-    return `<h1>Mix</h1>${cupSel}${current}
-      <div class="card"><h3 style="margin-top:0">Pour log</h3>${steps.map((x, k) => `<div class="mixstep ${x.done ? 'done' : k === cur ? 'now' : ''}">
-        <span class="i">${x.done ? '✓' : k + 1}</span><span>${esc(x.label)}${x.done && x.logged.readingDiscrepancyGrams ? ` <span class="tag warn">reading off ${g1(x.logged.readingDiscrepancyGrams)} g</span>` : ''}</span>
-        <span class="t">${x.done ? g1(x.logged.actualGrams) + ' g' : g1(x.target) + ' g'}<br><span class="muted small">→ ${g1(x.cumulative)}</span></span></div>`).join('')}
+    return `<h1>Mix</h1>${cupSel}${rack(s, 'mix', cup)}${current}
+      <div class="card"><h3 style="margin-top:0">Pour order</h3>${steps.map((x, k) => `<div class="mixstep ${x.done ? 'done' : k === cur ? 'now' : ''}">
+        <span class="i"><span class="sw${x.kind === 'fraction' ? '' : ' water'}" style="background:${x.kind === 'fraction' ? fracColor(s, x.ref) : 'var(--water)'}" aria-hidden="true"></span>${x.done ? '✓' : k + 1}</span><span>${esc(fracName(x.label))}${x.done && x.logged.readingDiscrepancyGrams ? ` <span class="tag warn">reading off by ${g1(x.logged.readingDiscrepancyGrams)} g</span>` : ''}</span>
+        <span class="t">${x.done ? g1(x.logged.actualGrams) + ' g' : g1(x.target) + ' g'}<small>scale ${g1(x.cumulative)}</small></span></div>`).join('')}
         ${cup.bypass.length && cup.blendedAt ? `<details class="sec"><summary>Bypass temperatures (optional)</summary><div class="body">${cup.bypass.map((b) => `<label class="field"><span>${esc(b.label)} measured °C</span><input inputmode="decimal" data-field="bypassTemp" data-id="${esc(b.id)}" value="${isNum(b.tempC) ? b.tempC : ''}"></label>`).join('')}</div></details>` : ''}
       </div>
       ${planEditor}
-      <div class="card"><h3 style="margin-top:0">Fraction inventory</h3>
-        <table class="cmp"><thead><tr><th>Fraction</th><th>Collected</th><th>Sample / loss</th><th>In cups</th><th>Left</th></tr></thead><tbody>${fractionRows}</tbody></table>
+      <div class="card"><h3 style="margin-top:0">Fractions (g)</h3>
+        <table class="cmp"><thead><tr><th></th><th>Collected</th><th>Taken out</th><th>In cups</th><th>Left</th></tr></thead><tbody>${fractionRows}</tbody></table>
         <details class="sec"><summary>Log a sample or spill</summary><div class="body">
-          ${s.fractions.filter((f) => f.collected).map((f) => `<div class="row" style="margin:6px 0"><span style="width:28px" class="mono">${esc(f.id)}</span><input id="tx-g-${esc(f.id)}" class="grow" inputmode="decimal" placeholder="g" aria-label="${esc(f.id)} grams removed" style="max-width:110px">
+          ${s.fractions.filter((f) => f.collected).map((f) => `<div class="row" style="margin:6px 0"><span style="width:28px"><b>${esc(f.id)}</b></span><input id="tx-g-${esc(f.id)}" class="grow" inputmode="decimal" placeholder="g" aria-label="${esc(f.id)} grams removed" style="max-width:110px">
             <button class="btn small" data-act="txn" data-type="sample" data-frac="${esc(f.id)}">Sample</button><button class="btn small" data-act="txn" data-type="loss" data-frac="${esc(f.id)}">Spill</button></div>`).join('')}
         </div></details>
       </div>
@@ -826,13 +887,14 @@
   function tasteCard(key, opts) {
     const t = tasteDraft(key);
     const nDesc = t.descriptors.length;
-    return `<div class="card taste"><div class="row"><h3 class="grow" style="margin:0">${opts.title}</h3>${opts.sub ? `<span class="small muted">${opts.sub}</span>` : ''}</div>
-      <p class="small muted" style="margin:6px 0 2px">How <b>strong</b>? 0 none · 5 very strong</p>
-      ${ATTRS.map(([a, l]) => `<div class="attr"><div class="name"><span>${l}</span><span class="mono">${isNum(t.intensity[a]) ? t.intensity[a] : '–'}</span></div>
+    return `<div class="card taste now"><div class="tastehead"><h3>${opts.title}</h3>${opts.sub ? `<span class="small muted">${opts.sub}</span>` : ''}</div>
+      <p class="small muted scalehint">How strong is each? <span>0 is none, 5 is very strong.</span></p>
+      ${ATTRS.map(([a, l]) => `<div class="attr"><div class="name"><span>${l}</span><span class="num">${isNum(t.intensity[a]) ? t.intensity[a] : ''}</span></div>
         <div class="scale5" role="group" aria-label="${l} intensity">${[0, 1, 2, 3, 4, 5].map((v) => `<button data-act="int" data-key="${key}" data-attr="${a}" data-v="${v}" aria-pressed="${t.intensity[a] === v}" aria-label="${l} ${v}">${v}</button>`).join('')}</div></div>`).join('')}
-      <p class="small muted" style="margin:12px 0 4px">How much do you <b>like</b> it? ${isNum(t.liking) ? `<b>${t.liking} · ${LIKING[t.liking - 1]}</b>` : ''}</p>
+      <div class="liking"><p class="name"><span>How much do you like it?</span><span class="num">${isNum(t.liking) ? `${t.liking}, ${LIKING[t.liking - 1]}` : ''}</span></p>
       <div class="scale9" role="group" aria-label="Overall liking 1 to 9">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map((v) => `<button data-act="like" data-key="${key}" data-v="${v}" aria-pressed="${t.liking === v}" aria-label="${v}, ${LIKING[v - 1]}">${v}</button>`).join('')}</div>
-      <details class="sec mini"><summary>Descriptors &amp; temperature<span class="small muted">${nDesc ? ` · ${nDesc} chosen` : ' · optional'}</span></summary><div class="body">
+      <div class="ends" aria-hidden="true"><span>dislike extremely</span><span>like extremely</span></div></div>
+      <details class="sec mini"><summary>Descriptors and temperature <span class="small muted">${nDesc ? `${nDesc} chosen` : 'optional'}</span></summary><div class="body">
         <div class="chips">${DESCRIPTORS.map((d) => `<button class="chip" data-act="desc" data-key="${key}" data-v="${esc(d)}" aria-pressed="${t.descriptors.includes(d)}">${esc(d)}</button>`).join('')}</div>
         <label class="field"><span>Your own words (1–2, comma separated)</span><input id="desc-${key}" placeholder="e.g. Italian plum, cola"></label>
         <label class="field"><span>Measured cup temperature (°C)</span><input inputmode="decimal" data-field="taste" data-key="${key}" data-f="measuredTempC" value="${esc(t.measuredTempC)}"></label>
@@ -846,12 +908,12 @@
     const ex = C.expectedTasteForEstimate(est, C.cupInputFromSession(s, c.id));
     const history = state.sessions.filter((x) => x.id !== s.id).flatMap((x) => x.tastings.filter((tt) => tt.cupId && !tt.fractionId));
     const cmp = C.compareTasting(ex, t, history).filter((x) => x.verdict === 'as expected' || x.verdict === 'opposite to expected');
-    if (!cmp.length) return '<p class="small muted" style="margin:6px 0 0">Compared with the chart prediction: no firm calls to check — see Mix → Expected taste.</p>';
-    return `<p class="small" style="margin:6px 0 0">Vs chart prediction: ${cmp.map((x) => `${esc(x.label.split(' ')[0])} <b>${x.verdict === 'as expected' ? '✓ as expected' : '✗ opposite'}</b>`).join(' · ')}</p>`;
+    if (!cmp.length) return '<p class="small muted">Against the chart prediction: no firm calls to check yet. Expected taste is on the Mix screen.</p>';
+    return `<p class="small">Against the chart prediction: ${cmp.map((x) => `${esc(x.label.split(' ')[0].toLowerCase())} <b>${x.verdict === 'as expected' ? 'as expected' : 'opposite'}</b>`).join(', ')}.</p>`;
   }
   function viewTaste() {
     const s = active() || (state.journalId && byId(state.journalId));
-    if (!s) return `<h1>Taste</h1><div class="card">No brew selected.</div>`;
+    if (!s) return `<h1>Taste</h1><div class="empty-state"><p>Nothing to taste yet. Mix a cup first, or open a brew from the journal.</p><button class="btn" data-act="tab" data-v="brew">Go to Brew</button></div>`;
     const blind = s.cups.length > 1 && s.cups.every((c) => c.code);
     const rounds = (recipeById(s.recipe.id) || {}).tasteAtC || [60, 45];
     const done = (cupId, r) => s.tastings.filter((t) => t.cupId === cupId && t.round === r);
@@ -863,9 +925,9 @@
       html += `<h2>Around ${r} °C</h2>`;
       for (const c of cups) {
         const d = done(c.id, r);
-        if (!c.blendedAt) { html += `<div class="card muted">${esc(cupName(c))} is not mixed yet.</div>`; continue; }
-        html += d.length ? `<div class="card"><b>${esc(cupName(c))}</b> · ${d.map((t) => `liking ${t.liking ?? '–'}${isNum(t.measuredTempC) ? ` at ${t.measuredTempC} °C` : ''}${t.descriptors.length ? ' · ' + esc(t.descriptors.join(', ')) : ''}`).join(' | ')} <span class="tag measured">saved</span>${blind ? '' : tastedVsExpectedLine(s, c, d[d.length - 1])}</div>`
-          : tasteCard(`${c.id}-${r}`, { title: `${esc(cupName(c))} · ~${r} °C`, sub: c.blendedAt ? `<span data-tick="since" data-t="${c.blendedAt}">${Math.round((now() - c.blendedAt) / 60000)}</span> min since blending` : '', data: `data-cup="${c.id}" data-round="${r}"` });
+        if (!c.blendedAt) { html += `<p class="muted">${esc(cupName(c))} is not mixed yet.</p>`; continue; }
+        html += d.length ? `<div class="card saved"><p class="savedhead"><b>${esc(cupName(c))}</b> <span class="tag measured">saved</span></p><p>${d.map((t) => `liking ${t.liking ?? '–'}${isNum(t.measuredTempC) ? ` at ${t.measuredTempC} °C` : ''}${t.descriptors.length ? `, ${esc(t.descriptors.join(', '))}` : ''}`).join('; ')}</p>${blind ? '' : tastedVsExpectedLine(s, c, d[d.length - 1])}</div>`
+          : tasteCard(`${c.id}-${r}`, { title: `${esc(cupName(c))} at ~${r} °C`, sub: c.blendedAt ? `<span data-tick="since" data-t="${c.blendedAt}">${Math.round((now() - c.blendedAt) / 60000)}</span> min since blending` : '', data: `data-cup="${c.id}" data-round="${r}"` });
       }
       if (blind && cups.every((c) => done(c.id, r).length)) {
         const p = s.preferences.find((x) => x.round === r);
@@ -873,16 +935,16 @@
           : `<div class="card"><h3 style="margin-top:0">Which did you prefer at ~${r} °C?</h3><div class="row">${cups.map((c) => `<button class="btn grow" data-act="prefer" data-round="${r}" data-cup="${c.id}">${esc(cupName(c))}</button>`).join('')}<button class="btn ghost" data-act="prefer" data-round="${r}" data-cup="">No preference</button></div></div>`;
       }
     }
-    html += `<details class="sec"><summary>Taste a fraction (E/M/L)</summary><div class="body"><p class="small muted">Removing a sample changes the inventory, so log the grams.</p>
-      ${s.fractions.filter((f) => f.collected).map((f) => `<div class="row" style="margin:6px 0"><span class="mono" style="width:28px">${esc(f.id)}</span><input id="fs-g-${esc(f.id)}" inputmode="decimal" placeholder="g removed" style="max-width:120px"><button class="btn small" data-act="sampleFrac" data-frac="${esc(f.id)}">Log sample</button></div>`).join('')}
+    html += `<details class="sec"><summary>Taste a single fraction</summary><div class="body"><p class="small muted">Removing a sample changes the inventory, so log the grams.</p>
+      ${s.fractions.filter((f) => f.collected).map((f) => `<div class="row" style="margin:6px 0"><span style="width:28px"><b>${esc(f.id)}</b></span><input id="fs-g-${esc(f.id)}" inputmode="decimal" placeholder="g removed" style="max-width:120px"><button class="btn small" data-act="sampleFrac" data-frac="${esc(f.id)}">Log sample</button></div>`).join('')}
       ${s.fractions.filter((f) => f.collected).map((f) => {
         const d = s.tastings.filter((t) => t.fractionId === f.id);
-        return d.length ? `<p class="small">${esc(f.label)}: ${d.map((t) => `liking ${t.liking ?? '–'}${t.descriptors.length ? ' · ' + esc(t.descriptors.join(', ')) : ''}`).join(' | ')}</p>`
-          : tasteCard(`frac-${f.id}`, { title: esc(f.label), sub: 'Taste at a matched, measured temperature where safe.', data: `data-frac="${esc(f.id)}"` });
+        return d.length ? `<p class="small">${esc(fracName(f.label))}: ${d.map((t) => `liking ${t.liking ?? '–'}${t.descriptors.length ? ', ' + esc(t.descriptors.join(', ')) : ''}`).join(' | ')}</p>`
+          : tasteCard(`frac-${f.id}`, { title: esc(fracName(f.label)), sub: 'Taste at a matched, measured temperature where safe.', data: `data-frac="${esc(f.id)}"` });
       }).join('')}
     </div></details>
-    <button class="btn block" data-act="finish" style="margin-top:12px">Finish &amp; save to Journal</button>
-    <p class="small muted">Everything already saves as you go — Finish just marks the brew complete.</p>`;
+    <button class="btn block" data-act="finish" style="margin-top:12px">Finish and file in Journal</button>
+    <p class="small muted">Everything saves as you go. Finishing only marks the brew complete.</p>`;
     return html;
   }
 
@@ -896,16 +958,20 @@
     const stale = !state.settings.lastBackupAt || (now() - state.settings.lastBackupAt > 7 * 864e5 && list.some((s) => s.updatedAt > state.settings.lastBackupAt));
     return `<h1>Journal</h1>
       ${state.saveError ? `<div class="banner error">Saving failed: ${esc(state.saveError)}. Export a backup now.</div>` : ''}
-      ${list.length && stale ? `<div class="banner warn">Backup reminder: your journal lives only on this phone. <button class="btn small" data-act="exportJSON">Export backup</button></div>` : ''}
-      <div class="row"><button class="btn small" data-act="exportJSON">Export JSON</button><button class="btn small" data-act="exportCSV">Export CSV</button><button class="btn small ghost" data-act="exportDict">CSV dictionary</button><button class="btn small" data-act="importPick">Import</button>
-        ${list.length >= 2 ? '<button class="btn small" data-act="compare">Compare last two</button>' : ''}<button class="btn small ghost" data-act="help">How it works</button></div>
+      ${list.length && stale ? `<div class="banner warn"><span>Your journal lives only on this phone.</span> <button class="btn small" data-act="exportJSON">Export backup</button></div>` : ''}
+      ${list.length >= 2 ? '<div class="row listtools"><button class="btn small ghost" data-act="compare">Compare the last two</button></div>' : ''}
       <input type="file" id="import-file" accept="application/json,.json" class="sr" aria-hidden="true" tabindex="-1">
-      <div class="card flat">${list.length ? list.map((s) => { const e = sessionEstimate(s); const l = bestLiking(s); return `<button class="entry" data-act="openEntry" data-id="${s.id}">
-        <span class="t">${s.starred ? '★ ' : ''}${esc(s.bean.name || 'Unnamed bean')}</span><span class="mono">${isNum(l) ? `♥ ${l}` : ''}</span>
-        <span class="s">${when(s.createdAt)} · ${esc(s.recipe.name.split(' ')[0])}${e ? ` · ≈${r2(e.est.central.cupTdsPercent)} % / ${r1(e.est.central.servedYieldPercent)} % <span class="tag model">model</span>` : ''} · ${esc(s.status)}${s.experiment ? ' · A/B' : ''}</span></button>`; }).join('') : '<p class="muted">No brews yet.</p>'}</div>
+      <div class="entries">${list.length ? list.map((s) => { const e = sessionEstimate(s); const l = bestLiking(s); return `<button class="entry" data-act="openEntry" data-id="${s.id}">
+        <span class="t">${s.starred ? '★ ' : ''}${esc(s.bean.name || 'Unnamed bean')}</span><span class="like">${isNum(l) ? `♥ ${l}` : ''}</span>
+        <span class="s">${when(s.createdAt)}, ${esc(s.recipe.name.split(' ')[0])}${s.experiment ? ', A/B test' : ''}${s.status !== 'complete' ? ` <span class="status">${esc(s.status)}</span>` : ''}</span>
+        ${e ? `<span class="pos">≈ ${r2(e.est.central.cupTdsPercent)} % TDS at ${r1(e.est.central.servedYieldPercent)} % <span class="tag model">model</span></span>` : ''}</button>`; }).join('') : '<div class="empty-state"><p>No brews yet. Your first one will appear here as soon as you start it.</p></div>'}</div>
+      <details class="sec"><summary>Backup and files</summary><div class="body">
+        <p class="small muted">A backup is one JSON file with every brew and a checksum. CSV is for spreadsheets.</p>
+        <div class="row"><button class="btn small" data-act="exportJSON">Export JSON</button><button class="btn small" data-act="exportCSV">Export CSV</button><button class="btn small" data-act="importPick">Import</button><button class="btn small ghost" data-act="exportDict">CSV column guide</button><button class="btn small ghost" data-act="help">How it works</button></div>
+      </div></details>
       ${state.legacy.length ? `<details class="sec"><summary>Archived legacy records (${state.legacy.length})</summary><div class="body"><p class="small muted">Imported verbatim from a non-ALIQUOT file (e.g. FRACT Lab). Nothing was converted or dropped; they are included in every backup.</p>
-        ${state.legacy.map((l) => `<p class="small">${esc(l.fileName || 'file')} · ${when(l.importedAt)}</p>`).join('')}</div></details>` : ''}
-      <p class="small muted">Storage: ${storageMode === 'indexeddb' ? 'on-device database' : 'browser fallback storage (less durable)'}${state.persisted ? ' · protected from automatic clearing' : ''}.</p>`;
+        ${state.legacy.map((l) => `<p class="small">${esc(l.fileName || 'file')}, ${when(l.importedAt)}</p>`).join('')}</div></details>` : ''}
+      <p class="small muted">Saved ${storageMode === 'indexeddb' ? 'in this phone’s app database' : 'in browser fallback storage, which is less durable'}${state.persisted ? ', protected from automatic clearing' : ''}.</p>`;
   }
   function viewImport() {
     const p = state.importPreview;
@@ -926,24 +992,26 @@
     if (!s) { state.journalId = null; return viewJournal(); }
     const inv = C.inventory(s);
     const cups = s.cups.map((c) => ({ c, ev: C.evaluateSessionCup(s, c.id) }));
-    return `<button class="btn small ghost" data-act="back">← Journal</button>
+    return `<button class="btn small ghost back" data-act="back">‹ Journal</button>
       <h1>${s.starred ? '★ ' : ''}${esc(s.bean.name || 'Unnamed bean')}</h1>
-      <p class="muted small">${when(s.createdAt)} · ${esc(s.recipe.name)} · ${esc(s.status)}</p>
-      <div class="row"><button class="btn small" data-act="star" data-id="${s.id}">${s.starred ? 'Unstar' : 'Star recipe'}</button>
+      <p class="muted small">${when(s.createdAt)}, ${esc(s.recipe.name)}${s.status !== 'complete' ? ` <span class="status">${esc(s.status)}</span>` : ''}</p>
+      ${s.fractions.some((f) => f.collected) ? rack(s, 'brew') : ''}
+      <div class="row entrytools"><button class="btn small" data-act="star" data-id="${s.id}">${s.starred ? 'Unstar' : 'Star recipe'}</button>
         ${s.status !== 'complete' ? `<button class="btn small primary" data-act="resume" data-id="${s.id}">Resume</button>` : ''}
-        <button class="btn small" data-act="open">Explore this brew</button><button class="btn small danger" data-act="del" data-id="${s.id}">Delete</button></div>
+        <button class="btn small" data-act="open">Explore this brew</button><span class="grow"></span><button class="btn small ghost danger" data-act="del" data-id="${s.id}">Delete</button></div>
       <div class="card"><h3 style="margin-top:0">Setup</h3><dl class="kv"><dt>Dose</dt><dd>${g2(s.dose.valueGrams)} g ${provTag(s.dose.provenance)}</dd>
         <dt>Grinder</dt><dd>${esc(s.equipment.grinder.name)} ${esc(s.equipment.grinder.setting)}</dd><dt>Dripper / filter</dt><dd>${esc(s.equipment.dripper)} / ${esc(s.equipment.filter)}</dd>
         <dt>Kettle</dt><dd>${isNum(s.equipment.kettleTempC.value) ? s.equipment.kettleTempC.value + ' °C' : '—'} ${provTag('nominal')}</dd><dt>Water</dt><dd>${esc(s.equipment.water || '—')}</dd></dl></div>
-      <div class="card"><h3 style="margin-top:0">Stages</h3>${stageSummary(s)}<p class="small muted">* recipe target (nominal) — actual water not entered.</p></div>
+      <div class="card"><h3 style="margin-top:0">Stages</h3>${stageSummary(s)}<p class="small muted">* Recipe target; the actual water wasn't entered.</p></div>
       <div class="card"><h3 style="margin-top:0">Fractions (g)</h3><table class="cmp"><thead><tr><th></th><th>Collected</th><th>Taken out</th><th>In cups</th><th>Left</th></tr></thead><tbody>
         ${s.fractions.map((f) => { const v = inv[f.id]; return `<tr><td>${esc(f.id)}</td><td>${g1(v.collected)}</td><td>${g1(v.sampled + v.lost)}</td><td>${g1(v.allocated)}</td><td>${g1(v.remaining)}</td></tr>`; }).join('')}</tbody></table>
-        <p class="small muted">Taken out = tasting samples + spills.</p></div>
-      ${cups.map(({ c, ev }) => `<div class="card"><h3 style="margin-top:0">${esc(c.label)}${c.code ? ` · code ${esc(c.code)}` : ''}${c.condition ? ` · ${esc(c.condition)}` : ''}</h3><dl class="kv">
+        <p class="small muted">Taken out means tasting samples and spills.</p></div>
+      ${cups.map(({ c, ev }) => `<div class="card"><h3 style="margin-top:0">${esc(c.label)}${c.code ? `, code ${esc(c.code)}` : ''}${c.condition ? `, ${esc(c.condition)}` : ''}</h3><dl class="kv">
         <dt>Cup mass (logged)</dt><dd>${g1(ev.masses.modelMass)} g</dd>${ev.masses.measuredFinalMass !== null ? `<dt>Weighed</dt><dd>${g1(ev.masses.measuredFinalMass)} g · ${esc(ev.masses.finalMassStatus)}</dd>` : ''}
         <dt>Measured strength</dt><dd>${ev.strength && ev.mode === 'measured' ? `${pct(ev.strength.cupTdsPercent, 3)} ${provTag(ev.strength.provenance)}` : 'unknown'}</dd></dl></div>`).join('')}
       ${s.cups.filter((c) => c.blendedAt).map((c) => positionCard(s, c, C.cupInputFromSession(s, c.id))).join('')}
-      <div class="card"><h3 style="margin-top:0">Tasting</h3>${s.tastings.length ? s.tastings.map((t) => `<p class="small">${t.fractionId ? 'Fraction ' + esc(t.fractionId) : esc((s.cups.find((c) => c.id === t.cupId) || {}).label || '')}${t.round ? ` · ~${t.round} °C` : ''}${isNum(t.measuredTempC) ? ` (measured ${t.measuredTempC} °C)` : ''} · liking <b>${t.liking ?? '–'}</b> · ${ATTRS.map(([a, l]) => isNum(t.intensity[a]) ? `${l.split(' ')[0].toLowerCase()} ${t.intensity[a]}` : '').filter(Boolean).join(', ')}${t.descriptors.length ? ' · ' + esc(t.descriptors.join(', ')) : ''}</p>`).join('') : '<p class="muted small">None recorded.</p>'}
+      <div class="card"><h3 style="margin-top:0">Tasting</h3>${s.tastings.length ? s.tastings.map((t) => `<div class="tasting"><p><b>${t.fractionId ? 'Fraction ' + esc(t.fractionId) : esc((s.cups.find((c) => c.id === t.cupId) || {}).label || '')}${t.round ? ` at ~${t.round} °C` : ''}</b>${isNum(t.measuredTempC) ? ` <span class="muted">(measured ${t.measuredTempC} °C)</span>` : ''}<span class="like">${isNum(t.liking) ? `♥ ${t.liking}` : ''}</span></p>
+          <p class="small muted">${ATTRS.map(([a, l]) => isNum(t.intensity[a]) ? `${l.split(' ')[0].toLowerCase()} ${t.intensity[a]}` : '').filter(Boolean).join(', ')}${t.descriptors.length ? `. ${esc(t.descriptors.join(', '))}` : ''}</p></div>`).join('') : '<p class="muted small">None recorded.</p>'}
         ${s.preferences.length ? `<p class="small">Preferences: ${s.preferences.map((p) => `~${p.round} °C → ${p.preferredCupId ? esc((s.cups.find((c) => c.id === p.preferredCupId) || {}).condition || p.preferredCupId) : 'none'}`).join('; ')}</p>` : ''}</div>
       <label class="field"><span>Notes</span><textarea data-field="notes" data-id="${s.id}">${esc(s.notes)}</textarea></label>`;
   }
@@ -954,7 +1022,7 @@
     const ids = [...new Set([...a.fractions, ...b.fractions].map((f) => f.id))];
     const ev = (s) => C.evaluateSessionCup(s, s.cups[0].id);
     const hold = (s, i) => { const st = s.stages[i]; if (!st) return '—'; const t = C.stageTiming(st, now(), s.brewStartAt); return isNum(t.actualHoldSec) ? Math.round(t.actualHoldSec) + ' s' : '—'; };
-    return `<button class="btn small ghost" data-act="compare">← Journal</button><h1>Last two brews</h1>
+    return `<button class="btn small ghost back" data-act="compare">‹ Journal</button><h1>Last two brews</h1>
       <div class="card"><table class="cmp"><thead><tr><th></th><th>${when(a.createdAt)}</th><th>${when(b.createdAt)}</th></tr></thead><tbody>
       ${row('Bean', esc(a.bean.name), esc(b.bean.name))}${row('Recipe', esc(a.recipe.id), esc(b.recipe.id))}${row('Dose', g2(a.dose.valueGrams), g2(b.dose.valueGrams))}
       ${row('Grind', esc(a.equipment.grinder.setting), esc(b.equipment.grinder.setting))}
@@ -1064,18 +1132,18 @@
     const history = state.sessions.filter((x) => x.id !== s.id).flatMap((x) => x.tastings.filter((t) => t.cupId && !t.fractionId));
     const cmp = latest ? C.compareTasting(ex, latest, history) : [];
     const youWord = (d) => (d > 0 ? 'higher' : d < 0 ? 'lower' : 'middling');
-    return `<details class="sec"${latest ? ' open' : ''}><summary>Expected taste<span class="small muted hint">${latest ? '' : ' — tap to reveal'}</span></summary><div class="body">
+    return `<details class="sec"${latest ? ' open' : ''}><summary>Expected taste<span class="small muted hint">${latest ? '' : 'tap to reveal'}</span></summary><div class="body">
       ${latest ? '' : '<p class="small muted">Taste first, then reveal: knowing a prediction changes what you notice (expectation bias).</p>'}
       <p><b>${esc(ex.headline)}</b></p>
       ${ex.agreement ? `<p class="small muted">${esc(ex.agreement)} A refractometer reading would settle the strength and sharpen every line.</p>` : ''}
       <ul class="tendencies">
-        ${ex.items.map((i) => `<li><span class="lbl">${esc(i.label)}</span><span class="tend"><span aria-hidden="true">${ARROW[i.dir]}</span> ${esc(i.word)}</span><span class="conf conf-${i.confidence}">${i.confidence} · ${i.agree}/${i.total}</span></li>`).join('')}
+        ${ex.items.map((i) => `<li><span class="lbl">${esc(i.label)}</span><span class="tend"><span aria-hidden="true">${ARROW[i.dir]}</span> ${esc(i.word)}</span><span class="conf conf-${i.confidence}">${i.confidence}, ${i.agree} of ${i.total}</span></li>`).join('')}
       </ul>
       ${ex.flags.map((f) => `<p class="small"><span class="tag warn">outside studied range</span> ${esc(f)}</p>`).join('')}
       ${ex.design ? `<p class="small"><b>Your blend design.</b> ${esc(ex.design)}</p>` : ''}
       ${vsPrev ? `<p class="small"><b>${esc(vsPrev.sentence)}</b> <span class="muted">${esc(vsPrev.note)}</span></p>` : ''}
       ${cmp.length ? `<h3>You tasted vs expected</h3><table class="cmp taste-exp"><thead><tr><th>Attribute</th><th>You</th><th>Verdict</th></tr></thead><tbody>
-        ${cmp.map((c) => `<tr><td>${esc(c.label)}</td><td>${c.rating}/5 · ${youWord(c.tasted)}</td><td>${esc(c.verdict)}</td></tr>`).join('')}
+        ${cmp.map((c) => `<tr><td>${esc(c.label)}</td><td>${c.rating} of 5, ${youWord(c.tasted)}</td><td>${esc(c.verdict)}</td></tr>`).join('')}
         </tbody></table><p class="small muted">"You" is compared with ${esc(cmp[0].baselineKind)}. Clean finish is read as the opposite of astringency.</p>` : ''}
       <p class="small muted">${ex.notPredicted.map(esc).join(' ')} ${esc(ex.basis)}</p>
       <details class="sec"><summary>Evidence for each line</summary><div class="body">${ex.items.map((i) => `<p class="small"><b>${esc(i.label)}:</b> ${esc(i.evidence)} <span class="muted">[${i.sources.join(', ')}]</span></p>`).join('')}</div></details>
@@ -1111,11 +1179,11 @@
       return `<p class="small"><span class="tag measured">measured</span> ${r2(m)} % vs model ${r2(c.cupTdsPercent)} % (${m - c.cupTdsPercent >= 0 ? '+' : ''}${r2(m - c.cupTdsPercent)} pp) — ${inRange ? 'inside' : 'outside'} the model range. Measured readings are what count; they are the data a personal calibration needs.</p>`;
     })() : '';
     return `<div class="card position">
-      <h3 style="margin-top:0">Where this brew sits ${est.ok ? '<span class="tag model">theoretical · not measured</span>' : ''}</h3>
+      <h3 style="margin-top:0">Where this brew sits ${est.ok ? '<span class="tag model">theoretical, not measured</span>' : ''}</h3>
       ${chart}
       <p class="small legend"><span><span class="key k-model"></span>cup (model)</span><span><span class="key k-band"></span>range</span><span><span class="key k-whole"></span>whole brew</span><span><span class="key k-ratio"></span>mass line</span><span><span class="key k-ref"></span>SCA box</span></p>
       ${est.ok ? `<div class="stats">
-        <div class="stat"><span class="lab">Cup strength</span><span class="val">≈ ${r2(c.cupTdsPercent)} %</span><span class="rng">TDS · range ${r2(rg.cupTdsPercent[0])}–${r2(rg.cupTdsPercent[1])}</span></div>
+        <div class="stat"><span class="lab">Cup strength (TDS)</span><span class="val">≈ ${r2(c.cupTdsPercent)} %</span><span class="rng">range ${r2(rg.cupTdsPercent[0])}–${r2(rg.cupTdsPercent[1])}</span></div>
         <div class="stat"><span class="lab">Extraction (served cup)</span><span class="val">≈ ${r1(c.servedYieldPercent)} %</span><span class="rng">range ${r1(rg.servedYieldPercent[0])}–${r1(rg.servedYieldPercent[1])}</span></div>
         <div class="stat"><span class="lab">Whole brew, all of E/M/L</span><span class="val">≈ ${r2(c.wholeBrewTdsPercent)} %</span><span class="rng">TDS at ${r1(c.recoveredYieldPercent)} % extraction</span></div>
         <div class="stat"><span class="lab">From grounds incl. bed liquid</span><span class="val">≈ ${r1(c.groundsExtractionPercent)} %</span><span class="rng">range ${r1(rg.groundsExtractionPercent[0])}–${r1(rg.groundsExtractionPercent[1])}</span></div>
@@ -1183,7 +1251,7 @@
     const prefTrials = state.sessions.flatMap((x) => (x.preferences || []).map((p) => ({ preferred: p.preferredCupId ? ((x.cups.find((c) => c.id === p.preferredCupId) || {}).label || '').replace('Cup ', '') : 'none', condition: p.preferredCupId ? (x.cups.find((c) => c.id === p.preferredCupId) || {}).condition : null })));
     const ps = C.preferenceSummary(prefTrials);
     return `<div class="sheet" role="dialog" aria-label="Explore"><div class="inner">${close}
-      <p class="small muted">${esc(s.bean.name || 'Unnamed bean')} · ${when(s.createdAt)} · ${esc(cup.label)}. Nothing here is needed to brew.</p>
+      <p class="small muted">${esc(s.bean.name || 'Unnamed bean')}, ${when(s.createdAt)}, ${esc(cup.label.toLowerCase())}. Nothing here is needed to brew.</p>
       ${planned ? '<div class="banner">Showing the <b>planned</b> blend — nothing has been poured into the cup yet.</div>' : ''}
 
       <details class="sec" open><summary>Strength &amp; Brewing Control Chart</summary><div class="body">
@@ -1201,7 +1269,7 @@
       <details class="sec"><summary>Measured TDS (refractometer)</summary><div class="body">
         <p class="small muted">Coffee-specific TDS from an instrument only. Water ppm/conductivity is not coffee TDS and is never subtracted automatically.</p>
         <label class="field"><span>Instrument</span><input id="tds-instrument" placeholder="e.g. DiFluid R2 (calibrated …)"></label>
-        ${collected.map((f) => `<label class="field"><span>${esc(f.label)} TDS (%)</span><input inputmode="decimal" data-field="tds" data-frac="${esc(f.id)}" value="${f.concentration.provenance === 'measured_tds' ? +(f.concentration.value * 100).toFixed(4) : ''}"></label>`).join('')}
+        ${collected.map((f) => `<label class="field"><span>${esc(fracName(f.label))} TDS (%)</span><input inputmode="decimal" data-field="tds" data-frac="${esc(f.id)}" value="${f.concentration.provenance === 'measured_tds' ? +(f.concentration.value * 100).toFixed(4) : ''}"></label>`).join('')}
         <label class="field"><span>${esc(cup.label)} final TDS (%)</span><input inputmode="decimal" data-field="tds" data-cup="${cup.id}" value="${cup.measuredCupTds ? +(cup.measuredCupTds.value * 100).toFixed(4) : ''}"></label>
       </div></details>
 
@@ -1284,17 +1352,18 @@
       <div class="sheethead"><h1 style="margin:0">Scale</h1><span class="spacer"></span><button class="btn small" data-act="close">Done</button></div>
       <div class="card"><p><span class="pill"><span class="dot"></span>Manual</span></p>
       <p>This web edition reads no Bluetooth. Safari on iPhone does not offer Web Bluetooth, so a web page cannot talk to the Black Mirror 2.</p>
-      <p>Read the number on the scale display and type it in. Each weight is stored as <span class="tag measured">scale · manual</span> with the time you entered it.</p>
+      <p>Read the number on the scale display and type it in. Each weight is stored as <span class="tag measured">weighed</span> with the time you entered it.</p>
       <p class="small muted">Bluetooth lives in the native ALIQUOT iPhone project (in this repository). It stays labelled experimental until it has been tested against your actual scale.</p></div>
     </div></div>`;
   }
   function viewWalkthrough() {
     return `<div class="walk" role="dialog" aria-label="How ALIQUOT works"><div class="panel">
-      <h2 style="margin-top:0">15-second walkthrough</h2>
-      <ol><li><b>Brew</b>: tap Start. For each fraction: tare, pour, tap <b>I finished pouring</b>, wait for the hold, <b>Open valve</b>, tap <b>Flow stopped</b>, type the grams.</li>
-      <li><b>Mix</b>: tare the carafe and follow the scale targets — M, then L, then 65 % of what E you have, then bypass water.</li>
-      <li><b>Taste</b> at ~60 °C and ~45 °C. <b>Journal</b> saves everything as you go.</li></ol>
-      <p class="small muted">After mixing you'll see where the brew sits on the brewing chart and its expected taste — both theoretical and labelled so. Only a refractometer can measure strength.</p>
+      <div class="walkmark" aria-hidden="true"><svg class="mark" viewBox="0 0 26 22"><rect class="fe" x="1" y="7" width="6" height="14" rx="1.5"/><rect class="fm" x="10" y="2" width="6" height="19" rx="1.5"/><rect class="fl" x="19" y="11.5" width="6" height="9.5" rx="1.5"/></svg></div>
+      <h2 style="margin-top:0">Three fractions, one cup</h2>
+      <ol><li><b>Brew.</b> For each fraction: tare, pour, tap <b>I finished pouring</b>, wait out the hold, tap <b>Open valve</b>, then <b>Flow stopped</b>, and type the grams.</li>
+      <li><b>Mix.</b> Tare the carafe and pour to each scale reading: M, then L, then 65 % of your E, then the bypass water.</li>
+      <li><b>Taste</b> at about 60 °C and 45 °C. The journal saves everything as you go.</li></ol>
+      <p class="small muted">After mixing you'll see where the cup sits on the brewing chart and how it should taste. Both are theoretical and marked that way; only a refractometer measures strength.</p>
       <button class="btn primary block" data-act="walkDone">Got it</button></div></div>`;
   }
 
@@ -1407,6 +1476,8 @@
     if (state.tab !== 'brew' || state.sheet) return;
     const c = root.querySelector('[data-tick="clock"]');
     if (!c) return;
+    const lv = root.querySelector('[data-tick="level"]');
+    if (lv && tm.phase === 'hold' && isNum(st.holdSec) && st.holdSec > 0) lv.style.setProperty('--p', Math.min(1, 1 - tm.holdRemainingSec / st.holdSec).toFixed(3));
     if (tm.phase === 'hold') c.textContent = mmss(tm.holdRemainingSec);
     else if (tm.phase === 'open-now') c.textContent = '+' + mmss(tm.overrunSec);
     else if (tm.phase === 'ready-to-open') c.textContent = mmss(tm.holdElapsedSec);

@@ -47,16 +47,20 @@ struct RootView: View {
             v.background(Theme.bg)
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) {
-                        VStack(alignment: .leading, spacing: 0) {
-                            Text("ALIQUOT").font(.subheadline.weight(.bold)).tracking(3)
-                            Text("COFFEE LAB").font(.caption2).tracking(1.5).foregroundStyle(Theme.muted)
-                        }.accessibilityElement(children: .combine)
+                        HStack(spacing: 7) {
+                            HStack(alignment: .bottom, spacing: 2.5) {
+                                RoundedRectangle(cornerRadius: 1.5).fill(Theme.e).frame(width: 5.5, height: 13)
+                                RoundedRectangle(cornerRadius: 1.5).fill(Theme.m).frame(width: 5.5, height: 18)
+                                RoundedRectangle(cornerRadius: 1.5).fill(Theme.l).frame(width: 5.5, height: 9)
+                            }.accessibilityHidden(true)
+                            Text("Aliquot").font(.system(.headline, design: .serif).weight(.semibold))
+                        }.accessibilityElement(children: .combine).accessibilityLabel("ALIQUOT Coffee Lab")
                     }
                     ToolbarItemGroup(placement: .topBarTrailing) {
                         Button { showScale = true } label: {
                             HStack(spacing: 6) {
-                                Circle().fill(scale.isConnected ? Theme.accent : Theme.mineral).frame(width: 8, height: 8)
-                                Text("Scale: \(scale.pillText)").font(.caption)
+                                Circle().fill(scale.isConnected ? Theme.text : Color.clear).overlay(Circle().strokeBorder(Theme.muted, lineWidth: 1.5)).frame(width: 8, height: 8)
+                                Text(scale.pillText).font(.subheadline).foregroundStyle(Theme.muted)
                             }
                         }
                         .accessibilityLabel("Scale connection: \(scale.pillText). Opens scale details.")

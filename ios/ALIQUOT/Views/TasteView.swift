@@ -13,7 +13,7 @@ struct TasteView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                Text("Taste").font(.largeTitle.bold())
+                Text("Taste").font(.system(.largeTitle, design: .serif).weight(.semibold))
                 if let s = model.active { content(s) } else { Card { Text("No brew selected. Resume one from Journal.") } }
             }
             .padding()

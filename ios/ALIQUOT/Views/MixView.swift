@@ -11,15 +11,16 @@ struct MixView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                Text("Mix").font(.largeTitle.bold())
+                Text("Mix").font(.system(.largeTitle, design: .serif).weight(.semibold))
                 if let s = model.active {
                     if s.status == "brewing" {
-                        Card { Text("Finish collecting the fractions first (stage \(s.stageIndex + 1) of \(s.stages.count)).") }
+                        RackView(session: s)
+                        Text("Collect all the fractions first. You're on stage \(s.stageIndex + 1) of \(s.stages.count).").foregroundStyle(Theme.muted)
                     } else {
                         mixBody(s)
                     }
                 } else {
-                    Card { Text("No brew in progress. Start one on Brew, or resume one from Journal.") }
+                    Text("Nothing to mix yet. Start a brew, or resume one from the journal.").foregroundStyle(Theme.muted)
                 }
             }
             .padding()
@@ -36,6 +37,7 @@ struct MixView: View {
         let cur = steps.firstIndex { !$0.done }
         let ev = evaluate(s, cupId: cup.id)
         let inv = inventory(s)
+        RackView(session: s, mixCup: cup, steps: steps)
         if s.cups.count > 1 {
             Picker("Cup", selection: $model.cupId) { ForEach(s.cups, id: \.id) { c in Text(c.label + (c.blendedAt != nil ? " ✓" : "")).tag(c.id) } }
                 .pickerStyle(.segmented)
@@ -56,13 +58,17 @@ struct MixView: View {
             let prev = i > 0 && i - 1 < cup.steps.count ? cup.steps[i - 1].reading : 0
             let target = prev + (st.target ?? 0)
             Card {
-                HStack { Text("STEP \(i + 1) OF \(steps.count)").font(.caption).tracking(2).foregroundStyle(Theme.muted); Spacer(); if let c = cup.code { Text("code \(c)").font(Theme.mono) } }
-                Text(st.kind == "fraction" ? "Pour \(st.label)" : "Add \(st.label)").font(.title2.bold())
-                if i == 0 { Text("Place the empty mixing carafe on the scale and tare to 0.0 g.").font(.subheadline) }
-                HStack { Text("GRAMS NOW").font(.caption).tracking(2).foregroundStyle(Theme.muted); Spacer(); Text("\(fmt1(st.target)) g").font(.system(size: 30, design: .monospaced)) }
-                HStack { Text("SCALE TARGET").font(.caption).tracking(2).foregroundStyle(Theme.muted); Spacer(); Text("\(fmt1(target)) g").font(.system(size: 30, design: .monospaced)) }
-                if st.kind == "fraction" && st.ref == "E" { Text("E is the most concentrated part — pour slowly near the end.").font(.footnote).foregroundStyle(Theme.muted) }
-                Text("Scale now reads").font(.caption).foregroundStyle(Theme.muted)
+                HStack { Text("Step \(i + 1) of \(steps.count)").font(.subheadline).foregroundStyle(Theme.muted); Spacer(); if let c = cup.code { Text("Code \(c)").font(.subheadline).foregroundStyle(Theme.muted) } }
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Circle().fill(st.kind == "fraction" ? fractionColor(s, st.ref) : Theme.water).frame(width: 12, height: 12)
+                    Text(st.kind == "fraction" ? "Pour \(fracName(st.label))" : "Add \(st.label.prefix(1).lowercased() + st.label.dropFirst())")
+                        .font(.system(.title2, design: .serif).weight(.semibold))
+                }
+                if i == 0 { Text("Put the empty mixing carafe on the scale and tare it to 0.0 g.").font(.subheadline) }
+                HStack(alignment: .firstTextBaseline) { Text("Scale should read").foregroundStyle(Theme.muted); Spacer(); Text("\(fmt1(target)) g").font(.system(size: 40, weight: .medium, design: .serif).monospacedDigit()) }
+                HStack(alignment: .firstTextBaseline) { Text("This pour").font(.subheadline).foregroundStyle(Theme.muted); Spacer(); Text("\(fmt1(st.target)) g").font(Theme.figure).foregroundStyle(Theme.muted) }
+                if st.kind == "fraction" && st.ref == "E" { Text("E is the most concentrated part. Pour slowly near the end.").font(.footnote).foregroundStyle(Theme.muted) }
+                Text("The scale now reads").font(.caption).foregroundStyle(Theme.muted)
                 GramsField(label: "Scale reading after this pour", text: $reading)
                 GiantButton(title: "Record") {
                     let value = parseNumber(reading) ?? target
@@ -76,13 +82,16 @@ struct MixView: View {
             }
         } else if let ev = ev {
             Card {
-                Text("\(cup.label) is mixed").font(.title3.bold())
+                Text("\(cup.label) is mixed").font(.system(.title2, design: .serif).weight(.semibold))
                 row("Cup mass from logged pours", "\(fmt1(ev.masses.modelMass)) g")
                 ForEach(ev.masses.perFraction.filter { $0.selected > 0 }, id: \.id) { p in row("\(p.id) in cup", "\(fmt2(p.selected)) g") }
                 row("Bypass water", "\(fmt1(ev.masses.bypassGrams)) g")
                 ForEach(ev.masses.perFraction.filter { ($0.reserved ?? 0) > 0.05 }, id: \.id) { p in
-                    Text("\(p.id) RESERVED \(fmt2(p.reserved)) g").font(.caption.weight(.bold)).tracking(1)
-                        .padding(6).overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.accent)).foregroundStyle(Theme.accent)
+                    HStack(spacing: 6) {
+                        Circle().fill(fractionColor(s, p.id)).frame(width: 10, height: 10)
+                        Text("\(p.id) reserved \(fmt2(p.reserved)) g").font(.subheadline.weight(.semibold))
+                    }
+                    .padding(.horizontal, 12).padding(.vertical, 6).overlay(Capsule().strokeBorder(Theme.edge))
                 }
                 Text("Weighed the served cup separately? (optional)").font(.caption).foregroundStyle(Theme.muted)
                 HStack {

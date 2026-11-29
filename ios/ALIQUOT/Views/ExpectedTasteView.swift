@@ -41,7 +41,7 @@ struct ExpectedTasteView: View {
                     Spacer()
                     VStack(alignment: .trailing, spacing: 2) {
                         Text("\(arrows[i.dir] ?? "") \(i.word)").font(.subheadline)
-                        Text("\(i.confidence.uppercased()) · \(i.agree ?? 0)/\(i.total)").font(.caption2.weight(.bold))
+                        Text("\(i.confidence), \(i.agree ?? 0) of \(i.total)").font(.caption.weight(.semibold))
                             .foregroundStyle(i.confidence == "likely" ? Theme.accent : i.confidence == "leaning" ? Theme.model : Theme.muted)
                     }
                 }

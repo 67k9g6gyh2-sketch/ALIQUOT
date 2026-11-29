@@ -1,7 +1,8 @@
 /* ALIQUOT service worker: cache-first, same-origin only, versioned. */
-const VERSION = 'aliquot-web-1.2.0';
+const VERSION = 'aliquot-web-1.3.0';
 const ASSETS = ['./', 'index.html', 'styles.css', 'core.js', 'app.js', 'manifest.webmanifest', 'bibliography.json',
-  'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png', 'icons/apple-touch-icon.png'];
+  'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png', 'icons/apple-touch-icon.png',
+  'fonts/Bitter-var.woff', 'fonts/FiraSans-Regular.woff', 'fonts/FiraSans-SemiBold.woff'];
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(VERSION).then((c) => c.addAll(ASSETS.map((u) => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });

@@ -19,7 +19,7 @@ struct BrewPositionView: View {
             HStack { Text("Where this brew sits").font(.headline); if est.ok { ProvTag(provenance: ExtractionModel.provenance) } }
             chart(est, measured: measured, slope: slope).frame(height: 240)
                 .accessibilityLabel(est.central.map { "Theoretical estimate: \(fmt2($0.cupTdsPercent)) percent TDS at \(fmt1($0.servedYieldPercent)) percent extraction" } ?? "No theoretical estimate")
-            Text("◇ cup (model) · ▬ range · ◆ whole brew · — mass line · ⬚ SCA box")
+            Text("◇ cup (model)   ▬ range   ◆ whole brew   — mass line   ⬚ SCA box")
                 .font(.caption2).foregroundStyle(Theme.muted)
             if let c = est.central {
                 LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
@@ -62,7 +62,7 @@ struct BrewPositionView: View {
     private func tile(_ label: String, _ value: String, _ sub: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(label).font(.caption2).foregroundStyle(Theme.muted)
-            Text(value).font(.system(.title3, design: .monospaced)).foregroundStyle(Theme.model)
+            Text(value).font(.system(.title3, design: .serif).weight(.medium).monospacedDigit()).foregroundStyle(Theme.text)
             Text(sub).font(.caption2).foregroundStyle(Theme.muted)
         }
         .padding(8).frame(maxWidth: .infinity, alignment: .leading)

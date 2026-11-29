@@ -1,10 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <!-- Three separated aliquots in proportion to V4.2's 60 : 80 : 40 g stages (E citrus, M parchment, L mineral). -->
-  <rect width="512" height="512" fill="#17130f"/>
-  <g stroke-linecap="round" stroke-width="44" fill="none">
-    <line x1="120" y1="160" x2="324" y2="160" stroke="#d6e26b"/>
-    <line x1="120" y1="240" x2="392" y2="240" stroke="#efe7d8"/>
-    <line x1="120" y1="320" x2="256" y2="320" stroke="#8f958f"/>
-  </g>
-  <text x="120" y="430" font-family="Helvetica, Arial, sans-serif" font-weight="700" font-size="56" letter-spacing="10" fill="#efe7d8">A/</text>
+  <!-- Three beakers holding V4.2's fractions in 60 : 80 : 40 g proportion: Early dark, Middle amber, Late pale. -->
+  <rect width="512" height="512" fill="#1d2733"/>
+  <clipPath id="c92"><path d="M92 158 V354 Q92 370 108 370 H156 Q172 370 172 354 V158 Z"/></clipPath><rect clip-path="url(#c92)" x="92" y="223.0" width="80" height="149.0" fill="#b0643a"/><path d="M83 154 H92 V354 Q92 370 108 370 H156 Q172 370 172 354 V154 H181" fill="none" stroke="#e6e9e3" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/><path d="M172 210 h-18 M172 262 h-30 M172 314 h-18" stroke="#e6e9e3" stroke-width="5" stroke-linecap="round" opacity=".5"/><clipPath id="c216"><path d="M216 158 V354 Q216 370 232 370 H280 Q296 370 296 354 V158 Z"/></clipPath><rect clip-path="url(#c216)" x="216" y="174.0" width="80" height="198.0" fill="#d2914a"/><path d="M207 154 H216 V354 Q216 370 232 370 H280 Q296 370 296 354 V154 H305" fill="none" stroke="#e6e9e3" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/><path d="M296 210 h-18 M296 262 h-30 M296 314 h-18" stroke="#e6e9e3" stroke-width="5" stroke-linecap="round" opacity=".5"/><clipPath id="c340"><path d="M340 158 V354 Q340 370 356 370 H404 Q420 370 420 354 V158 Z"/></clipPath><rect clip-path="url(#c340)" x="340" y="272.0" width="80" height="100.0" fill="#e8c887"/><path d="M331 154 H340 V354 Q340 370 356 370 H404 Q420 370 420 354 V154 H429" fill="none" stroke="#e6e9e3" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/><path d="M420 210 h-18 M420 262 h-30 M420 314 h-18" stroke="#e6e9e3" stroke-width="5" stroke-linecap="round" opacity=".5"/>
 </svg>

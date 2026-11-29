@@ -35,7 +35,7 @@ struct BrewHomeView: View {
                         Button("Resume latest") { model.resume(latest.id) }
                     }
                 }
-                Text("Brew").font(.largeTitle.bold())
+                Text("Brew").font(.system(.largeTitle, design: .serif).weight(.semibold))
                 GiantButton(title: "Start \(r.name.components(separatedBy: " ").first ?? r.name)") { start(su) }
                 Text("\(r.name) · \(fmt1(parseNumber(doseText) ?? su.dose)) g · \(r.stages.map { "\(Int($0.waterGrams)) g" }.joined(separator: " / "))\(r.bypass.isEmpty ? "" : " · bypass " + r.bypass.map { "\(Int($0.grams)) g" }.joined(separator: " + "))")
                     .font(.footnote).foregroundStyle(Theme.muted)
@@ -117,28 +117,33 @@ struct StageView: View {
         let next = s.stageIndex + 1 < s.stages.count ? s.stages[s.stageIndex + 1] : nil
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 6) {
-                    ForEach(0..<s.stages.count, id: \.self) { i in
-                        Capsule().fill(i < s.stageIndex ? Theme.mineral : i == s.stageIndex ? Theme.accent : Theme.line).frame(height: 6)
-                    }
-                }.accessibilityHidden(true)
-                HStack {
-                    Text("FRACTION \(st.label.uppercased())").font(.caption).tracking(3).foregroundStyle(Theme.muted)
-                    Spacer()
-                    Text("\(s.stageIndex + 1) / \(s.stages.count)").font(Theme.mono).foregroundStyle(Theme.muted)
-                }
+                RackView(session: s)
                 HStack(alignment: .firstTextBaseline) {
-                    Text("POUR UNTIL").font(.caption).tracking(2).foregroundStyle(Theme.muted)
+                    Circle().fill(fracs.first.map { fractionColor(s, $0.id) } ?? Theme.m).frame(width: 14, height: 14)
+                    Text(st.label).font(.system(.largeTitle, design: .serif).weight(.semibold))
                     Spacer()
-                    Text("\(fmt1(st.waterTarget)) g").font(.system(size: 34, design: .monospaced))
+                    Text("Stage \(s.stageIndex + 1) of \(s.stages.count)").font(.subheadline).foregroundStyle(Theme.muted)
                 }
-                HStack {
-                    Text("WATER TEMP").font(.caption).tracking(2).foregroundStyle(Theme.muted)
-                    Spacer()
-                    Text(s.equipment.kettleTempC.value.map { "\(fmtPct($0)) °C" } ?? "—").font(Theme.mono)
-                    ProvTag(provenance: Prov.nominal)
+                VStack(spacing: 10) {
+                    if tm.phase == .pour {
+                        Text("Pour to").font(.subheadline).foregroundStyle(Theme.muted)
+                        Text("\(fmt1(st.waterTarget)) g").font(.system(size: 72, weight: .regular, design: .serif).monospacedDigit())
+                            .minimumScaleFactor(0.6).lineLimit(1)
+                        if let k = s.equipment.kettleTempC.value {
+                            HStack(spacing: 6) { Text("Kettle \(fmtPct(k)) °C").font(.subheadline).foregroundStyle(Theme.muted); ProvTag(provenance: Prov.nominal) }
+                        }
+                    } else {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text("Poured").font(.subheadline).foregroundStyle(Theme.muted)
+                            Spacer()
+                            Text("\(fmt1(st.waterTarget)) g").font(Theme.figure)
+                        }
+                    }
+                    phaseView(s, st, tm, fracs)
                 }
-                phaseView(s, st, tm, fracs)
+                .padding(16)
+                .background(Theme.card, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Theme.text, lineWidth: 1.5))
                 DisclosureGroup("Water actually added") {
                     HStack {
                         TextField("\(fmt1(st.waterTarget)) (nominal)", text: $waterText).keyboardType(.decimalPad).textFieldStyle(.roundedBorder)
@@ -146,16 +151,18 @@ struct StageView: View {
                     }
                     if let w = st.water { HStack { Text("\(fmt1(w.valueGrams)) g"); ProvTag(provenance: w.provenance) } }
                 }
+                Text(next.map { "Next: \($0.kind == "closed" ? "close the valve, then " : "")add \(Int($0.waterTarget)) g for \($0.label)." } ?? "Next: mix the cup.")
                 HStack {
-                    Button("Undo") { model.undo() }.buttonStyle(.bordered)
-                    Button("Save & leave") { model.leave() }.buttonStyle(.bordered)
+                    Button("Undo") { model.undo() }
+                    Button("Save & leave") { model.leave() }
                     Spacer()
-                    Button("Discard", role: .destructive) { showDiscard = true }.buttonStyle(.bordered)
+                    Button("Discard", role: .destructive) { showDiscard = true }
                 }
-                Text(next.map { "Next: \($0.kind == "closed" ? "close valve, " : "")add \(Int($0.waterTarget)) g for \($0.label)" } ?? "Next: mix the cup")
-                    .font(.footnote).foregroundStyle(Theme.muted)
-                Text("Timers run from tap timestamps, so they survive app switching. A notification fires when a hold ends while ALIQUOT is in the background (if allowed).")
-                    .font(.caption).foregroundStyle(Theme.muted)
+                .buttonStyle(.borderless).font(.body.weight(.semibold)).tint(Theme.text)
+                if s.stageIndex == 0 && tm.phase == .pour {
+                    Text("Timers run from your taps, so they survive app switching. If you allow notifications, one arrives when a hold ends while Aliquot is in the background.")
+                        .font(.caption).foregroundStyle(Theme.muted)
+                }
             }
             .padding()
         }
@@ -165,9 +172,10 @@ struct StageView: View {
     private func phaseView(_ s: Session, _ st: Stage, _ tm: StageTiming, _ fracs: [Fraction]) -> some View {
         switch tm.phase {
         case .pour:
-            Text(st.events.pourStartAt.map { mmss((nowMs() - $0) / 1000) } ?? "00:00")
-                .font(Theme.bigDigits).frame(maxWidth: .infinity)
-            Text("\(st.kind == "closed" ? "Switch CLOSED." : "Valve OPEN.") Tare, then pour \(Int(st.waterTarget)) g.")
+            if let p = st.events.pourStartAt {
+                Text(mmss((nowMs() - p) / 1000)).font(.system(size: 36, weight: .light, design: .serif).monospacedDigit()).foregroundStyle(Theme.muted)
+            }
+            Text("\(st.kind == "closed" ? "Valve closed." : "Valve open.") Tare, then pour \(Int(st.waterTarget)) g.")
                 .frame(maxWidth: .infinity).foregroundStyle(Theme.muted)
             if st.holdUntilBrewClockSec != nil && st.events.pourStartAt == nil {
                 GiantButton(title: "Start pouring") { model.pourStart() }
@@ -180,24 +188,34 @@ struct StageView: View {
         case .hold, .openNow, .readyToOpen:
             let alert = tm.phase == .openNow
             Text(tm.phase == .hold ? mmss(tm.holdRemainingSec) : alert ? "+" + mmss(tm.overrunSec) : mmss(tm.holdElapsedSec))
-                .font(Theme.bigDigits).foregroundStyle(alert ? Theme.accent : Theme.text).frame(maxWidth: .infinity)
+                .font(Theme.bigDigits).foregroundStyle(Theme.text).frame(maxWidth: .infinity).minimumScaleFactor(0.6).lineLimit(1)
                 .accessibilityLabel(tm.phase == .hold ? "Hold, \(Int(tm.holdRemainingSec ?? 0)) seconds left" : "Hold complete")
-            Text(tm.phase == .hold ? "Holding \(Int(st.holdSec ?? 0)) s after pour end" : alert ? "Hold complete — open the valve" : "No timed hold — open when ready")
-                .frame(maxWidth: .infinity).foregroundStyle(Theme.muted)
+            if let h = st.holdSec, h > 0 {
+                let p = tm.phase == .hold ? min(1, 1 - (tm.holdRemainingSec ?? 0) / h) : 1
+                GeometryReader { g in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Theme.bg)
+                        Capsule().fill(fracs.first.map { fractionColor(s, $0.id) } ?? Theme.m).frame(width: g.size.width * p)
+                    }
+                }
+                .frame(height: 8).accessibilityHidden(true)
+            }
+            Text(tm.phase == .hold ? "Holding \(Int(st.holdSec ?? 0)) s after the pour" : alert ? "Hold done. Open the valve now." : "No timed hold. Open the valve when ready.")
+                .frame(maxWidth: .infinity).foregroundStyle(alert ? Theme.text : Theme.muted).fontWeight(alert ? .semibold : .regular)
             GiantButton(title: "Open valve", primary: tm.phase != .hold) { model.valveOpen() }
             if st.stir != "none" { Text("Stir: \(st.stir)").font(.footnote).foregroundStyle(Theme.muted) }
         case .draining:
             let k = min(st.vesselSwitches.count, max(0, fracs.count - 1))
             Text(mmss(tm.drainElapsedSec)).font(Theme.bigDigits).frame(maxWidth: .infinity)
-            Text("Draining\(fracs.count > 1 ? " into \(fracs[k].label)" : "") · actual hold \(Int((tm.actualHoldSec ?? 0).rounded())) s")
+            Text("Draining\(fracs.isEmpty ? "" : " into \(fracs[k].id)"). The hold was \(Int((tm.actualHoldSec ?? 0).rounded())) s.")
                 .frame(maxWidth: .infinity).foregroundStyle(Theme.muted)
             if fracs.count > 1 && st.vesselSwitches.count < fracs.count - 1 {
-                Button("Switch to next vessel → \(fracs[st.vesselSwitches.count + 1].label)") { model.vesselSwitch() }
+                Button("Switch to the next vessel (\(fracName(fracs[st.vesselSwitches.count + 1].label)))") { model.vesselSwitch() }
                     .buttonStyle(.bordered).frame(maxWidth: .infinity)
             }
             GiantButton(title: "Flow stopped") { model.flowStop() }
         case .drained:
-            Text("Drawdown \(Int((tm.drawdownSec ?? 0).rounded())) s · hold \(Int((tm.actualHoldSec ?? 0).rounded())) s")
+            Text("Drawdown took \(Int((tm.drawdownSec ?? 0).rounded())) s; the hold was \(Int((tm.actualHoldSec ?? 0).rounded())) s.")
                 .frame(maxWidth: .infinity).foregroundStyle(Theme.muted)
             ForEach(fracs, id: \.id) { f in weighCard(s, f) }
         }

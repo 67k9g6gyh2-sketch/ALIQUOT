@@ -1,26 +1,42 @@
 import SwiftUI
 import UIKit
 
-/// Espresso charcoal, parchment, mineral grey, restrained citrus — light and dark variants.
+/// "Ink, pencil and coffee": cool paper or night slate, ink for what was measured, pencil for what the
+/// model guesses, and the coffee itself (Early dark, Middle amber, Late pale) as the only warm colour.
+/// Same tokens as the web edition's styles.css.
 enum Theme {
     static func dynamic(_ light: UInt32, _ dark: UInt32) -> Color {
         Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: dark) : UIColor(hex: light) })
     }
-    static let bg = dynamic(0xF2EBDF, 0x17130F)
-    static let card = dynamic(0xFBF7EF, 0x221C17)
-    static let line = dynamic(0xD8CDBB, 0x3B332B)
-    static let text = dynamic(0x1D1813, 0xEFE7D8)
-    static let muted = dynamic(0x5F5B53, 0xA7A69C)
-    static let accent = dynamic(0x4E5C0E, 0xD6E26B)
-    static let accentInk = dynamic(0xFBF7EF, 0x1A1A0C)
-    static let warn = dynamic(0x8A5A12, 0xE7AD5F)
-    static let danger = dynamic(0xA43C2B, 0xEC8A78)
-    static let scenario = dynamic(0x2F5A8F, 0x9DB8DF)
-    static let mineral = dynamic(0x6C716C, 0x8F958F)
-    static let model = dynamic(0xA0522D, 0xE0976A)
+    static let bg = dynamic(0xECEEE8, 0x1A2027)        // paper / slate
+    static let card = dynamic(0xF7F8F4, 0x232B34)      // sheet
+    static let line = dynamic(0xCDD2CC, 0x36414C)      // rule
+    static let edge = dynamic(0x7C848D, 0x6E7985)      // control borders
+    static let text = dynamic(0x1D2733, 0xE6E9E3)      // ink
+    static let muted = dynamic(0x5A626C, 0x9BA4AD)     // pencil
+    static let accent = text                            // primary actions are written in ink
+    static let accentInk = dynamic(0xF7F8F4, 0x1A2027)
+    static let warn = dynamic(0x7F5300, 0xE2B35F)
+    static let danger = dynamic(0xB0281E, 0xF08B80)
+    static let scenario = dynamic(0x2D5F8F, 0x8CB2DA)
+    static let mineral = muted
+    static let e = dynamic(0x5B2D16, 0xB0643A)          // Early fraction
+    static let m = dynamic(0x9A5A25, 0xD2914A)          // Middle
+    static let l = dynamic(0xC7984C, 0xE8C887)          // Late
+    static let water = dynamic(0xB9CCD8, 0x56718A)
+    static let model = m                                // theoretical marks are drawn in the coffee, dashed
 
-    static let mono = Font.system(.body, design: .monospaced)
-    static let bigDigits = Font.system(size: 64, weight: .regular, design: .monospaced)
+    /// Coffee colour by collection order: first (strongest) dark, last pale.
+    static func fraction(_ index: Int, of count: Int) -> Color {
+        guard count > 1 else { return m }
+        let t = Double(index) / Double(count - 1)
+        return t < 0.34 ? e : t > 0.66 ? l : m
+    }
+
+    /// Figures are set in the serif (New York), labels in the system sans; never monospace.
+    static let mono = Font.system(.body, design: .serif).monospacedDigit()
+    static let bigDigits = Font.system(size: 76, weight: .light, design: .serif).monospacedDigit()
+    static let figure = Font.system(.title2, design: .serif).weight(.medium).monospacedDigit()
 }
 
 extension UIColor {
@@ -35,23 +51,22 @@ struct ProvTag: View {
     var body: some View {
         let (text, color, dash): (String, Color, Bool) = {
             switch provenance {
-            case Prov.observedManual: return ("scale · manual", Theme.text, false)
-            case Prov.observedBLE: return ("scale · bluetooth", Theme.text, false)
+            case Prov.observedManual: return ("weighed", Theme.text, false)
+            case Prov.observedBLE: return ("weighed by Bluetooth", Theme.text, false)
             case Prov.measuredTDS: return ("measured TDS", Theme.text, false)
             case Prov.derived: return ("from measured TDS", Theme.text, false)
-            case Prov.nominal: return ("nominal", Theme.mineral, false)
-            case Prov.scenario: return ("scenario · not measured", Theme.scenario, true)
+            case Prov.nominal: return ("recipe target", Theme.muted, false)
+            case Prov.scenario: return ("scenario", Theme.scenario, true)
             case Prov.assumed: return ("assumed", Theme.scenario, true)
-            case "model": return ("theoretical · not measured", Theme.model, true)
+            case "model": return ("theoretical, not measured", Theme.muted, true)
             default: return ("not recorded", Theme.muted, true)
             }
         }()
-        Text(text.uppercased())
-            .font(.caption2.weight(.bold))
-            .tracking(0.6)
+        Text(text)
+            .font(.caption.weight(.semibold))
             .foregroundStyle(color)
-            .padding(.horizontal, 6).padding(.vertical, 2)
-            .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(color, style: StrokeStyle(lineWidth: 1, dash: dash ? [4, 3] : [])))
+            .padding(.horizontal, 7).padding(.vertical, 1)
+            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(color, style: StrokeStyle(lineWidth: 1, dash: dash ? [4, 3] : [])))
             .accessibilityLabel("Status: \(text)")
     }
 }
@@ -60,10 +75,9 @@ struct Card<Content: View>: View {
     @ViewBuilder var content: Content
     var body: some View {
         VStack(alignment: .leading, spacing: 10) { content }
-            .padding(14)
+            .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: 14))
-            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Theme.line))
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 }
 
@@ -73,13 +87,15 @@ struct GiantButton: View {
     let action: () -> Void
     var body: some View {
         Button(action: action) {
-            Text(title.uppercased())
-                .font(.title3.weight(.bold)).tracking(1)
+            Text(title)
+                .font(.title3.weight(.semibold))
                 .frame(maxWidth: .infinity, minHeight: 84)
+                .foregroundStyle(primary ? Theme.accentInk : Theme.text)
+                .background(primary ? Theme.text : Color.clear, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(primary ? Theme.text : Theme.edge, lineWidth: 1.5))
+                .contentShape(RoundedRectangle(cornerRadius: 18))
         }
-        .buttonStyle(.borderedProminent)
-        .tint(primary ? Theme.accent : Theme.mineral)
-        .foregroundStyle(primary ? Theme.accentInk : Theme.text)
+        .buttonStyle(.plain)
     }
 }
 
@@ -91,14 +107,14 @@ struct GramsField: View {
         HStack {
             TextField("0.0", text: $text)
                 .keyboardType(.decimalPad)
-                .font(.system(size: 34, design: .monospaced))
+                .font(.system(size: 36, weight: .medium, design: .serif).monospacedDigit())
                 .multilineTextAlignment(.trailing)
                 .accessibilityLabel(label)
-            Text("g").font(Theme.mono).foregroundStyle(Theme.muted)
+            Text("g").foregroundStyle(Theme.muted)
         }
         .padding(10)
-        .background(Theme.bg, in: RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.line))
+        .background(Theme.bg, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.edge, lineWidth: 1.5))
     }
 }
 
@@ -134,9 +150,9 @@ struct Chip: View {
         Button(action: action) {
             Text(title).font(.subheadline)
                 .padding(.horizontal, 12).padding(.vertical, 8)
-                .background(on ? Theme.accent : Theme.card, in: Capsule())
+                .background(on ? Theme.text : Color.clear, in: Capsule())
                 .foregroundStyle(on ? Theme.accentInk : Theme.text)
-                .overlay(Capsule().strokeBorder(Theme.line))
+                .overlay(Capsule().strokeBorder(on ? Theme.text : Theme.edge))
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(on ? .isSelected : [])
