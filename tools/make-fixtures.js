@@ -168,6 +168,27 @@ console.log('extra fixtures written');
     }
   }, null, 2) + '\n');
   console.log('R2 fixture written');
+
+  // ---- end-of-brew result (Swift parity): the same brew read four ways, plus history
+  const clone = (x) => JSON.parse(JSON.stringify(x));
+  const cupRead = clone(s);
+  const fractionsOnly = clone(s); fractionsOnly.cups[0].measuredCupTds = null; fractionsOnly.cups[0].measuredFinalMass = null; fractionsOnly.cups[0].reconciliation = null;
+  const modelOnly = clone(s); modelOnly.id = 'r2-model'; modelOnly.cups[0].measuredCupTds = null; modelOnly.fractions.forEach((f) => { f.concentration = { value: null, provenance: 'missing' }; });
+  const cupOnly = clone(s); cupOnly.id = 'r2-cup-only'; cupOnly.fractions.forEach((f) => { f.concentration = { value: null, provenance: 'missing' }; });
+  const earlier = clone(s); earlier.id = 'r2-earlier'; earlier.cups[0].measuredCupTds.value = 0.0121; earlier.cups[0].blendedAt -= 86400000;
+  const pick = (r) => ({ ok: r.ok, point: r.point, model: r.model, zones: r.zones, line: r.line, held: r.held, levers: r.levers, grounds: r.grounds,
+    history: r.history, historySummary: r.historySummary });
+  fs.writeFileSync(path.join(out, 'result.json'), JSON.stringify({
+    description: 'Where a cup sits (core.js brewResult) for one V4.2 brew: read on the cup, from its fractions only, from the cup only (E estimated), and unread (model). history: an earlier cup of the same recipe.',
+    sessions: { cupRead, fractionsOnly, modelOnly, cupOnly, earlier },
+    results: {
+      cupRead: pick(C.brewResult(cupRead, cupRead.cups[0].id, { history: [earlier, cupRead] })),
+      fractionsOnly: pick(C.brewResult(fractionsOnly, fractionsOnly.cups[0].id)),
+      modelOnly: pick(C.brewResult(modelOnly, modelOnly.cups[0].id)),
+      cupOnly: pick(C.brewResult(cupOnly, cupOnly.cups[0].id)),
+    },
+  }) + '\n');
+  console.log('result fixture written');
 })();
 
 // ---- HyTrac percolation session (model parity for Swift; also used by the JS tests)

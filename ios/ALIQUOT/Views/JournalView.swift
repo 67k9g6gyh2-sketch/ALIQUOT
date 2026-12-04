@@ -173,6 +173,7 @@ struct SessionDetailView: View {
                         }
                     }
                 }
+                ForEach(s.cups.filter { $0.blendedAt != nil }, id: \.id) { c in Section { ResultCardView(session: s, cup: c) } }
                 if s.scaleTrace != nil { Section { PourCardView(session: s) } }
                 ForEach(s.cups.filter { $0.blendedAt != nil }, id: \.id) { c in
                     if let inp = cupInput(from: s, cupId: c.id) {

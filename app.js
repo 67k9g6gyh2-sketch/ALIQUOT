@@ -6,7 +6,7 @@
   'use strict';
   const C = window.AliquotCore;
   const PROV = C.PROV;
-  const APP_VERSION = '1.6.0';
+  const APP_VERSION = '1.7.0';
   const root = document.getElementById('app');
   const announcer = document.getElementById('announce');
 
@@ -1195,7 +1195,7 @@
       </div>`;
     } else {
       const m = ev.masses;
-      current = `<div class="card done-card">
+      current = `${resultCard(s, cup)}<div class="card done-card">
         <h2 style="margin-top:0">${esc(cup.label)} is mixed</h2>
         <dl class="kv"><dt>Cup mass from logged pours</dt><dd>${g1(m.modelMass)} g</dd>
         ${m.perFraction.filter((p) => p.selected > 0).map((p) => `<dt>${esc(p.id)} in cup</dt><dd>${g2(p.selected)} g</dd>`).join('')}
@@ -1205,10 +1205,8 @@
         ${m.finalMassStatus === 'discrepancy' || (m.finalMassStatus || '').startsWith('reconciled') ? reconcileBox(m, cup) : ''}
         ${m.finalMassStatus === 'consistent' ? '<p class="small"><span class="tag measured">consistent</span> The weighed cup matches the logged pours.</p>' : ''}
         ${cupReadingBlock(s, cup, ev)}
-        ${(() => { const e = C.modelCupEstimate(s, C.cupInputFromSession(s, cup.id)); const m = ev.measuredCup || (ev.mode === 'measured' && ev.strength);
-          return e.ok ? `<p class="teaser"><span class="tag model">theoretical</span> ${m ? 'The model estimated' : ''} ≈ <b>${r2(e.central.cupTdsPercent)} % TDS</b> at <b>${r1(e.central.servedYieldPercent)} %</b> extraction. The chart and expected taste are below.</p>` : ''; })()}
         <div class="row"><button class="btn primary grow" data-act="toTaste">Taste</button><button class="btn small ghost" data-act="restart">Restart mix</button></div>
-      </div>${positionCard(s, cup, C.cupInputFromSession(s, cup.id))}${pourCard(s)}`;
+      </div>${positionCard(s, cup, C.cupInputFromSession(s, cup.id), { compact: true })}${pourCard(s)}`;
     }
     return `<h1>Mix</h1>${cupSel}${rack(s, 'mix', cup)}${r2Card}${current}
       <div class="card"><h3 style="margin-top:0">Pour order</h3>${steps.map((x, k) => `<div class="mixstep ${x.done ? 'done' : k === cur ? 'now' : ''}">
@@ -1242,11 +1240,7 @@
       return `<div class="measured-line"><p><span class="tag measured">from fraction readings</span> <b>${ev.strength.cupTdsPercent.toFixed(2)} % TDS</b> at <b>${ev.strength.servedYieldPercent.toFixed(1)} %</b> extraction${isNum(dEy) ? ` <span class="muted">± ${dEy.toFixed(1)}</span>` : ''}</p>
         ${r2Device() ? `<button class="btn block" data-act="r2Open" data-kind="cup" data-id="${cup.id}" style="margin:6px 0 10px">Read the cup too (checks the fractions)</button>` : ''}</div>`;
     }
-    if (r2Device()) {
-      return `<p class="small muted">Measured strength: <b>unknown</b> until you read the cup.</p>
-        <button class="btn block" data-act="r2Open" data-kind="cup" data-id="${cup.id}" style="margin:6px 0 10px">Read the cup with the R2</button>`;
-    }
-    return `<p class="small muted">Measured strength: ${ev.mode === 'measured' ? 'from your fraction readings — see Explore' : ev.mode === 'scenario' ? 'scenario only — see Explore' : '<b>unknown</b> (no refractometer). Only a reading can measure it.'}</p>`;
+    return `<p class="small muted">Measured strength: <b>unknown</b> until you read the cup (see above).</p>`;
   }
   function reconcileBox(m, cup) {
     const heavier = m.discrepancyGrams > 0;
@@ -1385,7 +1379,7 @@
         <dt>Measured strength</dt><dd>${ev.measuredCup ? `${ev.measuredCup.cupTdsPercent.toFixed(2)} % ${provTag(PROV.MEASURED_TDS)}` : ev.strength && ev.mode === 'measured' ? `${pct(ev.strength.cupTdsPercent, 3)} ${provTag(ev.strength.provenance)}` : 'unknown'}</dd>
         ${c.measuredCupTds && c.measuredCupTds.reading ? `<dt>Cup reading</dt><dd class="txt">${readingText(c.measuredCupTds)}</dd>` : ''}</dl></div>`).join('')}
       ${pourCard(s)}
-      ${s.cups.filter((c) => c.blendedAt).map((c) => positionCard(s, c, C.cupInputFromSession(s, c.id))).join('')}
+      ${s.cups.filter((c) => c.blendedAt).map((c) => resultCard(s, c) + positionCard(s, c, C.cupInputFromSession(s, c.id), { compact: true })).join('')}
       <div class="card"><h3 style="margin-top:0">Tasting</h3>${s.tastings.length ? s.tastings.map((t) => `<div class="tasting"><p><b>${t.fractionId ? 'Fraction ' + esc(t.fractionId) : esc((s.cups.find((c) => c.id === t.cupId) || {}).label || '')}${t.round ? ` at ~${t.round} °C` : ''}</b>${isNum(t.measuredTempC) ? ` <span class="muted">(measured ${t.measuredTempC} °C)</span>` : ''}<span class="like">${isNum(t.liking) ? `♥ ${t.liking}` : ''}</span></p>
           <p class="small muted">${ATTRS.map(([a, l]) => isNum(t.intensity[a]) ? `${l.split(' ')[0].toLowerCase()} ${t.intensity[a]}` : '').filter(Boolean).join(', ')}${t.descriptors.length ? `. ${esc(t.descriptors.join(', '))}` : ''}</p></div>`).join('') : '<p class="muted small">None recorded.</p>'}
         ${s.preferences.length ? `<p class="small">Preferences: ${s.preferences.map((p) => `~${p.round} °C → ${p.preferredCupId ? esc((s.cups.find((c) => c.id === p.preferredCupId) || {}).condition || p.preferredCupId) : 'none'}`).join('; ')}</p>` : ''}</div>
@@ -1583,6 +1577,97 @@
         <p>Why it matters: in pour-over, the falling stream stirs the bed. In Park et al. (Physics of Fluids, 2025) higher, smooth pours and slower flow gave stronger brews. ${s.stages[0].kind === 'percolation' ? 'The percolation estimate on this brew uses these measured pours instead of an assumed 5 g/s schedule.' : 'Your pour-end times set the start of each hold.'}</p></div></details>
     </div>`;
   }
+  // ---- end-of-brew result: where the cup sits on the brewing chart
+  const LEVER_KEYS = 'ABCDE';
+  const signed = (x, d = 2) => `${x >= 0 ? '+' : '−'}${Math.abs(x).toFixed(d)}`;
+  /** Zoomed brewing chart for one cup: the reading, its uncertainty along the mass line, the classic region, model, history and blend levers. */
+  function resultChart(r) {
+    const p = r.point, R = C.REFERENCE_REGION;
+    const W = 340, H = 300, L = 44, B = 36, T = 12, Rr = 12;
+    const xsAll = [p.ey, ...R.extractionPercent, ...r.levers.map((l) => l.ey), ...r.history.map((h) => h.ey)].concat(r.model ? [r.model.ey] : []);
+    const ysAll = [p.tds, ...R.tdsPercent, ...r.levers.map((l) => l.tds), ...r.history.map((h) => h.tds)].concat(r.model ? [r.model.tds] : []);
+    const xMin = Math.floor(Math.min(...xsAll) - 1.2), xMax = Math.ceil(Math.max(...xsAll) + 1.2);
+    const yMin = Math.floor((Math.min(...ysAll) - 0.07) * 20) / 20, yMax = Math.ceil((Math.max(...ysAll) + 0.07) * 20) / 20;
+    const X = (x) => L + ((x - xMin) / (xMax - xMin)) * (W - L - Rr);
+    const Y = (y) => H - B - ((y - yMin) / (yMax - yMin)) * (H - B - T);
+    const f1 = (v) => v.toFixed(1);
+    const xStep = xMax - xMin > 12 ? 2 : 1, yStep = yMax - yMin > 0.6 ? 0.1 : 0.05;
+    const cx = X(p.ey), cy = Y(p.tds);
+    let grid = '';
+    for (let v = Math.ceil(xMin / xStep) * xStep; v <= xMax + 1e-9; v += xStep) grid += `<line class="grid" x1="${f1(X(v))}" x2="${f1(X(v))}" y1="${T}" y2="${H - B}"/>${Math.abs(X(v) - cx) < 24 ? '' : `<text x="${f1(X(v))}" y="${H - B + 13}" text-anchor="middle">${v}</text>`}`;
+    for (let v = Math.ceil(yMin / yStep - 1e-9) * yStep; v <= yMax + 1e-9; v += yStep) grid += `<line class="grid" x1="${L}" x2="${W - Rr}" y1="${f1(Y(v))}" y2="${f1(Y(v))}"/>${Math.abs(Y(v) - cy) < 11 ? '' : `<text x="${L - 5}" y="${f1(Y(v) + 3)}" text-anchor="end">${v.toFixed(2)}</text>`}`;
+    const clipX = (x) => Math.max(xMin, Math.min(xMax, x)), clipY = (y) => Math.max(yMin, Math.min(yMax, y));
+    const box = `<rect class="rc-box" x="${f1(X(clipX(R.extractionPercent[0])))}" y="${f1(Y(clipY(R.tdsPercent[1])))}" width="${f1(X(clipX(R.extractionPercent[1])) - X(clipX(R.extractionPercent[0])))}" height="${f1(Y(clipY(R.tdsPercent[0])) - Y(clipY(R.tdsPercent[1])))}"><title>${esc(R.label)}</title></rect>
+      <text class="rc-boxl" x="${f1(X(clipX(R.extractionPercent[0])) + 5)}" y="${f1(Y(clipY(R.tdsPercent[1])) + 12)}">classic region</text>
+      ${R.tdsPercent.map((t) => `<line class="rc-zone" x1="${L}" x2="${W - Rr}" y1="${f1(Y(t))}" y2="${f1(Y(t))}"/>`).join('')}
+      ${R.extractionPercent.map((e) => `<line class="rc-zone" x1="${f1(X(e))}" x2="${f1(X(e))}" y1="${T}" y2="${H - B}"/>`).join('')}`;
+    // mass line inside the window
+    const sl = r.line.slope;
+    const x0 = Math.max(xMin, yMin / sl), x1 = Math.min(xMax, yMax / sl);
+    const line = x1 > x0 ? `<line class="rc-line" x1="${f1(X(x0))}" y1="${f1(Y(x0 * sl))}" x2="${f1(X(x1))}" y2="${f1(Y(x1 * sl))}"><title>Every cup of this size: TDS = extraction × ${sl.toFixed(4)} (${g1(r.line.doseGrams)} g ÷ ${g1(r.line.cupGrams)} g)</title></line>` : '';
+    const model = r.model && p.source !== 'model' ? `<g class="rc-model"><line x1="${f1(X(r.model.eyRange[0]))}" y1="${f1(Y(r.model.tdsRange[0]))}" x2="${f1(X(r.model.eyRange[1]))}" y2="${f1(Y(r.model.tdsRange[1]))}" class="rc-mrange"/><polygon points="${[[0, -6], [6, 0], [0, 6], [-6, 0]].map(([dx, dy]) => `${f1(X(r.model.ey) + dx)},${f1(Y(r.model.tds) + dy)}`).join(' ')}"/><title>Model estimate ${r.model.tds.toFixed(2)} % (range ${r.model.tdsRange[0].toFixed(2)}–${r.model.tdsRange[1].toFixed(2)})</title></g>`
+      : r.model ? `<line x1="${f1(X(r.model.eyRange[0]))}" y1="${f1(Y(r.model.tdsRange[0]))}" x2="${f1(X(r.model.eyRange[1]))}" y2="${f1(Y(r.model.tdsRange[1]))}" class="rc-mrange"><title>Model range across plausible physics</title></line>` : '';
+    const hist = r.history.length ? `<polyline class="rc-hist-l" points="${r.history.map((h) => `${f1(X(h.ey))},${f1(Y(h.tds))}`).join(' ')} ${f1(X(p.ey))},${f1(Y(p.tds))}"/>${r.history.map((h, i) => `<circle class="rc-hist" cx="${f1(X(h.ey))}" cy="${f1(Y(h.tds))}" r="3.2" style="opacity:${(0.35 + 0.65 * (i + 1) / r.history.length).toFixed(2)}"><title>${when(h.at)}: ${h.tds.toFixed(2)} % at ${h.ey.toFixed(1)} %</title></circle>`).join('')}` : '';
+    const levers = r.levers.map((l, i) => `<g class="rc-lever"><line x1="${f1(X(p.ey))}" y1="${f1(Y(p.tds))}" x2="${f1(X(l.ey))}" y2="${f1(Y(l.tds))}"/><circle cx="${f1(X(l.ey))}" cy="${f1(Y(l.tds))}" r="8"/><text x="${f1(X(l.ey))}" y="${f1(Y(l.tds) + 3.5)}" text-anchor="middle">${LEVER_KEYS[i]}</text><title>${esc(l.label)}: ${l.tds.toFixed(2)} % at ${l.ey.toFixed(1)} %</title></g>`).join('');
+    const meas = p.source !== 'model';
+    const err = meas && isNum(p.uTds) ? `<line class="rc-err" x1="${f1(X(p.ey - p.uEy))}" y1="${f1(Y(p.tds - p.uTds))}" x2="${f1(X(p.ey + p.uEy))}" y2="${f1(Y(p.tds + p.uTds))}"><title>±${p.uTds.toFixed(2)} % reading uncertainty — it moves the point along your line</title></line>` : '';
+    const cross = `<line class="rc-cross" x1="${f1(cx)}" y1="${f1(cy)}" x2="${f1(cx)}" y2="${H - B}"/><line class="rc-cross" x1="${L}" y1="${f1(cy)}" x2="${f1(cx)}" y2="${f1(cy)}"/>
+      <rect class="rc-tag" x="${f1(cx - 19)}" y="${H - B + 3}" width="38" height="15" rx="4"/><text class="rc-tagt" x="${f1(cx)}" y="${H - B + 14}" text-anchor="middle">${p.ey.toFixed(1)}</text>
+      <rect class="rc-tag" x="15" y="${f1(cy - 8)}" width="${L - 18}" height="15" rx="4"/><text class="rc-tagt" x="${15 + (L - 18) / 2}" y="${f1(cy + 3.5)}" text-anchor="middle">${p.tds.toFixed(2)}</text>`;
+    const dot = meas ? `<circle class="rc-halo" cx="${f1(cx)}" cy="${f1(cy)}" r="12"/><circle class="rc-pt" cx="${f1(cx)}" cy="${f1(cy)}" r="6.5"><title>Your cup: ${p.tds.toFixed(2)} % TDS at ${p.ey.toFixed(1)} %</title></circle>`
+      : `<polygon class="rc-pt-model" points="${[[0, -8], [8, 0], [0, 8], [-8, 0]].map(([dx, dy]) => `${f1(cx + dx)},${f1(cy + dy)}`).join(' ')}"><title>Model estimate — not measured</title></polygon>`;
+    return `<svg class="chart resultchart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Brewing chart zoomed on your cup: ${p.tds.toFixed(2)} percent TDS at ${p.ey.toFixed(1)} percent extraction${meas ? ', measured' : ', model estimate'}">
+      <defs><pattern id="rc-hatch" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="5" class="rc-hatchl"/></pattern>
+        <clipPath id="rc-clip"><rect x="${L}" y="${T}" width="${W - L - Rr}" height="${H - B - T}"/></clipPath></defs>
+      ${grid}${box}
+      <line class="axis" x1="${L}" y1="${H - B}" x2="${W - Rr}" y2="${H - B}"/><line class="axis" x1="${L}" y1="${T}" x2="${L}" y2="${H - B}"/>
+      <g clip-path="url(#rc-clip)">${line}${model}${hist}${levers}${err}</g>${cross}${dot}
+      <text x="${(W + L) / 2}" y="${H - 3}" text-anchor="middle">extraction (%) — coffee in the cup ÷ dose</text>
+      <text x="9" y="${(H - B) / 2}" text-anchor="middle" transform="rotate(-90 9 ${(H - B) / 2})">strength, TDS (%)</text></svg>`;
+  }
+  function resultCard(s, cup) {
+    const r = C.brewResult(s, cup.id, { history: state.sessions });
+    if (!r.ok) return `<div class="card result"><h2 style="margin-top:0">Where your cup sits</h2><p class="small">Not yet: ${esc(r.reason)}.</p></div>`;
+    const p = r.point, z = r.zones, meas = p.source !== 'model';
+    const R = C.REFERENCE_REGION;
+    const recipeName = (s.recipe && s.recipe.name || 'this recipe').split(' ')[0];
+    const zoneLine = (k, zz, unit, d, what) => zz.where === 'inside'
+      ? `<b>${what}</b> inside the classic ${zz.lo}–${zz.hi}${unit}${zz.nearEdge ? ', within reading accuracy of its edge' : ''}.`
+      : `<b>${what}</b> ${zz.by.toFixed(d)}${unit === ' %' ? ' points' : ''} ${zz.where} the classic ${zz.lo}–${zz.hi}${unit}${zz.nearEdge ? ' (within reading accuracy of it)' : ''}.`;
+    const held = r.held.filter((h) => h.share > 0.02);
+    const facts = [zoneLine('tds', z.tds, ' %', 2, 'Strength'), zoneLine('ey', z.ey, ' %', 1, 'Extraction')];
+    if (held.length && r.grounds) facts.push(`You held back ${held.map((h) => `${Math.round(100 * h.share)} % of ${esc(h.id)}`).join(' and ')}, so this counts only what is in the cup. With it, the brew yielded <b>${r.grounds.percent.toFixed(1)} %</b>${/model/.test(r.grounds.basis) ? ` <span class="muted">(${esc(r.grounds.basis)})</span>` : ''}. The classic region was drawn for whole brews.`);
+    facts.push(r.line.reachesClassicRegion
+      ? `Your cup size (${g1(r.line.doseGrams)}&nbsp;g → ${g1(r.line.cupGrams)}&nbsp;g) crosses the classic region between ${r.line.classicExtractionOnLine[0].toFixed(1)} and ${r.line.classicExtractionOnLine[1].toFixed(1)} % extraction.`
+      : `At this cup size (${g1(r.line.doseGrams)}&nbsp;g → ${g1(r.line.cupGrams)}&nbsp;g) the classic strengths come at ${r.line.eyForClassicStrength[0].toFixed(1)}–${r.line.eyForClassicStrength[1].toFixed(1)} % extraction, so grind and time alone can't put the cup in the classic region; the cup size has to change too.`);
+    if (meas && r.model) facts.push(`The model predicted ${r.model.tds.toFixed(2)} % (range ${r.model.tdsRange[0].toFixed(2)}–${r.model.tdsRange[1].toFixed(2)}): you measured ${signed(r.model.residual)} points, ${r.model.inside ? 'inside' : 'outside'} its range.`);
+    if (r.historySummary) {
+      const h = r.historySummary;
+      facts.push(`Your earlier ${esc(recipeName)} cups: ${r.history.map((x) => x.tds.toFixed(2)).join(' → ')} %${h.vsLast ? `; this one is ${signed(h.vsLast.dTds)} vs the last` : ''}${h.n > 1 && isNum(h.sdTds) ? `, average ${h.meanTds.toFixed(2)} ± ${h.sdTds.toFixed(2)} %` : ''}.`);
+    }
+    const tagFor = (b) => (b === 'measured' ? '<span class="tag measured">measured E</span>' : b === 'mass balance' ? '' : `<span class="tag model">${esc(b)}</span>`);
+    const levers = r.levers.map((l, i) => `<li><span class="lk" aria-hidden="true">${LEVER_KEYS[i]}</span><span class="lt">${esc(l.label)}${l.fractionId ? ` (${g1(l.deltaGrams)} g)` : ''} ${tagFor(l.basis)}</span>
+      <span class="lv"><b>${l.tds.toFixed(2)} %</b> at ${l.ey.toFixed(1)} % <span class="muted">(${signed(l.dTds)}${Math.abs(l.dEy) > 0.05 ? `, ${signed(l.dEy, 1)} pts` : ''})</span></span></li>`).join('');
+    const measure = !meas ? `<div class="measure-cta">
+        <p><b>Measure the cup</b> to put the real point here. The diamond is the model's estimate.</p>
+        <ol class="small"><li>Stir the cup and take a spoonful into a small covered cup.</li><li>Let it cool to ${C.R2.sampleTempC[0]}–${C.R2.sampleTempC[1]} °C — the R2 reads samples in that range.</li><li>Zero with distilled water if you haven't today, then use <b>Average of 3</b>.</li></ol>
+        <button class="btn primary block" data-act="r2Open" data-kind="cup" data-id="${cup.id}">Read the cup with the R2</button></div>` : '';
+    return `<section class="card result" aria-labelledby="result-h">
+      <h2 id="result-h" style="margin-top:0">${meas ? 'Your cup on the brewing chart' : 'Where your cup should land'}</h2>
+      <div class="result-nums">
+        <div><span class="v">${p.tds.toFixed(2)}<small> %</small></span><span class="l">strength, TDS${meas && isNum(p.uTds) ? ` ± ${p.uTds.toFixed(2)}` : ''}</span></div>
+        <div><span class="v">${p.ey.toFixed(1)}<small> %</small></span><span class="l">extraction in the cup${meas && isNum(p.uEy) ? ` ± ${p.uEy.toFixed(1)}` : ''}</span></div>
+      </div>
+      <p class="small muted">${meas ? (p.source === 'cup' ? `R2 reading of the cup${p.readings > 1 ? `, mean of ${p.readings}` : ''}` : 'From your R2 readings of the fractions, blended by mass') : '<span class="tag model">model estimate, not measured</span>'} · ${g1(r.line.doseGrams)}&nbsp;g dose · ${g1(r.line.cupGrams)}&nbsp;g cup</p>
+      ${measure}
+      ${resultChart(r)}
+      <p class="small legend rc-legend">${meas ? '<span><span class="key k-meas"></span>your cup</span>' : '<span><span class="key k-model"></span>model estimate</span>'}<span><span class="key k-line"></span>cups of this size</span><span><span class="key k-ref"></span>classic region</span>${meas && r.model ? '<span><span class="key k-model"></span>model</span>' : ''}${r.history.length ? '<span><span class="key k-hist"></span>earlier cups</span>' : ''}</p>
+      <ul class="verdict">${facts.map((f) => `<li>${f}</li>`).join('')}</ul>
+      ${levers ? `<h3>To move it next time</h3><ul class="levers">${levers}</ul>
+        <p class="small">Grind finer, brew hotter or hold longer and the cup moves up along the dashed line: more extraction and more strength together. How far is for your next reading to show.${r.levers.some((l) => /model/.test(l.basis)) ? ' Points marked <span class="tag model">model</span> use the estimated strength of the held-back fraction; read it with the R2 to make them exact.' : ''}</p>` : ''}
+      <p class="small muted">The classic region (${R.tdsPercent[0]}–${R.tdsPercent[1]} % TDS, ${R.extractionPercent[0]}–${R.extractionPercent[1]} % extraction) dates from the 1950s. UC Davis's 2023 update found coffee drinkers split into groups that like different parts of the chart, so it is a landmark, not a target. Your blind tastings decide.</p>
+    </section>`;
+  }
   /** Unified brewing-chart SVG: ratio line, model band, whole-brew → cup arrow, measured/scenario points. */
   function brewChart({ ratioSlope = null, model = null, wholeBrew = null, points = [], envelope = null, paths = [] }) {
     const W = 340, H = 250, L = 48, B = 32, T = 10, R = 10;
@@ -1713,17 +1798,17 @@
       return `<p class="small"><span class="tag measured">measured</span> ${r2(m)} % vs model ${r2(c.cupTdsPercent)} % (${m - c.cupTdsPercent >= 0 ? '+' : ''}${r2(m - c.cupTdsPercent)} pp) — ${inRange ? 'inside' : 'outside'} the model range. Measured readings are what count; they are the data a personal calibration needs.</p>`;
     })() : '';
     return `<div class="card position">
-      <h3 style="margin-top:0">Where this brew sits ${measured || measuredCup ? '<span class="tag measured">measured</span> ' : ''}${est.ok ? `<span class="tag model">${measured || measuredCup ? 'model' : 'theoretical, not measured'}</span>` : ''}</h3>
+      ${extras.compact ? '<h3 style="margin-top:0">The model and expected taste</h3>' : `<h3 style="margin-top:0">Where this brew sits ${measured || measuredCup ? '<span class="tag measured">measured</span> ' : ''}${est.ok ? `<span class="tag model">${measured || measuredCup ? 'model' : 'theoretical, not measured'}</span>` : ''}</h3>
       ${chart}
-      <p class="small legend"><span><span class="key k-model"></span>cup (model)</span><span><span class="key k-band"></span>range</span><span><span class="key k-whole"></span>whole brew</span><span><span class="key k-ratio"></span>mass line</span><span><span class="key k-ref"></span>SCA box</span>${points.length ? '<span><span class="key k-meas"></span>measured</span>' : ''}</p>
+      <p class="small legend"><span><span class="key k-model"></span>cup (model)</span><span><span class="key k-band"></span>range</span><span><span class="key k-whole"></span>whole brew</span><span><span class="key k-ratio"></span>mass line</span><span><span class="key k-ref"></span>SCA box</span>${points.length ? '<span><span class="key k-meas"></span>measured</span>' : ''}</p>`}
       ${est.ok ? `<div class="stats">
         <div class="stat"><span class="lab">Cup strength (TDS)</span><span class="val">≈ ${r2(c.cupTdsPercent)} %</span><span class="rng">range ${r2(rg.cupTdsPercent[0])}–${r2(rg.cupTdsPercent[1])}</span></div>
         <div class="stat"><span class="lab">Extraction (served cup)</span><span class="val">≈ ${r1(c.servedYieldPercent)} %</span><span class="rng">range ${r1(rg.servedYieldPercent[0])}–${r1(rg.servedYieldPercent[1])}</span></div>
         <div class="stat"><span class="lab">Whole brew, all of E/M/L</span><span class="val">≈ ${r2(c.wholeBrewTdsPercent)} %</span><span class="rng">TDS at ${r1(c.recoveredYieldPercent)} % extraction</span></div>
         <div class="stat"><span class="lab">From grounds incl. bed liquid</span><span class="val">≈ ${r1(c.groundsExtractionPercent)} %</span><span class="rng">range ${r1(rg.groundsExtractionPercent[0])}–${r1(rg.groundsExtractionPercent[1])}</span></div>
       </div>` : `<p class="small">Theoretical position unavailable: ${esc((est.reasons || []).join('; ') || 'not enough logged data')}.</p>`}
-      ${slope ? `<p class="small">Exact from your scale: this cup lies on the line <b>TDS = extraction × ${slope.toFixed(4)}</b> (${r1(D)} g dose ÷ ${r1(M)} g cup). Only the position along it is estimated.</p>` : ''}
-      ${check}
+      ${slope && !extras.compact ? `<p class="small">Exact from your scale: this cup lies on the line <b>TDS = extraction × ${slope.toFixed(4)}</b> (${r1(D)} g dose ÷ ${r1(M)} g cup). Only the position along it is estimated.</p>` : ''}
+      ${extras.compact ? '' : check}
       ${r2check ? `<p class="small"><span class="tag measured">cup vs fractions</span> ${esc(r2check.message)}</p>` : ''}
       ${est.ok || ev.measuredCup || ev.mode === 'measured' ? expectedTasteBlock(s, cup) : ''}
       ${est.ok ? `<details class="sec"><summary>How this is estimated</summary><div class="body">
@@ -2134,6 +2219,7 @@
         const free = inv && isNum(inv.remaining) ? inv.remaining + already : null;
         if (free !== null && grams > free + 1e-9) { toast(`Only ${g1(free)} g of ${f.id} is left to sample`); return; }
       }
+      if (!r2Device()) { state.settings.refractometer = { ...(state.settings.refractometer || {}), device: C.R2.device }; await saveSettings(); }
       const rs = state.settings.refractometer || {};
       const rec = C.refractometerRecord({ values: d.values, mode: d.values.length > 1 && d.mode === 'single' ? 'single' : d.mode, origin: d.origin,
         sampleTempC: d.sampleTempC, prismTempC: d.prismTempC, refractiveIndex: d.refractiveIndex, sampleGrams: grams,

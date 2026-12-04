@@ -102,20 +102,25 @@ async function brewStage(page, grams, holdSec, label) {
     ok(/E reserved 8\.00 g/.test(summary), 'E reserved 8.00 g shown');
     ok(/180\.0 g/.test(summary), 'cup mass 180.0 g from logged pours');
     ok(/Measured strength: unknown/.test(summary), 'measured strength still reported unknown without refractometer');
-    ok(/theoretical ≈ [0-9.]+ % TDS at [0-9.]+ % extraction/i.test(summary.replace(/\s+/g, ' ')), 'theoretical teaser near the top of the mixed card');
+    const res = page.locator('.card.result');
+    ok(await res.count() === 1 && /Where your cup should land/.test(await res.locator('h2').textContent()), 'result card first after mixing, as an estimate until measured');
+    ok(await res.locator('svg.resultchart polygon.rc-pt-model').count() === 1 && await res.locator('svg.resultchart line.rc-line').count() === 1, 'model point and the cup-size line on the zoomed chart');
+    ok(await res.locator('[data-act="r2Open"][data-kind="cup"]').count() === 1, 'reading the cup with the R2 offered without any setting');
+    const rt = (await res.textContent()).replace(/\s+/g, ' ');
+    ok(/Strength .*classic 1\.15–1\.35 %/.test(rt) && /Extraction .*classic 18–22 %/.test(rt), 'verdict against the classic region');
+    ok(/held back [0-9]+ % of E/.test(rt) && /the brew yielded [0-9.]+ %/.test(rt), 'held-back E explained with what the brew yielded');
+    ok(/Return the rest of E/.test(rt) && /Leave out the bypass water/.test(rt) && await res.locator('ul.levers li').count() >= 3, 'levers to move the cup listed');
+    ok(await res.locator('svg.resultchart g.rc-lever').count() === await res.locator('ul.levers li').count(), 'every lever drawn on the chart');
     const expDetails = page.locator('details.sec', { has: page.locator('summary', { hasText: 'Expected taste' }) }).first();
     ok(await expDetails.count() === 1 && !(await expDetails.evaluate((d) => d.open)), 'expected taste present but hidden before tasting (expectation bias)');
     ok(/expectation bias/.test(await expDetails.textContent()), 'reason for hiding is stated');
     ok(/compared with a classic 1\.25 % \/ 20 % drip cup/.test(await expDetails.textContent()), 'expected-taste headline built');
     ok(await expDetails.locator('ul.tendencies li').count() === 8, 'eight attribute tendencies listed');
-    ok(/Where this brew sits/.test(summary) && /theoretical, not measured/i.test(summary), 'post-brew theoretical position card shown');
-    ok(await page.locator('svg.chart polygon.pt-model').count() === 1, 'model point drawn');
-    ok(await page.locator('svg.chart line.ratio').count() === 1, 'exact mass ratio line drawn');
-    ok(await page.locator('svg.chart line.band').count() === 1, 'model range band drawn');
-    ok(/TDS = extraction × 0\.0833/.test(summary), 'ratio line equation uses 15 g ÷ 180 g');
+    ok(/The model and expected taste/.test(summary), 'model details and expected taste follow the result');
+    ok(/15\.0\s?g → 180\.0\s?g/.test(summary), 'cup-size line uses 15 g ÷ 180 g');
     const tdsTxt = (summary.match(/Cup strength \(TDS\)≈ ([0-9.]+) %/) || [])[1];
     ok(tdsTxt && +tdsTxt > 0.5 && +tdsTxt < 2.5, `model cup TDS plausible (${tdsTxt})`);
-    await page.locator('.position').first().screenshot({ path: path.join(SHOTS, '390-07b-position.png') });
+    await res.screenshot({ path: path.join(SHOTS, '390-07b-result-model.png') });
     await page.screenshot({ path: path.join(SHOTS, '390-07-mixed.png'), fullPage: true });
 
     // over-pour guard: weighed cup discrepancy
@@ -305,7 +310,13 @@ async function brewStage(page, grams, holdSec, label) {
     const mixed = await q.locator('main').textContent();
     ok(/measured\s*1\.26 % TDS/.test(mixed.replace(/\s+/g, ' ')), 'mixed card shows the measured cup');
     ok(/than its fractions predict|agrees with its fractions/.test(mixed), 'cup reading checked against the fractions');
-    ok(await q.locator('svg.chart line.errbar').count() === 1, 'chart shows the reading uncertainty');
+    const res3 = q.locator('.card.result');
+    ok(/Your cup on the brewing chart/.test(await res3.locator('h2').textContent()) && /1\.26/.test(await res3.locator('.result-nums').textContent()), 'result card switches to the measured cup');
+    ok(await res3.locator('svg.resultchart line.rc-err').count() === 1 && await res3.locator('svg.resultchart circle.rc-pt').count() === 1, 'measured point drawn with its uncertainty along the line');
+    ok(await res3.locator('svg.resultchart .rc-model polygon').count() === 1 && /The model predicted [0-9.]+ %/.test(await res3.textContent()), 'model shown for comparison');
+    ok(/measured E/.test(await res3.locator('ul.levers').textContent()), 'returning E computed from the measured E');
+    ok(await q.evaluate(() => window.__aliquot.state.settings.refractometer && window.__aliquot.state.settings.refractometer.device === 'DiFluid R2 Extract'), 'the R2 is remembered after the first reading');
+    await res3.screenshot({ path: path.join(SHOTS, '390-21-result-measured.png') });
     ok(/From your refractometer readings/.test(mixed), 'expected taste switches to the readings');
     await q.screenshot({ path: path.join(SHOTS, '390-20-r2-mixed.png'), fullPage: true });
     const [csvR2] = await Promise.all([q.waitForEvent('download'), q.evaluate(() => { document.querySelector('[data-act="tab"][data-v="journal"]').click(); })
@@ -346,7 +357,7 @@ async function brewStage(page, grams, holdSec, label) {
     let c4 = 0;
     for (const x of [79.3, 49.1, 49.6 * 0.65, 15]) { c4 += x; await h.fill('#mix-reading', c4.toFixed(1)); await act(h, 'record'); }
     const m4 = await h.locator('main').textContent();
-    ok(/is mixed/.test(m4) && /Where this brew sits/.test(m4), 'HyTrac cup mixed and placed on the chart');
+    ok(/is mixed/.test(m4) && /Where your cup should land/.test(m4), 'HyTrac cup mixed and placed on the chart');
     ok(/percolation version of the same model/.test(await h.locator('.position').first().innerHTML()), 'chart explains the percolation model');
     const est4 = await h.evaluate(() => { const s = window.__aliquot.state.sessions[0]; const C = window.AliquotCore; const e = C.modelCupEstimate(s, C.cupInputFromSession(s, s.cups[0].id)); return { ok: e.ok, mode: e.mode, e: e.central.concentrations.E, m: e.central.concentrations.M }; });
     ok(est4.ok && est4.mode === 'percolation' && est4.e > est4.m, 'percolation estimate: early drips strongest');

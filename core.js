@@ -19,7 +19,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const CORE_VERSION = '1.5.0';
+  const CORE_VERSION = '1.6.0';
   const SCHEMA_VERSION = 1;
   const EPS = 1e-9;
 
@@ -1360,6 +1360,119 @@
     return { state: 'moving', grams: last[1] };
   }
 
+  // ------------------------------------------------ end-of-brew result: where the cup sits
+  /** Measured position of a cup: the cup's own reading, else its fractions' readings blended by mass. Null without readings. */
+  function measuredPosition(session, cup, ev, D, M) {
+    if (ev.measuredCup) {
+      const r = cup.measuredCupTds && cup.measuredCupTds.reading;
+      const u = r ? refractometerSummary(r.tdsPercent).uncertaintyPercent : R2.accuracyPercent;
+      return { source: 'cup', tds: ev.measuredCup.cupTdsPercent, ey: ev.measuredCup.servedYieldPercent, uTds: u, uEy: extractionUncertainty(u, M, D),
+        readings: r ? r.tdsPercent.length : 1 };
+    }
+    if (ev.mode === MODE.MEASURED && ev.strength) {
+      const u = R2.accuracyPercent;
+      return { source: 'fractions', tds: ev.strength.cupTdsPercent, ey: ev.strength.servedYieldPercent, uTds: u, uEy: extractionUncertainty(u, M, D), readings: null };
+    }
+    return null;
+  }
+  /** Measured position of every blended cup in a session (for history). */
+  function cupPositions(session) {
+    const out = [];
+    for (const cup of session.cups || []) {
+      if (!cup.blendedAt) continue;
+      let ev; try { ev = evaluateCup(cupInputFromSession(session, cup.id)); } catch (e) { continue; }
+      const D = gramsOf(session.dose), M = ev.masses.finalMass;
+      if (!(D > 0) || !(M > 0) || ev.masses.finalMassStatus === 'discrepancy') continue;
+      const p = measuredPosition(session, cup, ev, D, M);
+      if (p) out.push({ sessionId: session.id, cupId: cup.id, at: cup.blendedAt, recipeId: session.recipe && session.recipe.id, tds: p.tds, ey: p.ey, source: p.source });
+    }
+    return out;
+  }
+  /**
+   * Where a finished cup sits on the brewing chart, for the end-of-brew result.
+   *  - point: the R2 reading of the cup (or its measured fractions); the model estimate only when nothing was read.
+   *  - zones: against the historical 1.15–1.35 % / 18–22 % region (context, not a target).
+   *  - line: the cup's exact mass line (TDS = extraction × dose ÷ cup) and whether it can reach that region at this cup size.
+   *  - levers: blend changes computed by mass balance from the cup's own solids — returning the held-back fraction,
+   *    dropping or adding bypass water, the water that would read 1.25 % — exact except for the concentration of
+   *    the held-back fraction, which is measured, or the model's scaled to the cup reading, or the model's.
+   *  - history: earlier measured cups of the same recipe.
+   */
+  function brewResult(session, cupId, { history = [] } = {}) {
+    const out = { ok: false, reason: null, point: null, model: null, zones: null, line: null, levers: [], held: [], grounds: null, history: [], historySummary: null };
+    const cup = (session.cups || []).find((c) => c.id === cupId);
+    if (!cup) { out.reason = 'No such cup'; return out; }
+    const input = cupInputFromSession(session, cupId);
+    const ev = evaluateCup(input);
+    const D = gramsOf(session.dose), M = ev.masses.finalMass;
+    if (ev.masses.finalMassStatus === 'discrepancy') { out.reason = 'The weighed cup and the logged pours disagree — say why first'; return out; }
+    if (!(D > 0) || !(M > 0)) { out.reason = 'Dose and cup mass are needed'; return out; }
+    const est = modelCupEstimate(session, input);
+    const meas = measuredPosition(session, cup, ev, D, M);
+    if (meas) out.point = meas;
+    else if (est.ok) out.point = { source: 'model', tds: est.central.cupTdsPercent, ey: est.central.servedYieldPercent, uTds: null, uEy: null, readings: null };
+    else { out.reason = (est.reasons || []).join('; ') || 'Not enough logged data'; return out; }
+    const p = out.point;
+    if (est.ok) {
+      out.model = { tds: est.central.cupTdsPercent, ey: est.central.servedYieldPercent, tdsRange: est.range.cupTdsPercent, eyRange: est.range.servedYieldPercent,
+        mode: est.mode, residual: null, inside: null };
+      if (p.source !== 'model') {
+        out.model.residual = p.tds - est.central.cupTdsPercent;
+        out.model.inside = p.tds >= est.range.cupTdsPercent[0] - 1e-9 && p.tds <= est.range.cupTdsPercent[1] + 1e-9;
+      }
+    }
+    const R = REFERENCE_REGION;
+    const zone = (v, [lo, hi], u) => ({ value: v, lo, hi, where: v < lo ? 'below' : v > hi ? 'above' : 'inside', by: v < lo ? lo - v : v > hi ? v - hi : 0,
+      nearEdge: isNum(u) && (Math.abs(v - lo) <= u || Math.abs(v - hi) <= u) });
+    out.zones = { tds: zone(p.tds, R.tdsPercent, p.uTds), ey: zone(p.ey, R.extractionPercent, p.uEy) };
+    const slope = D / M, solids = p.tds / 100 * M;
+    const eyForStrength = R.tdsPercent.map((t) => t / slope);
+    const lo = Math.max(eyForStrength[0], R.extractionPercent[0]), hi = Math.min(eyForStrength[1], R.extractionPercent[1]);
+    out.line = { slope, doseGrams: D, cupGrams: M, solidsGrams: solids, eyForClassicStrength: eyForStrength,
+      reachesClassicRegion: lo <= hi, classicExtractionOnLine: lo <= hi ? [lo, hi] : null };
+    // held-back fractions and their concentration
+    const k = p.source !== 'model' && est.ok && est.central.cupTdsPercent > 0 ? p.tds / est.central.cupTdsPercent : 1;
+    const frById = Object.fromEntries((session.fractions || []).map((f) => [f.id, f]));
+    for (const r of ev.masses.perFraction) {
+      if (!(r.reserved > 0.5)) continue;
+      const f = frById[r.id];
+      let c = null, basis = null;
+      if (f && f.concentration && f.concentration.provenance === PROV.MEASURED_TDS && isNum(f.concentration.value)) { c = f.concentration.value; basis = 'measured'; }
+      else if (est.ok && isNum(est.central.concentrations[r.id])) { c = est.central.concentrations[r.id] * k; basis = p.source === 'model' ? 'model' : 'model scaled to your reading'; }
+      out.held.push({ id: r.id, grams: r.reserved, share: r.available > 0 ? r.reserved / r.available : null, concentration: c, basis });
+    }
+    const at = (id, label, dm, ds, basis, extra = {}) => {
+      const m = M + dm, sv = solids + ds;
+      if (!(m > 0)) return;
+      out.levers.push({ id, label, deltaGrams: dm, tds: 100 * sv / m, ey: 100 * sv / D, dTds: 100 * sv / m - p.tds, dEy: 100 * sv / D - p.ey, basis, ...extra });
+    };
+    for (const h of out.held) if (isNum(h.concentration)) at(`return-${h.id}`, `Return the rest of ${h.id}`, h.grams, h.grams * h.concentration, h.basis, { fractionId: h.id });
+    const bypass = ev.masses.bypassGrams || 0;
+    if (bypass > 0.5) at('no-bypass', 'Leave out the bypass water', -bypass, 0, 'mass balance');
+    at('more-bypass', 'Add 15 g more water', 15, 0, 'mass balance');
+    const target = 1.25, need = 100 * solids / target - M;
+    if (Math.abs(p.tds - target) >= R2.accuracyPercent && Math.abs(need) >= 2 && need >= -bypass - 1e-9) at('to-classic-strength', need >= 0 ? `Add ${Math.round(need)} g water` : `Use ${Math.round(-need)} g less bypass`, need, 0, 'mass balance', { targetTds: target });
+    // what the brew yielded: the cup plus what was held back (samples and spills aside)
+    const heldKnown = out.held.filter((h) => isNum(h.concentration));
+    if (heldKnown.length === out.held.length) {
+      out.grounds = { percent: p.ey + 100 * sum(heldKnown.map((h) => h.grams * h.concentration)) / D,
+        basis: out.held.length ? out.held.map((h) => h.basis).join(', ') : 'everything is in the cup' };
+    }
+    // history: earlier measured cups of the same recipe
+    const recipeId = session.recipe && session.recipe.id;
+    out.history = history.filter((x) => x && x.id !== session.id && x.recipe && x.recipe.id === recipeId)
+      .flatMap(cupPositions).sort((a, b) => a.at - b.at).slice(-10);
+    if (out.history.length) {
+      const t = out.history.map((h) => h.tds), e = out.history.map((h) => h.ey);
+      const mean = (a) => sum(a) / a.length, sd = (a) => (a.length > 1 ? Math.sqrt(sum(a.map((x) => (x - mean(a)) ** 2)) / (a.length - 1)) : null);
+      const last = out.history[out.history.length - 1];
+      out.historySummary = { n: out.history.length, meanTds: mean(t), sdTds: sd(t), meanEy: mean(e), sdEy: sd(e),
+        vsLast: p.source !== 'model' ? { dTds: p.tds - last.tds, dEy: p.ey - last.ey } : null };
+    }
+    out.ok = true;
+    return out;
+  }
+
   // ------------------------------------------------ pour detection from a scale trace
   /**
    * How you poured, from the weight stream of a scale under the dripper. PROVISIONAL thresholds for a
@@ -1913,6 +2026,7 @@
     sessionsToCSV, csvDictionary,
     crc16Modbus, crc16Cms, timemoreParser, timemoreWeight,
     SCALE_DIVISORS, inferScaleDivisor, stableReading, POUR, pourAnalysis, pourVsPulses, pourByStage,
+    brewResult, cupPositions,
     R2, R2_COMMANDS, r2Frame, r2Parser, r2Session, refractometerSummary, refractometerRecord, extractionUncertainty, refractometerCheck
   };
 });

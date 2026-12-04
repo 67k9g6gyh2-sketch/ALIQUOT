@@ -1,6 +1,6 @@
-# Verification and limitations report — ALIQUOT 1.6.0
+# Verification and limitations report — ALIQUOT 1.7.0
 
-**Date:** 29 November 2026 · **App:** 1.6.0 · **Core:** 1.5.0 · **Schema:** 1 (unchanged; earlier journals open as-is)
+**Date:** 29 November 2026 · **App:** 1.7.0 · **Core:** 1.6.0 · **Schema:** 1 (unchanged; earlier journals open as-is)
 
 This report separates what was actually checked from what was only written. Nothing below claims an iPhone or a scale was tested.
 
@@ -10,12 +10,36 @@ This report separates what was actually checked from what was only written. Noth
 |---|---|---|
 | Golden fixture (dossier §07) | `tests/core.test.js` | Every value matches: 14.95 g E, 179.95 g cup, 1.819 g solids, 1.0108363434…% TDS, 12.1266666667…% served yield, 13.20% recovered, 8.05 g / 0.161 g E reserved |
 | Property invariants P1–P14 | 2,000 random cases each (seeded) | Conservation, no phantom solutes, dilution, equal-concentration recombination, served ≤ collected, invalid inputs blocked, tare flags, weight-scaling invariance and yield linearity, time semantics, three-cup shortfall, temperature identity, provenance in exports, lossless export/import with tamper detection |
-| Web edition end-to-end | `tests/e2e.js`, headless Chrome at 390 px and 320 px | 137 checks: full V4.2 brew with simulated clock, **reload mid-hold resumes from timestamps**, overrun prompt, scale-guided mix, E reserved, final-mass discrepancy blocks strength until reconciled, measured-TDS mode, scenario chart, A/B planner with blind codes and compensation water, JSON/CSV export, re-import dry run, tampered import rejected, theoretical position and ratio line, expected taste hidden before tasting and opened after, tasted-vs-expected line, journal rows with model position, last-brew card, no horizontal overflow, no console errors, HyTrac percolation brew (schedule advances, switch turns due, rack follows the vessel, weigh three fractions, percolation estimate), Bluefy scale trace recorder against a simulated scale (recognised TIMEMORE frame, saved trace, no writes), live TIMEMORE scale against a simulated scale (two display checks, first water starts the clock, last pour ended by the scale and back-dated, water and every weight taken from the scale, the whole trace kept, How you poured chart with each scheduled pour matched, percolation estimate on measured pours, nothing written to the scale) |
+| Web edition end-to-end | `tests/e2e.js`, headless Chrome at 390 px and 320 px | 144 checks: full V4.2 brew with simulated clock, **reload mid-hold resumes from timestamps**, overrun prompt, scale-guided mix, E reserved, final-mass discrepancy blocks strength until reconciled, measured-TDS mode, scenario chart, A/B planner with blind codes and compensation water, JSON/CSV export, re-import dry run, tampered import rejected, theoretical position and ratio line, expected taste hidden before tasting and opened after, tasted-vs-expected line, journal rows with model position, last-brew card, no horizontal overflow, no console errors, HyTrac percolation brew (schedule advances, switch turns due, rack follows the vessel, weigh three fractions, percolation estimate), Bluefy scale trace recorder against a simulated scale (recognised TIMEMORE frame, saved trace, no writes), live TIMEMORE scale against a simulated scale (two display checks, first water starts the clock, last pour ended by the scale and back-dated, water and every weight taken from the scale, the whole trace kept, How you poured chart with each scheduled pour matched, percolation estimate on measured pours, nothing written to the scale), end-of-brew result: estimate before any reading with the R2 offered without a setting, then the measured cup with its uncertainty along the cup line, verdict against the classic region, levers drawn and listed, returning E computed from the measured E, the R2 remembered |
 | Pour detection | `tests/core.test.js`, simulated scale traces (`tools/pour-sim.js`) | HyTrac trace with two vessel swaps and a tare: 3 pours, starts within 0.3 s, grams within 1 g, total within 1.5 g. 300 random brews (1–5 pours at 2–10 g/s, tares and vessel moves in the pauses, ±0.1 g noise, ±40 ms timing jitter): every pour found, start within 0.35 s, end within 0.5 s, grams within 2 % or 0.8 g. A separate 2,000-brew run with wider settings (1.5–14 g/s, ±0.2 g noise): no pour missed or invented. A still, noisy scale shows no pour. |
 | CRC implementations | Catalogue check values for "123456789" | CRC-16/MODBUS = 0x4B37, CRC-16/CMS = 0xAEE7 |
 | TIMEMORE protocol layout | Official repository document, read 28 Nov 2026 | Service FFF0, notify FFF1, write FFF2, A5 5A framing, Int32 big-endian weight every 100 ms |
-| Swift core (`swift test`, GitHub Actions macOS 15, Xcode 16.4, Swift 6.1) | Same fixtures as the JS tests | 48/48: golden fixture, pour-detection parity with JS (simulated TIMEMORE traces), scale trace kept through a journal round trip, model, percolation-model and HyTrac-recipe parity with JS (Lee & Chang benchmark included), expected-taste and R2-reading parity with JS, scenario grid parity with JS, properties, a real web-edition export decoded and re-encoded losslessly with matching checksum, recipe parity, 12 reference BLE frames, fragmentation/corruption, calibration, stable-weight logic |
+| Swift core (`swift test`, GitHub Actions macOS 15, Xcode 16.4, Swift 6.1) | Same fixtures as the JS tests | 52/52: golden fixture, end-of-brew result parity (cup read, fractions only, cup only, unread, with history), pour-detection parity with JS (simulated TIMEMORE traces), scale trace kept through a journal round trip, model, percolation-model and HyTrac-recipe parity with JS (Lee & Chang benchmark included), expected-taste and R2-reading parity with JS, scenario grid parity with JS, properties, a real web-edition export decoded and re-encoded losslessly with matching checksum, recipe parity, 12 reference BLE frames, fragmentation/corruption, calibration, stable-weight logic |
 | Native app compiles | `xcodebuild` for iOS Simulator and for device (unsigned) | Both `BUILD SUCCEEDED`; unsigned `.ipa` published as the `ios-build` artifact |
+
+## New in 1.7 — at the end of the brew, where the cup sits
+
+When the cup is mixed, the first card on the Mix screen (and in the Journal) answers one question: where is this cup on the brewing chart?
+
+- **Before you read it:** the model's estimate, drawn as a diamond, with **Read the cup with the R2**. No setting is needed; the R2 is remembered after the first reading. The card repeats the sample routine: a spoonful in a small covered cup, cooled to 20–40 °C (the R2 Extract's sample range), zeroed with distilled water, three readings averaged.
+- **After you read it:**
+  - the strength and extraction in large figures, each with its uncertainty (±0.03 % stated accuracy, plus the spread of your repeats);
+  - a chart zoomed on your cup. The reading's uncertainty is drawn **along your cup's line**, because extraction is computed from the same reading: TDS × cup ÷ dose.
+  - Against the classic 1.15–1.35 % / 18–22 % region, each axis is reported as inside, or so many points above or below, and flagged when it is within reading accuracy of an edge.
+  - When you held part of E back, the card says the cup shows only what you served, and gives what the brew yielded with E included.
+  - Whether your cup size can reach the classic region at all. At 15 g → ~180 g the classic strengths need about 14–16 % extraction, so grind and time alone cannot put a V4.2 cup in the box; the cup size has to change too.
+  - The model's prediction against your reading, and your earlier cups of the same recipe (the last ten) as a trail on the chart.
+- **To move it next time:** each change is drawn as a lettered point on the chart and listed with where it would land. All of them are exact mass balance from your cup reading:
+  - return the rest of the held-back fraction;
+  - leave out the bypass water;
+  - add 15 g more water;
+  - the water that would read 1.25 %.
+
+  Only returning E needs a concentration for E. That comes from your reading of E if you took one; otherwise from the model's estimate scaled to your cup reading, and it is labelled so. Grind, temperature and hold move the cup along its line; the card gives the direction, not a distance.
+- **What it does not say:** no taste words. The expected taste stays hidden until you have tasted, as before. The classic region is shown as a landmark: UC Davis's 2023 update found coffee drinkers split into groups that prefer different regions, and called the single classic "ideal" misleading.
+- **Limits:**
+  - A reading of a hot, evaporating or unstirred sample moves the point along the line. Sample handling decides accuracy as much as the instrument does.
+  - For fractionated cups the classic chart's sensory meaning is untested: the same TDS and extraction made from different fractions is not the same drink.
 
 ## New in 1.6 — the TIMEMORE scale weighs, sees how you pour and draws it
 

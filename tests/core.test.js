@@ -900,3 +900,60 @@ test('scale: divisor confirmed against the display; stable reading needs a quiet
   const mv = st.map(([t, g], k) => [t, g + k * 0.3]);
   assert.equal(C.stableReading(mv, 1250).state, 'moving');
 });
+
+// ------------------------------------------------------------------ end-of-brew result (where the cup sits)
+const r2Export = () => { const ex = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'fixtures', 'web-export-r2.json'), 'utf8')).export;
+  const pl = (typeof ex === 'string' ? JSON.parse(ex) : ex); const p2 = pl.payload || pl; return JSON.parse(JSON.stringify((typeof p2 === 'string' ? JSON.parse(p2) : p2).sessions[0])); };
+
+test('result: the R2 cup reading is the point; zones, mass line and model check follow from it', () => {
+  const s = r2Export();
+  const r = C.brewResult(s, s.cups[0].id);
+  assert.ok(r.ok);
+  assert.equal(r.point.source, 'cup');
+  near(r.point.tds, 1.26, 1e-12);
+  const M = r.line.cupGrams, D = r.line.doseGrams;
+  near(r.point.ey, 1.26 * M / D, 1e-9, 'served extraction = TDS × cup ÷ dose');
+  near(r.point.uEy, r.point.uTds * M / D, 1e-12);
+  assert.equal(r.zones.tds.where, 'inside'); assert.equal(r.zones.ey.where, 'below');
+  near(r.zones.ey.by, 18 - r.point.ey, 1e-12);
+  near(r.line.eyForClassicStrength[0], 1.15 * M / D, 1e-9);
+  assert.equal(r.line.reachesClassicRegion, false, 'at 15 g → ~211 g the classic strengths need 16–19 % … ');
+  assert.equal(typeof r.model.residual, 'number'); assert.equal(r.model.inside, true);
+});
+
+test('result: blend levers are exact mass balance — returning E matches a full re-evaluation', () => {
+  const s = r2Export();
+  s.cups[0].measuredCupTds = null;                         // position from the measured fractions
+  s.cups[0].measuredFinalMass = null; s.cups[0].reconciliation = null;   // cup mass = logged pours, so a re-evaluation adds E's grams too
+  const r = C.brewResult(s, s.cups[0].id);
+  assert.equal(r.point.source, 'fractions');
+  const lever = r.levers.find((l) => l.id === 'return-E');
+  assert.equal(lever.basis, 'measured');
+  const inp = C.cupInputFromSession(s, s.cups[0].id);
+  const held = r.held.find((h) => h.id === 'E');
+  inp.selected = { ...inp.selected, E: inp.selected.E + held.grams };
+  const ev = C.evaluateCup(inp);
+  near(lever.tds, ev.strength.cupTdsPercent, 1e-9, 'TDS');
+  near(lever.ey, ev.strength.servedYieldPercent, 1e-9, 'extraction');
+  const strong = r.levers.find((l) => l.id === 'to-classic-strength');
+  near(strong.tds, 1.25, 1e-12, 'the water lever lands on 1.25 %');
+  near(strong.ey, r.point.ey, 1e-12, 'water never changes extraction');
+  const nb = r.levers.find((l) => l.id === 'no-bypass');
+  near(nb.ey, r.point.ey, 1e-12); assert.ok(nb.tds > r.point.tds);
+  near(r.grounds.percent, lever.ey, 1e-9, 'what the brew yielded = cup + what was held back');
+});
+
+test('result: without a reading the model places the cup; history keeps earlier measured cups of the same recipe', () => {
+  const a = r2Export();
+  const b = JSON.parse(JSON.stringify(a)); b.id = 'b'; b.cups[0].measuredCupTds.value = 0.0121; b.cups[0].blendedAt += 86400000;
+  const other = JSON.parse(JSON.stringify(a)); other.id = 'o'; other.recipe.id = 'hytrac-p1';
+  const now = JSON.parse(JSON.stringify(a)); now.id = 'now';
+  const r = C.brewResult(now, now.cups[0].id, { history: [a, b, other, now] });
+  assert.deepEqual(r.history.map((h) => h.sessionId), [a.id, 'b'], 'same recipe only, oldest first, not this brew');
+  near(r.historySummary.meanTds, (1.26 + 1.21) / 2, 1e-9);
+  near(r.historySummary.vsLast.dTds, 1.26 - 1.21, 1e-9);
+  now.cups[0].measuredCupTds = null; now.fractions.forEach((f) => { f.concentration = { value: null, provenance: C.PROV.MISSING }; });
+  const m = C.brewResult(now, now.cups[0].id);
+  assert.ok(m.ok); assert.equal(m.point.source, 'model'); assert.equal(m.model.residual, null);
+  assert.ok(m.levers.every((l) => l.basis === 'model' || l.basis === 'mass balance'));
+});

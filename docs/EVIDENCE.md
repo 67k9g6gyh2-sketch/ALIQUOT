@@ -61,3 +61,7 @@ Basis codes: **DERIVED** = follows from mass/energy conservation with the stated
 | Pours compared with the HyTrac schedule (match within −15…+25 s) and with V4.2 stages by time | DESIGN | `pourVsPulses`, `pourByStage` | lateness and stage tests; parity |
 | Percolation model takes measured pours (scaled to the water used) when the trace covers the stage | DERIVED | `scalePours` | model-with-trace test; parity |
 | Pour height and flow rate affect pour-over strength (reason to show rate and steadiness) | PARK-2025 | How you poured card | — |
+| End-of-brew position: cup reading first, else mass-weighted fraction readings, else model; uncertainty √(0.03² + (SD/√n)²) % TDS, carried to extraction × cup ÷ dose (along the cup line) | R2-SPEC + DERIVED (mass balance) | `brewResult`, `BrewResult.evaluate` | identity tests; JS↔Swift parity |
+| Classic region reported as a landmark (1.15–1.35 % TDS, 18–22 %), not a target; no taste words before tasting | R02 (Guinard 2023: consumer segments; classic "ideal" misleading) + DESIGN (expectation bias) | result card | E2E |
+| Blend levers (return held-back fraction, drop bypass, +15 g, water for 1.25 %) | DERIVED (mass balance; E concentration measured, or model scaled to the cup reading) | `brewResult` levers | lever = full re-evaluation test; parity |
+| Whether the cup line can reach the classic region at this cup size | DERIVED (TDS = EY × dose ÷ cup) | `brewResult.line` | unit test |

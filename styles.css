@@ -452,3 +452,47 @@ svg.pourchart .pc-now { fill: var(--m); stroke: var(--sheet); stroke-width: 1.5;
 @media (prefers-color-scheme: dark) { svg.pourchart .pc-band { opacity: .22; } }
 .pl-inline { margin: 2px 0 10px; padding: 8px 10px; border-radius: 12px; background: var(--sunk); }
 .pl-inline .pl-row { margin: 0; }
+
+/* ---- end-of-brew result (v1.7) */
+.card.result { box-shadow: inset 0 0 0 1.5px var(--ink); padding-bottom: 12px; }
+.result-nums { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 2px 0 6px; }
+.result-nums > div { display: flex; flex-direction: column; }
+.result-nums .v { font-family: var(--serif); font-size: 44px; line-height: 1.05; font-weight: 600; font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
+.result-nums .v small { font-size: 20px; font-weight: 500; }
+.result-nums .l { font-size: 14px; color: var(--pencil); }
+.measure-cta { margin: 10px 0 12px; padding: 12px 14px; border-radius: 14px; background: var(--sunk); }
+.measure-cta p { margin: 0 0 6px; }
+.measure-cta ol { margin: 0 0 10px; padding-left: 20px; }
+svg.resultchart { margin: 8px 0 4px; }
+svg.resultchart .rc-hatchl { stroke: var(--pencil); stroke-width: 1; opacity: .35; }
+svg.resultchart .rc-box { fill: url(#rc-hatch); stroke: var(--pencil); stroke-width: 1; stroke-dasharray: 4 3; }
+svg.resultchart .rc-boxl { font-size: 9.5px; fill: var(--pencil); font-style: italic; }
+svg.resultchart .rc-zone { stroke: var(--rule); stroke-width: 1; stroke-dasharray: 2 3; }
+svg.resultchart .rc-line { stroke: var(--ink); stroke-width: 1.2; stroke-dasharray: 6 4; opacity: .7; }
+svg.resultchart .rc-mrange { stroke: var(--m); stroke-width: 9; stroke-linecap: round; opacity: .25; }
+svg.resultchart .rc-model polygon { fill: var(--sheet); stroke: var(--m); stroke-width: 1.6; }
+svg.resultchart .rc-hist { fill: var(--pencil); }
+svg.resultchart .rc-hist-l { fill: none; stroke: var(--pencil); stroke-width: 1; stroke-dasharray: 1 3; }
+svg.resultchart .rc-lever line { stroke: var(--edge); stroke-width: 1; stroke-dasharray: 2 3; }
+svg.resultchart .rc-lever circle { fill: var(--sheet); stroke: var(--ink); stroke-width: 1.2; }
+svg.resultchart .rc-lever text { fill: var(--ink); font-family: var(--serif); font-weight: 700; font-size: 10px; }
+svg.resultchart .rc-err { stroke: var(--ink); stroke-width: 7; stroke-linecap: round; opacity: .2; }
+svg.resultchart .rc-cross { stroke: var(--ink); stroke-width: 1; stroke-dasharray: 1 2.5; opacity: .8; }
+svg.resultchart .rc-tag { fill: var(--ink); }
+svg.resultchart .rc-tagt { fill: var(--on-ink); font-family: var(--serif); font-weight: 700; font-size: 10.5px; }
+svg.resultchart .rc-halo { fill: var(--m); opacity: .35; }
+svg.resultchart .rc-pt { fill: var(--ink); stroke: var(--sheet); stroke-width: 2; }
+svg.resultchart .rc-pt-model { fill: var(--m); stroke: var(--ink); stroke-width: 1.5; stroke-dasharray: 2.5 2; }
+.k-line { width: 16px; height: 0; border-top: 1.5px dashed var(--ink); }
+.k-hist { width: 7px; height: 7px; border-radius: 50%; background: var(--pencil); }
+.rc-legend { margin-top: 0; }
+.verdict { list-style: none; padding: 0; margin: 10px 0 6px; }
+.verdict li { padding: 8px 0; border-top: 1px solid var(--rule); font-size: 15px; line-height: 1.45; }
+.card.result h3 { margin: 16px 0 6px; }
+.levers { list-style: none; padding: 0; margin: 0 0 8px; }
+.levers li { display: grid; grid-template-columns: 26px 1fr; column-gap: 8px; padding: 7px 0; border-top: 1px solid var(--rule); align-items: baseline; }
+.levers .lk { grid-row: span 2; width: 22px; height: 22px; border-radius: 50%; border: 1.2px solid var(--ink); display: inline-flex; align-items: center; justify-content: center;
+  font-family: var(--serif); font-weight: 700; font-size: 12px; align-self: center; }
+.levers .lt { font-size: 15px; }
+.levers .lv { font-size: 14px; font-variant-numeric: tabular-nums; color: var(--ink); }
+.levers .lv b { font-family: var(--serif); }
