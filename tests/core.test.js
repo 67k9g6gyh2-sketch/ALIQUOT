@@ -690,6 +690,16 @@ test('R2: expected taste uses readings when they exist', () => {
   assert.equal(all.source, 'measured');
   assert.match(all.headline, /^From your refractometer readings/);
   assert.ok(Math.abs(all.tds - 1.26) < 1e-12);                                   // the direct cup reading
+  // whole-brew extraction anchored to the cup reading: the cup's own extraction plus the measured held-back solids
+  const ev = C.evaluateCup(C.cupInputFromSession(s, s.cups[0].id));
+  const held = ev.strength.recoveredYieldPercent - ev.strength.servedYieldPercent;
+  assert.ok(held >= 0);
+  assert.ok(Math.abs(all.pe - (ev.measuredCup.servedYieldPercent + held)) < 1e-9);
+  assert.ok(all.pe >= ev.measuredCup.servedYieldPercent - 1e-9, 'the whole brew never extracts less than the cup it contains');
+  const r = C.brewResult(s, s.cups[0].id);
+  // the result card's yield leaves out the R2 sample (it can't be returned); the whole brew counts it
+  const sampled = s.fractions.reduce((a, f) => a + (ev.masses.perFraction.find((x) => x.id === f.id).collected - ev.masses.perFraction.find((x) => x.id === f.id).available) * (f.concentration.value || 0), 0);
+  assert.ok(Math.abs(all.pe - r.grounds.percent - 100 * sampled / 15) < 1e-6, 'expected taste and the result card differ only by the R2 sample');
   const cupOnly = JSON.parse(JSON.stringify(s));
   cupOnly.fractions.forEach((f) => { f.concentration = { value: null, provenance: 'missing' }; });
   const c = C.expectedTasteForSession(cupOnly, cupOnly.cups[0].id);

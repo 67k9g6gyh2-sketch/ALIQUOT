@@ -3,7 +3,7 @@
   "export": {
     "format": "aliquot-journal",
     "schemaVersion": 1,
-    "coreVersion": "1.6.1",
+    "coreVersion": "1.6.2",
     "edition": "web",
     "appVersion": "fixture",
     "exportedAt": "2026-11-29T00:00:00.000Z",
@@ -588,27 +588,27 @@
     "taste": {
       "measured": {
         "source": "measured",
-        "headline": "From your refractometer readings, compared with a classic 1.25 % / 20 % drip cup: more acidity and citrus/berry fruit; less sweetness, tea/floral notes, body, bitterness, astringency and roast/ash.",
-        "agreement": "2–4 of 4 corners of the ±0.03 % reading accuracy agree with the more/less calls.",
+        "headline": "From your refractometer readings, compared with a classic 1.25 % / 20 % drip cup: more acidity and citrus/berry fruit; less tea/floral notes, bitterness, astringency and roast/ash; sweetness and body about typical.",
+        "agreement": "3–4 of 4 corners of the ±0.03 % reading accuracy agree with the more/less calls.",
         "words": [
-          "less",
+          "about typical",
           "more",
           "more",
           "less",
-          "less",
+          "about typical",
           "less",
           "less",
           "less"
         ],
         "agree": [
-          4,
-          4,
-          4,
-          4,
           2,
           4,
           4,
-          4
+          4,
+          3,
+          3,
+          3,
+          3
         ],
         "design": "You held back 32 % of E (measured 2.85 % TDS, your most concentrated fraction). In time-fractionated drip brews the first fractions were the most sour, bitter and smoky, later ones sweeter, fruitier and more floral (Batali 2020) — so holding early liquid back should, if anything, push this cup further toward sweet and tea/floral and away from sour and bitter than its strength alone suggests. Direction only: drip fractions are not V4.2 stages."
       },

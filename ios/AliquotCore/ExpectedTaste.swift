@@ -162,7 +162,9 @@ public enum ExpectedTaste {
         let acc = 0.03
         if ev.mode == .measured, let st = ev.strength, let d = input.doseGrams, d > 0 {
             let tds = ev.measuredCup?.cupTdsPercent ?? st.cupTdsPercent
-            let pe = st.recoveredYieldPercent
+            // Whole-brew extraction on the same footing as the strength: with a cup reading, the cup's own
+            // extraction plus what the fraction readings say was held back. Mirrors core.js 1.6.2.
+            let pe = ev.measuredCup.map { $0.servedYieldPercent + (st.recoveredYieldPercent - st.servedYieldPercent) } ?? st.recoveredYieldPercent
             let collected = input.fractions.compactMap { $0.collected }.reduce(0, +)
             let dPe = acc * collected / d
             let runs = [(-1.0, -1.0), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)].map { (tds: tds + $0.0 * acc, pe: pe + $0.1 * dPe) }

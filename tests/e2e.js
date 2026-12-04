@@ -108,7 +108,13 @@ async function brewStage(page, grams, holdSec, label) {
     ok(await res.locator('[data-act="r2Open"][data-kind="cup"]').count() === 1, 'reading the cup with the R2 offered without any setting');
     const rt = (await res.textContent()).replace(/\s+/g, ' ');
     ok(/Strength .*classic 1\.15–1\.35 %/.test(rt) && /Extraction .*classic 18–22 %/.test(rt), 'verdict against the classic region');
-    ok(/held back [0-9]+ % of E/.test(rt) && /the brew yielded [0-9.]+ %/.test(rt), 'held-back E explained with what the brew yielded');
+    ok(/held back [0-9]+ % of E/.test(rt) && /whole brew extracted [0-9.]+ %/.test(rt), 'held-back E explained with what the whole brew extracted');
+    {
+      const cupEy = parseFloat((await res.locator('.result-nums > div').nth(1).textContent()).replace(/[^0-9.]/g, ''));
+      const whole = parseFloat(/Whole brew ([0-9.]+) %/.exec(await res.locator('.whole-line').textContent())[1]);
+      ok(whole > cupEy && await res.locator('svg.resultchart .rc-whole circle').count() === 1, `both extractions named and drawn: cup ${cupEy} %, whole brew ${whole} %`);
+      ok(/Expected taste reads the cup at this figure/.test(await res.locator('.whole-line').textContent()), 'the card says which extraction expected taste uses');
+    }
     ok(/Return the rest of E/.test(rt) && /Leave out the bypass water/.test(rt) && await res.locator('ul.levers li').count() >= 3, 'levers to move the cup listed');
     ok(await res.locator('svg.resultchart g.rc-lever').count() === await res.locator('ul.levers li').count(), 'every lever drawn on the chart');
     const expDetails = page.locator('details.sec', { has: page.locator('summary', { hasText: 'Expected taste' }) }).first();
@@ -318,10 +324,27 @@ async function brewStage(page, grams, holdSec, label) {
     ok(await res3.locator('svg.bcc text.bcc-cell').count() === 9 && /IDEAL\s*OPTIMUM\s*BALANCE/.test(await res3.locator('svg.bcc text.bcc-cell.ideal').textContent()), 'classic chart: the nine printed cells');
     ok(await res3.locator('svg.bcc line.bcc-ratio').count() === 7 && (await res3.locator('svg.bcc text.bcc-ratio-l').allTextContents()).join(' ') === '40g 45g 50g 55g 60g 65g 70g', 'classic chart: 40–70 g/L ratio lines, labelled');
     ok(/UNDER-\s*DEVELOPED/.test(await res3.locator('svg.bcc text.bcc-cell.here').textContent()) && /Classic chart: UNDER-DEVELOPED/.test(await res3.locator('.verdict').textContent()), 'the cell of the cup named on the chart and in words');
-    ok(/14%/.test(await res3.locator('svg.bcc').textContent()) && /26%/.test(await res3.locator('svg.bcc').textContent()) && /1\.60%/.test(await res3.locator('svg.bcc').textContent()), 'printed axes: 14–26 % and up to 1.60 %');
+    ok(/18%/.test(await res3.locator('svg.bcc').textContent()) && /26%/.test(await res3.locator('svg.bcc').textContent()) && /1\.60%/.test(await res3.locator('svg.bcc').textContent()), 'printed axes: to 26 % and up to 1.60 % (labels next to the cup give way to its tag)');
     ok(await q.evaluate(() => window.__aliquot.state.settings.refractometer && window.__aliquot.state.settings.refractometer.device === 'DiFluid R2 Extract'), 'the R2 is remembered after the first reading');
     await res3.screenshot({ path: path.join(SHOTS, '390-21-result-measured.png') });
     ok(/From your refractometer readings/.test(mixed), 'expected taste switches to the readings');
+    {
+      const cupEy = parseFloat((await res3.locator('.result-nums > div').nth(1).textContent()).replace(/[^0-9.]/g, ''));
+      const whole = parseFloat(/Whole brew ([0-9.]+) %/.exec(await res3.locator('.whole-line').textContent())[1]);
+      const taste = /([0-9.]+) % extraction of the whole brew/.exec(mixed);
+      ok(whole > cupEy && taste && Math.abs(parseFloat(taste[1]) - whole) < 0.05, `measured: whole brew ${whole} % above the cup's ${cupEy} %, and expected taste reads the same figure`);
+      const px = await res3.evaluate((el) => { const svg = el.querySelector('svg.bcc'); const k = svg.getBoundingClientRect().width / 360; return Math.min(...[...svg.querySelectorAll('text')].map((t) => parseFloat(getComputedStyle(t).fontSize) * k)); });
+      ok(px >= 9.9, `chart labels at least 10 px on a 390 px phone (${px.toFixed(1)} px)`);
+      await act(q, 'chartOpen', '.chart-full');
+      ok(await q.locator('.sheet.chart-sheet svg.bcc').count() === 1 && await q.locator('.sheet .rc-whole').count() === 1, 'chart opens full screen with both points');
+      const w1 = await q.locator('.chart-zoom svg').evaluate((e) => e.getBoundingClientRect().width);
+      await act(q, 'chartZoom', '[data-v="2"]');
+      const w2 = await q.locator('.chart-zoom svg').evaluate((e) => e.getBoundingClientRect().width);
+      ok(w2 > 1.9 * w1 && await q.evaluate(() => document.querySelector('.chart-zoom').scrollWidth > document.querySelector('.chart-zoom').clientWidth), 'zoom 2× doubles the chart and scrolls');
+      await q.screenshot({ path: path.join(SHOTS, '390-21d-chart-zoom.png') });
+      await act(q, 'close');
+      ok(await q.locator('.sheet').count() === 0, 'Done closes the chart');
+    }
     await q.screenshot({ path: path.join(SHOTS, '390-20-r2-mixed.png'), fullPage: true });
     const [csvR2] = await Promise.all([q.waitForEvent('download'), q.evaluate(() => { document.querySelector('[data-act="tab"][data-v="journal"]').click(); })
       .then(() => q.locator('details.sec summary', { hasText: 'Backup and files' }).click()).then(() => act(q, 'exportCSV'))]);
@@ -485,6 +508,36 @@ async function brewStage(page, grams, holdSec, label) {
     ok(await k.locator('.pourcard svg.pourchart').count() === 1, 'pour graph kept in the journal entry');
     ok(p6.errors.length === 0, 'no console errors with the live scale: ' + p6.errors.join(' | '));
     await p6.ctx.close();
+
+    // ------------------------------------------------ faults and updates
+    const p7 = await newPage(browser, 390); const f = p7.page;
+    await f.goto(BASE); await f.waitForSelector('.walk'); await act(f, 'walkDone');
+    await f.evaluate(() => { const e = new Error('boom from a test'); window.dispatchEvent(new ErrorEvent('error', { error: e, message: e.message })); }); await f.waitForTimeout(150);
+    const fb = f.locator('.banner.fault');
+    ok(await fb.count() === 1 && /boom from a test/.test(await fb.textContent()) && /Your brews are saved/.test(await fb.textContent()), 'an uncaught error shows a banner instead of failing silently');
+    ok(await fb.locator('[data-act="reload"]').count() === 1 && await fb.locator('[data-act="faultCopy"]').count() === 1, 'banner offers Reload and Copy details');
+    await f.evaluate(() => { Promise.reject(new Error('boom from a test')); });
+    await f.waitForTimeout(100);
+    ok(await f.evaluate(() => window.__aliquot.state.fault.count) === 2 && await f.locator('.banner.fault').count() === 1, 'a repeated error is counted, not stacked');
+    await f.evaluate(() => { Promise.reject(Object.assign(new Error('User cancelled the requestDevice() chooser.'), { name: 'NotFoundError' })); });
+    await f.waitForTimeout(100);
+    ok(!/cancelled/.test(await f.locator('main').textContent()), 'a cancelled Bluetooth chooser is not reported as a fault');
+    await act(f, 'faultDismiss');
+    ok(await f.locator('.banner.fault').count() === 0, 'Dismiss clears the banner');
+    // a sheet that fails to draw closes instead of blanking the screen
+    await f.evaluate(() => { const st = window.__aliquot.state; st.chart = { cid: 'y', zoom: 1 }; Object.defineProperty(st.chart, 'sid', { get() { throw new Error('sheet boom'); } }); st.sheet = 'chart'; });
+    await act(f, 'tab', '[data-v="brew"]');
+    ok(await f.locator('.sheet').count() === 0 && await f.locator('[data-act="start"]').count() === 1 && /sheet boom/.test(await f.locator('.banner.fault').textContent()), 'a broken sheet closes; the screen stays usable');
+    await act(f, 'faultDismiss');
+    // update: only after a version was already in control, and never mid-brew
+    await f.evaluate(() => navigator.serviceWorker.ready); await f.reload(); await f.waitForSelector('[data-act="start"]');
+    ok(await f.evaluate(() => !!navigator.serviceWorker.controller), 'service worker in control after a reload');
+    await f.evaluate(() => navigator.serviceWorker.dispatchEvent(new Event('controllerchange'))); await f.waitForTimeout(100);
+    ok(await f.locator('.banner.update').count() === 1 && await f.locator('.banner.update [data-act="reload"]').count() === 1, 'a new version offers Reload');
+    await act(f, 'start');
+    ok(await f.locator('.banner.update').count() === 0, 'no update banner mid-brew');
+    ok(p7.errors.every((e) => /boom from a test|sheet boom|requestDevice\(\) chooser/.test(e)), 'only the deliberate errors logged: ' + p7.errors.join(' | '));
+    await p7.ctx.close();
     console.log(`E2E OK — ${checks} checks passed. Screenshots in test-results/`);
   } catch (e) {
     console.error('E2E FAILED after', checks, 'checks:', e.message);

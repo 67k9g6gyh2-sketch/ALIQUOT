@@ -19,7 +19,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const CORE_VERSION = '1.6.1';
+  const CORE_VERSION = '1.6.2';
   const SCHEMA_VERSION = 1;
   const EPS = 1e-9;
 
@@ -1058,7 +1058,11 @@
     const acc = R2.accuracyPercent;
     if (ev.mode === MODE.MEASURED && ev.strength) {
       const tds = cupRead ? cupRead.cupTdsPercent : ev.strength.cupTdsPercent;
-      const pe = ev.strength.recoveredYieldPercent;
+      // Whole-brew extraction on the same footing as the strength: with a cup reading, the cup's own
+      // extraction plus what the fraction readings say was held back. (Taking the strength from the cup but
+      // the extraction from the fractions' sum put the whole brew below the cup when the two disagreed.)
+      const pe = cupRead ? cupRead.servedYieldPercent + (ev.strength.recoveredYieldPercent - ev.strength.servedYieldPercent)
+        : ev.strength.recoveredYieldPercent;
       const collected = sum((input.fractions || []).filter((f) => isNum(f.collected)).map((f) => f.collected));
       const dPe = acc * collected / input.doseGrams;
       const runs = [[-1, -1], [-1, 1], [1, -1], [1, 1]].map(([a, b]) => ({ tds: tds + a * acc, pe: pe + b * dPe }));

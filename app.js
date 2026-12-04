@@ -6,7 +6,7 @@
   'use strict';
   const C = window.AliquotCore;
   const PROV = C.PROV;
-  const APP_VERSION = '1.7.1';
+  const APP_VERSION = '1.7.2';
   const root = document.getElementById('app');
   const announcer = document.getElementById('announce');
 
@@ -114,7 +114,8 @@
     tab: 'brew', sessions: [], legacy: [], activeId: null, journalId: null, compare: false,
     sheet: null, toast: null, walkthrough: false, cupId: null, importPreview: null,
     settings: { sound: true, lastBackupAt: null, seenWalkthrough: false, waters: [], beans: [] },
-    taste: {}, brewSetup: null, saveError: null, persisted: null, bibliography: null, tutorial: false
+    taste: {}, brewSetup: null, saveError: null, persisted: null, bibliography: null, tutorial: false,
+    chart: null, fault: null, updateReady: false
   };
   const undoStack = [];
   const active = () => state.sessions.find((s) => s.id === state.activeId) || null;
@@ -620,7 +621,7 @@
   function diagnosticsText() {
     return [`ALIQUOT web ${APP_VERSION} · core ${C.CORE_VERSION} · schema ${C.SCHEMA_VERSION}`, `storage: ${storageMode}; persisted: ${state.persisted}`,
       `sessions: ${state.sessions.length}; legacy: ${state.legacy.length}`, `UA: ${navigator.userAgent}`, `standalone: ${matchMedia('(display-mode: standalone)').matches || navigator.standalone === true}`,
-      `bluetooth: not available in this edition (Safari has no Web Bluetooth)`, `last backup: ${state.settings.lastBackupAt ? new Date(state.settings.lastBackupAt).toISOString() : 'never'}`,
+      `bluetooth: ${btAvailable() ? 'available' : 'not available (Safari has no Web Bluetooth; use Bluefy)'}`, `last backup: ${state.settings.lastBackupAt ? new Date(state.settings.lastBackupAt).toISOString() : 'never'}`,
       `save error: ${state.saveError || 'none'}`].join('\n');
   }
 
@@ -1586,9 +1587,9 @@
    * its uncertainty along the cup's own line, the model, earlier cups and the blend levers. The window grows only
    * when something lies outside the printed range.
    */
-  function resultChart(r) {
+  function resultChart(r, { whole = null, clip = 'rc-clip' } = {}) {
     const p = r.point, R = C.REFERENCE_REGION, K = C.CLASSIC_CHART;
-    const W = 360, H = 440, L = 46, Rr = 34, T = 22, B = 46;
+    const W = 360, H = 440, L = 52, Rr = 38, T = 22, B = 46;
     // the printed window, widened only so the cup itself is on it; anything else outside is pinned to the edge
     const xMin = Math.max(8, Math.min(K.extractionPercent[0], Math.floor(p.ey - 0.8)));
     const xMax = Math.min(30, Math.max(K.extractionPercent[1], Math.ceil(p.ey + 0.8)));
@@ -1607,11 +1608,13 @@
       <rect class="bcc-mid" x="${f1(X(ex[0]))}" y="${f1(Y(tx[1]))}" width="${f1(X(ex[1]) - X(ex[0]))}" height="${f1(Y(tx[0]) - Y(tx[1]))}"/>
       <rect class="bcc-edge" x="${f1(X(ex[0]))}" y="${f1(Y(tx[1]))}" width="${f1(X(ex[1]) - X(ex[0]))}" height="${f1(Y(tx[0]) - Y(tx[1]))}"/>`;
     let grid = '';
-    for (let v = xMin; v <= xMax + 1e-9; v += 1) grid += `<line class="bcc-grid" x1="${f1(X(v))}" x2="${f1(X(v))}" y1="${T}" y2="${H - B}"/>${Math.abs(X(v) - cx) < 22 ? '' : `<text class="bcc-tick" x="${f1(X(v))}" y="${H - B + 13}" text-anchor="middle">${v}%</text>`}`;
+    // a label every 1 % as printed when there is room, every 2 % (even values) when they would touch
+    const xStep = X(xMin + 1) - X(xMin) >= 27 ? 1 : 2;
+    for (let v = xMin; v <= xMax + 1e-9; v += 1) grid += `<line class="bcc-grid" x1="${f1(X(v))}" x2="${f1(X(v))}" y1="${T}" y2="${H - B}"/>${Math.abs(X(v) - cx) < 26 || v % xStep ? '' : `<text class="bcc-tick" x="${f1(X(v))}" y="${H - B + 14}" text-anchor="middle">${v}%</text>`}`;
     for (let k = Math.round(yMin * 20); k <= Math.round(yMax * 20); k++) {
       const v = k / 20, major = k % 2 === 0;
       grid += `<line class="bcc-grid${major ? '' : ' minor'}" x1="${L}" x2="${W - Rr}" y1="${f1(Y(v))}" y2="${f1(Y(v))}"/>`;
-      if (major && Math.abs(Y(v) - cy) >= 11) grid += `<text class="bcc-tick" x="${L - 5}" y="${f1(Y(v) + 3)}" text-anchor="end">${v < 1 ? v.toFixed(2).slice(1) : v.toFixed(2)}%</text>`;
+      if (major && Math.abs(Y(v) - cy) >= 12) grid += `<text class="bcc-tick" x="${L - 5}" y="${f1(Y(v) + 3)}" text-anchor="end">${v < 1 ? v.toFixed(2).slice(1) : v.toFixed(2)}%</text>`;
     }
     // ratio lines (g of coffee per litre of brew water), labelled where they leave the chart
     const ratioLine = (slope, cls, label, title) => {
@@ -1631,9 +1634,9 @@
     const z = r.classicZone;
     let cells = '';
     for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) {
-      const lines = words[i][j], x = X(colX[j]), y0 = Y(rowY[i]) - (lines.length - 1) * 6 + 3.5;
+      const lines = words[i][j], x = X(colX[j]), y0 = Y(rowY[i]) - (lines.length - 1) * 6.5 + 4;
       const here = z && z.row === i && z.col === j;
-      cells += `<text class="bcc-cell${i === 1 && j === 1 ? ' ideal' : ''}${here ? ' here' : ''}" x="${f1(x)}" text-anchor="middle">${lines.map((w, k) => `<tspan x="${f1(x)}" y="${f1(y0 + k * 12)}">${w}</tspan>`).join('')}</text>`;
+      cells += `<text class="bcc-cell${i === 1 && j === 1 ? ' ideal' : ''}${here ? ' here' : ''}" x="${f1(x)}" text-anchor="middle">${lines.map((w, k) => `<tspan x="${f1(x)}" y="${f1(y0 + k * 13)}">${w}</tspan>`).join('')}</text>`;
     }
     // overlays: the cup's own line, model, history, levers, reading
     const sl = r.line.slope;
@@ -1649,23 +1652,44 @@
       return `<g class="rc-lever${out ? ' out' : ''}"><line x1="${f1(cx)}" y1="${f1(cy)}" x2="${f1(lx)}" y2="${f1(ly)}"/><circle cx="${f1(lx)}" cy="${f1(ly)}" r="8"/><text x="${f1(lx)}" y="${f1(ly + 3.5)}" text-anchor="middle">${LEVER_KEYS[i]}</text><title>${esc(l.label)}: ${l.tds.toFixed(2)} % at ${l.ey.toFixed(1)} %${out ? ' (off the chart; pinned to its edge)' : ''}</title></g>`;
     }).join('');
     const meas = p.source !== 'model';
+    // whole brew: everything collected ÷ dose, at the cup's strength — where expected taste reads the cup
+    let wholeMark = '';
+    if (whole) {
+      const [wx, wy] = pin(whole.ey, whole.tds); const out = !inside(whole.ey, whole.tds);
+      wholeMark = `<g class="rc-whole${out ? ' out' : ''}"><line class="rc-whole-l" x1="${f1(cx)}" y1="${f1(cy)}" x2="${f1(wx)}" y2="${f1(wy)}"/><circle cx="${f1(wx)}" cy="${f1(wy)}" r="6"/><title>Whole brew: ${whole.ey.toFixed(1)} % extracted, counting what you held back — expected taste reads the cup here${out ? ' (off the chart; pinned to its edge)' : ''}</title></g>`;
+    }
     const err = meas && isNum(p.uTds) ? `<line class="rc-err" x1="${f1(X(p.ey - p.uEy))}" y1="${f1(Y(p.tds - p.uTds))}" x2="${f1(X(p.ey + p.uEy))}" y2="${f1(Y(p.tds + p.uTds))}"><title>±${p.uTds.toFixed(2)} % reading uncertainty — it moves the point along your line</title></line>` : '';
     const cross = `<line class="rc-cross" x1="${f1(cx)}" y1="${f1(cy)}" x2="${f1(cx)}" y2="${H - B}"/><line class="rc-cross" x1="${L}" y1="${f1(cy)}" x2="${f1(cx)}" y2="${f1(cy)}"/>
-      <rect class="rc-tag" x="${f1(cx - 20)}" y="${H - B + 3}" width="40" height="15" rx="4"/><text class="rc-tagt" x="${f1(cx)}" y="${H - B + 14}" text-anchor="middle">${p.ey.toFixed(1)}%</text>
-      <rect class="rc-tag" x="18" y="${f1(cy - 8)}" width="${L - 21}" height="15" rx="4"/><text class="rc-tagt" x="${18 + (L - 21) / 2}" y="${f1(cy + 3.5)}" text-anchor="middle">${p.tds.toFixed(2)}</text>`;
+      <rect class="rc-tag" x="${f1(cx - 22)}" y="${H - B + 3}" width="44" height="17" rx="4"/><text class="rc-tagt" x="${f1(cx)}" y="${H - B + 15.5}" text-anchor="middle">${p.ey.toFixed(1)}%</text>
+      <rect class="rc-tag" x="18" y="${f1(cy - 8.5)}" width="${L - 21}" height="17" rx="4"/><text class="rc-tagt" x="${18 + (L - 21) / 2}" y="${f1(cy + 4)}" text-anchor="middle">${p.tds.toFixed(2)}</text>`;
     const dot = meas ? `<circle class="rc-halo" cx="${f1(cx)}" cy="${f1(cy)}" r="12"/><circle class="rc-pt" cx="${f1(cx)}" cy="${f1(cy)}" r="6.5"><title>Your cup: ${p.tds.toFixed(2)} % TDS at ${p.ey.toFixed(1)} %</title></circle>`
       : `<polygon class="rc-pt-model" points="${[[0, -8], [8, 0], [0, 8], [-8, 0]].map(([dx, dy]) => `${f1(cx + dx)},${f1(cy + dy)}`).join(' ')}"><title>Model estimate — not measured</title></polygon>`;
     return `<svg class="chart resultchart bcc" viewBox="0 0 ${W} ${H}" role="img" aria-label="Classic coffee brewing control chart with your cup at ${p.tds.toFixed(2)} percent TDS and ${p.ey.toFixed(1)} percent extraction${z ? `, in the ${z.name.toLowerCase()} cell` : ''}${meas ? ', measured' : ', model estimate'}">
-      <defs><clipPath id="rc-clip"><rect x="${L}" y="${T}" width="${W - L - Rr}" height="${H - B - T}"/></clipPath></defs>
+      <defs><clipPath id="${clip}"><rect x="${L}" y="${T}" width="${W - L - Rr}" height="${H - B - T}"/></clipPath></defs>
       <rect class="bcc-paper" x="${L}" y="${T}" width="${W - L - Rr}" height="${H - B - T}"/>
       ${bands}${grid}
-      <g clip-path="url(#rc-clip)">${cells}</g>
+      <g clip-path="url(#${clip})">${cells}</g>
       ${ratios}
       <rect class="bcc-frame" x="${L}" y="${T}" width="${W - L - Rr}" height="${H - B - T}"/>
-      <g clip-path="url(#rc-clip)">${own}${mrange}${err}</g>${model}${hist}${levers}${cross}${dot}
+      <g clip-path="url(#${clip})">${own}${mrange}${err}</g>${model}${hist}${wholeMark}${levers}${cross}${dot}
       <text class="bcc-axis" x="${(W + L - Rr) / 2}" y="${H - 8}" text-anchor="middle">EXTRACTION: Solubles Yield</text>
       <text class="bcc-axis" x="9" y="${(H - B + T) / 2}" text-anchor="middle" transform="rotate(-90 9 ${(H - B + T) / 2})">STRENGTH: Solubles Concentration</text>
       <text class="bcc-axis" x="${W - 6}" y="${(H - B + T) / 2}" text-anchor="middle" transform="rotate(90 ${W - 6} ${(H - B + T) / 2})">BREWING RATIO: Grams per Liter</text></svg>`;
+  }
+  /**
+   * The whole brew's extraction (everything collected ÷ dose) at the cup's strength: the point expected
+   * taste is read at, because the published taste maps were made from whole drip brews. Shown only when it
+   * differs from the cup's own extraction, i.e. when part of a fraction was held back.
+   */
+  function wholeBrewOf(s, cup, r) {
+    const ex = C.expectedTasteForSession(s, cup.id);
+    if (ex.ok && isNum(ex.pe) && isNum(ex.tds)) return Math.abs(ex.pe - r.point.ey) >= 0.3 ? { ey: ex.pe, tds: ex.tds, basis: 'taste' } : null;
+    if (r.grounds && Math.abs(r.grounds.percent - r.point.ey) >= 0.3) return { ey: r.grounds.percent, tds: r.point.tds, basis: r.grounds.basis };
+    return null;
+  }
+  function resultLegend(r, whole) {
+    const meas = r.point.source !== 'model';
+    return `<p class="small legend rc-legend">${meas ? '<span><span class="key k-meas"></span>your cup</span>' : '<span><span class="key k-model"></span>model estimate</span>'}${whole ? '<span><span class="key k-whole"></span>whole brew (taste reads here)</span>' : ''}<span><span class="key k-line"></span>your cup's line (≈ ${r.line.classicGramsPerLiter.toFixed(0)} g/L)</span><span><span class="key k-bccratio"></span>brewing ratio, g/L</span>${meas && r.model ? '<span><span class="key k-model"></span>model</span>' : ''}${r.history.length ? '<span><span class="key k-hist"></span>earlier cups</span>' : ''}</p>`;
   }
   function resultCard(s, cup) {
     const r = C.brewResult(s, cup.id, { history: state.sessions });
@@ -1677,10 +1701,11 @@
       ? `<b>${what}</b> inside the classic ${zz.lo}–${zz.hi}${unit}${zz.nearEdge ? ', within reading accuracy of its edge' : ''}.`
       : `<b>${what}</b> ${zz.by.toFixed(d)}${unit === ' %' ? ' points' : ''} ${zz.where} the classic ${zz.lo}–${zz.hi}${unit}${zz.nearEdge ? ' (within reading accuracy of it)' : ''}.`;
     const held = r.held.filter((h) => h.share > 0.02);
+    const whole = wholeBrewOf(s, cup, r);
     const cz = r.classicZone;
     const facts = [`<b>Classic chart:</b> <span class="zone-name">${esc(cz.name)}</span>${z.tds.nearEdge || z.ey.nearEdge ? ' — within reading accuracy of the next cell' : ''}.`,
       zoneLine('tds', z.tds, ' %', 2, 'Strength'), zoneLine('ey', z.ey, ' %', 1, 'Extraction')];
-    if (held.length && r.grounds) facts.push(`You held back ${held.map((h) => `${Math.round(100 * h.share)} % of ${esc(h.id)}`).join(' and ')}, so this counts only what is in the cup. With it, the brew yielded <b>${r.grounds.percent.toFixed(1)} %</b>${/model/.test(r.grounds.basis) ? ` <span class="muted">(${esc(r.grounds.basis)})</span>` : ''}. The classic region was drawn for whole brews.`);
+    if (held.length) facts.push(`You held back ${held.map((h) => `${Math.round(100 * h.share)} % of ${esc(h.id)}`).join(' and ')}, so the extraction <b>in the cup</b> counts only what you serve.${whole ? ` Counting it, the <b>whole brew</b> extracted <b>${whole.ey.toFixed(1)} %</b>${r.grounds && /model/.test(r.grounds.basis) ? ` <span class="muted">(held-back strength: ${esc(r.grounds.basis)})</span>` : ''}. The classic region was drawn for whole brews.` : ''}`);
     facts.push(r.line.reachesClassicRegion
       ? `Your cup size (${g1(r.line.doseGrams)}&nbsp;g → ${g1(r.line.cupGrams)}&nbsp;g) crosses the classic region between ${r.line.classicExtractionOnLine[0].toFixed(1)} and ${r.line.classicExtractionOnLine[1].toFixed(1)} % extraction.`
       : `At this cup size (${g1(r.line.doseGrams)}&nbsp;g → ${g1(r.line.cupGrams)}&nbsp;g) the classic strengths come at ${r.line.eyForClassicStrength[0].toFixed(1)}–${r.line.eyForClassicStrength[1].toFixed(1)} % extraction, so grind and time alone can't put the cup in the classic region; the cup size has to change too.`);
@@ -1702,11 +1727,13 @@
         <div><span class="v">${p.tds.toFixed(2)}<small> %</small></span><span class="l">strength, TDS${meas && isNum(p.uTds) ? ` ± ${p.uTds.toFixed(2)}` : ''}</span></div>
         <div><span class="v">${p.ey.toFixed(1)}<small> %</small></span><span class="l">extraction in the cup${meas && isNum(p.uEy) ? ` ± ${p.uEy.toFixed(1)}` : ''}</span></div>
       </div>
+      ${whole ? `<p class="small whole-line"><span class="key k-whole" aria-hidden="true"></span><b>Whole brew ${whole.ey.toFixed(1)} %</b> — everything you collected, held-back coffee included.${whole.basis === 'taste' ? ' Expected taste reads the cup at this figure, as the published taste maps did.' : ''}</p>` : ''}
       <p class="small muted">${meas ? (p.source === 'cup' ? `R2 reading of the cup${p.readings > 1 ? `, mean of ${p.readings}` : ''}` : 'From your R2 readings of the fractions, blended by mass') : '<span class="tag model">model estimate, not measured</span>'} · ${g1(r.line.doseGrams)}&nbsp;g dose · ${g1(r.line.cupGrams)}&nbsp;g cup</p>
       ${measure}
       <p class="bcc-title">Classic Coffee Brewing Control Chart</p>
-      ${resultChart(r)}
-      <p class="small legend rc-legend">${meas ? '<span><span class="key k-meas"></span>your cup</span>' : '<span><span class="key k-model"></span>model estimate</span>'}<span><span class="key k-line"></span>your cup's line (≈ ${r.line.classicGramsPerLiter.toFixed(0)} g/L)</span><span><span class="key k-bccratio"></span>brewing ratio, g/L</span>${meas && r.model ? '<span><span class="key k-model"></span>model</span>' : ''}${r.history.length ? '<span><span class="key k-hist"></span>earlier cups</span>' : ''}</p>
+      <div class="chart-open" data-act="chartOpen" data-sid="${esc(s.id)}" data-cid="${esc(cup.id)}">${resultChart(r, { whole })}</div>
+      <button class="btn small ghost chart-full" data-act="chartOpen" data-sid="${esc(s.id)}" data-cid="${esc(cup.id)}">Open the chart full screen</button>
+      ${resultLegend(r, whole)}
       <ul class="verdict">${facts.map((f) => `<li>${f}</li>`).join('')}</ul>
       ${levers ? `<h3>To move it next time</h3><ul class="levers">${levers}</ul>
         <p class="small">Grind finer, brew hotter or hold longer and the cup moves up along the dashed line: more extraction and more strength together. How far is for your next reading to show.${r.levers.some((l) => /model/.test(l.basis)) ? ' Points marked <span class="tag model">model</span> use the estimated strength of the held-back fraction; read it with the R2 to make them exact.' : ''}</p>` : ''}
@@ -1797,6 +1824,7 @@
     return `<details class="sec"${latest ? ' open' : ''}><summary>Expected taste<span class="small muted hint">${latest ? '' : 'tap to reveal'}</span></summary><div class="body">
       ${latest ? '' : '<p class="small muted">Taste first, then reveal: knowing a prediction changes what you notice (expectation bias).</p>'}
       <p><b>${esc(ex.headline)}</b></p>
+      <p class="small muted">Read at ${ex.tds.toFixed(2)} % strength and ${ex.pe.toFixed(1)} % extraction of the whole brew (everything collected ÷ dose), the measure the taste studies used.</p>
       ${ex.agreement ? `<p class="small muted">${esc(ex.agreement)}${ex.source === 'model' ? ' A refractometer reading would settle the strength and sharpen every line.' : ex.source === 'measured-cup' ? ' Reading the fractions too would pin down the extraction.' : ''}</p>` : ''}
       <ul class="tendencies">
         ${ex.items.map((i) => `<li><span class="lbl">${esc(i.label)}</span><span class="tend"><span aria-hidden="true">${ARROW[i.dir]}</span> ${esc(i.word)}</span><span class="conf conf-${i.confidence}">${i.confidence}, ${i.agree} of ${i.total}</span></li>`).join('')}
@@ -2014,6 +2042,20 @@
         <p class="small">${esc(x.supports)}</p><p class="small muted">Not established: ${esc(x.notEstablished)}</p>${x.doi ? `<p class="small mono">${esc(x.doi)}</p>` : ''}</div>`).join('')}
     </div></details>`;
   }
+  /** The result chart on its own sheet: edge to edge, with a 2× zoom that scrolls to the cup. */
+  function viewChartSheet() {
+    const c = state.chart || {}; const s = byId(c.sid); const cup = s && s.cups.find((x) => x.id === c.cid);
+    const r = cup && C.brewResult(s, cup.id, { history: state.sessions });
+    const head = `<div class="sheethead"><h1 style="margin:0">Brewing chart</h1><span class="spacer"></span><button class="btn small" data-act="close">Done</button></div>`;
+    if (!r || !r.ok) return `<div class="sheet" role="dialog" aria-label="Brewing chart"><div class="inner">${head}<p>Nothing to draw for this cup yet.</p></div></div>`;
+    const whole = wholeBrewOf(s, cup, r); const z = c.zoom === 2 ? 2 : 1;
+    return `<div class="sheet chart-sheet" role="dialog" aria-label="Brewing chart, full screen"><div class="inner">${head}
+      <div class="seg zoomseg" role="group" aria-label="Chart size"><button data-act="chartZoom" data-v="1" aria-pressed="${z === 1}">Fit</button><button data-act="chartZoom" data-v="2" aria-pressed="${z === 2}">Zoom 2×</button></div>
+      <div class="chart-zoom" data-zoom="${z}">${resultChart(r, { whole, clip: 'rcs-clip' })}</div>
+      ${resultLegend(r, whole)}
+      <p class="small muted">${z === 2 ? 'Scroll sideways and down to move around the chart.' : 'Zoom 2× for larger labels, or pinch to zoom.'}</p>
+    </div></div>`;
+  }
   function viewScaleSheet() {
     const bt = btAvailable();
     return `<div class="sheet" role="dialog" aria-label="Scale connection"><div class="inner">
@@ -2153,9 +2195,35 @@
     return !!a && root.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && !['range', 'checkbox', 'file'].includes(a.type);
   }
   const secKey = (d) => { const sm = d.querySelector('summary'); return sm && sm.firstChild ? sm.firstChild.textContent.trim() : null; };
+  /** Shown above every screen when something slipped past a handler: the data is saved, Reload is safe. */
+  function faultBanner() {
+    const f = state.fault; if (!f) return '';
+    return `<div class="banner error fault" role="alert"><span><b>Something went wrong:</b> ${esc(f.message)}. Your brews are saved; Reload brings back a brew in progress.</span>
+      <button class="btn small" data-act="reload">Reload</button><button class="btn small ghost" data-act="faultCopy">Copy details</button><button class="btn small ghost" data-act="faultDismiss">Dismiss</button></div>`;
+  }
+  /** A new version has taken over in the background. Not shown mid-brew: it waits until the brew is done. */
+  function updateBanner() {
+    const s = active();
+    if (!state.updateReady || (s && s.status === 'brewing')) return '';
+    return `<div class="banner update" role="status"><span>A new version of ALIQUOT is ready.</span><button class="btn small" data-act="reload">Reload</button></div>`;
+  }
+  /** Last resort when even the frame (header, tabs, a sheet) fails to draw. */
+  function faultPage(e) {
+    return `<main id="main" class="fault-page"><h1>ALIQUOT stopped drawing</h1><p>Your brews are saved on this phone. Reload to carry on; a brew in progress comes back where it was.</p>
+      <p class="small mono">${esc(String(e && e.message || e))}</p>
+      <button class="btn primary block" data-act="reload">Reload</button><button class="btn block" data-act="exportJSON">Export backup</button><button class="btn ghost block" data-act="faultCopy">Copy details</button></main>`;
+  }
   function render(force) {
     if (!force && (fieldFocused() || holdRender)) { renderPending = true; return; }
     renderPending = false;
+    try { renderFrame(); } catch (e) {
+      console.error(e);
+      if (!state.fault) state.fault = { message: String(e && e.message || e), where: 'render', stack: String(e && e.stack || ''), at: now(), count: 1 };
+      document.body.style.overflow = '';
+      root.innerHTML = faultPage(e);
+    }
+  }
+  function renderFrame() {
     const y = window.scrollY;
     const sheetEl = root.querySelector('.sheet'); const sheetY = sheetEl ? sheetEl.scrollTop : 0; const sheetWas = state.sheet;
     const prevSecs = new Map([...root.querySelectorAll('details.sec')].map((d) => [secKey(d), d.open]));
@@ -2166,13 +2234,30 @@
       mainHtml = `<div class="banner error">Display error: ${esc(e.message)}. Your data is saved. <button class="btn small" data-act="exportJSON">Export backup</button></div>`;
       console.error(e);
     }
-    root.innerHTML = header() + `<main id="main">${mainHtml}</main>` + tabs()
-      + (state.sheet === 'explore' ? viewExplore() : state.sheet === 'scale' ? viewScaleSheet() : state.sheet === 'r2' ? viewR2Sheet() : '')
-      + (state.walkthrough ? viewWalkthrough() : '') + (state.toast ? `<div class="toast" role="status">${esc(state.toast)}</div>` : '');
+    let sheetHtml = '';
+    try {
+      sheetHtml = state.sheet === 'explore' ? viewExplore() : state.sheet === 'scale' ? viewScaleSheet() : state.sheet === 'r2' ? viewR2Sheet() : state.sheet === 'chart' ? viewChartSheet() : '';
+    } catch (e) {
+      // a broken sheet closes rather than taking the screen with it
+      console.error(e); state.sheet = null; sheetHtml = '';
+      if (!state.fault) state.fault = { message: String(e && e.message || e), where: 'sheet', stack: String(e && e.stack || ''), at: now(), count: 1 };
+    }
+    root.innerHTML = header() + `<main id="main">${faultBanner()}${updateBanner()}${mainHtml}</main>` + tabs()
+      + sheetHtml + (state.walkthrough ? viewWalkthrough() : '') + (state.toast ? `<div class="toast" role="status">${esc(state.toast)}</div>` : '');
     document.body.style.overflow = state.sheet || state.walkthrough ? 'hidden' : '';
     root.querySelectorAll('details.sec').forEach((d) => { const k = secKey(d); if (prevSecs.has(k)) d.open = prevSecs.get(k); });
     const sh = root.querySelector('.sheet'); if (sh && sheetWas === state.sheet) sh.scrollTop = sheetY;
     if (!state.sheet) window.scrollTo(0, y);
+    const cz = root.querySelector('.chart-zoom[data-zoom="2"]');
+    if (cz && state.chart && !state.chart.scrolled) {
+      state.chart.scrolled = true;
+      const pt = cz.querySelector('.rc-pt, .rc-pt-model');
+      if (pt) {
+        const a = cz.getBoundingClientRect(), b = pt.getBoundingClientRect();
+        cz.scrollLeft += b.left + b.width / 2 - (a.left + a.width / 2);
+        if (sh) sh.scrollTop += b.top + b.height / 2 - window.innerHeight / 2;
+      }
+    }
     const f = document.getElementById('import-file');
     if (f) f.onchange = () => { if (f.files[0]) handleImportFile(f.files[0]); };
   }
@@ -2190,6 +2275,11 @@
     importApply: journalActions.importApply, importCancel: journalActions.importCancel, help: journalActions.help,
     ...exploreActions, water: exploreActions.water,
     traceConnect: () => traceConnect(),
+    reload: () => { location.reload(); },
+    faultDismiss: () => { state.fault = null; render(); },
+    faultCopy: async () => { const t = faultText(); try { await navigator.clipboard.writeText(t); toast('Details copied'); } catch (e) { download('aliquot-error.txt', t, 'text/plain'); } },
+    chartOpen: (d) => { state.chart = { sid: d.sid, cid: d.cid, zoom: 1, scrolled: false }; state.sheet = 'chart'; render(); },
+    chartZoom: (d) => { if (state.chart) { state.chart.zoom = Number(d.v) === 2 ? 2 : 1; state.chart.scrolled = false; } render(); },
     scaleConnect: () => scaleConnect(),
     scaleDisconnect: () => { flushTrace(true); scale.rec = null; const d = scale.device; scale.status = 'idle'; scale.device = null; try { d && d.gatt.disconnect(); } catch (e) { /* gone */ } render(); },
     scaleRecheck: async () => { const all = { ...(state.settings.scaleCal || {}) }; delete all[scale.key]; state.settings.scaleCal = all; await saveSettings(); scale.recent = []; render(); },
@@ -2335,7 +2425,8 @@
 
   // ---- live clock (wall-clock based: survives backgrounding)
   let lastPhase = null; let lastPerc = null;
-  setInterval(() => {
+  setInterval(() => { try { tick(); } catch (e) { reportFault(e, 'clock'); } }, 250);
+  function tick() {
     const s = active();
     root.querySelectorAll('[data-tick="since"]').forEach((el) => { el.textContent = Math.round((now() - Number(el.dataset.t)) / 60000); });
     if (!s || s.status !== 'brewing') return;
@@ -2372,10 +2463,43 @@
     else if (tm.phase === 'ready-to-open') c.textContent = mmss(tm.holdElapsedSec);
     else if (tm.phase === 'draining') c.textContent = mmss(isNum(tm.elapsedSec) ? tm.elapsedSec : tm.drainElapsedSec);
     else if (tm.phase === 'pour' && isNum(st.events.pourStartAt)) c.textContent = mmss((now() - st.events.pourStartAt) / 1000);
-  }, 250);
+  }
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') { const s = active(); if (s && s.status === 'brewing') keepAwake(true); render(); }
+    if (document.visibilityState === 'visible') { const s = active(); if (s && s.status === 'brewing') keepAwake(true); render(); checkForUpdate(); }
   });
+
+  // ============================================================ faults
+  // Platform refusals (no permission, user cancelled a chooser, not supported) are not bugs.
+  const BENIGN = /ResizeObserver loop|^Script error\.?$/;
+  const BENIGN_NAMES = ['AbortError', 'NotAllowedError', 'NotSupportedError', 'NotFoundError', 'SecurityError'];
+  function reportFault(err, where) {
+    const message = String((err && err.message) || err || 'Unknown error');
+    if (BENIGN.test(message) || (err && BENIGN_NAMES.includes(err.name))) return;
+    console.error(err);
+    if (state.fault && state.fault.message === message) { state.fault.count += 1; return; }
+    state.fault = { message, where, stack: String(err && err.stack || '').split('\n').slice(0, 8).join('\n'), at: now(), count: 1 };
+    render(true);
+  }
+  window.addEventListener('error', (e) => reportFault(e.error || e.message, 'script'));
+  window.addEventListener('unhandledrejection', (e) => reportFault(e.reason, 'promise'));
+  function faultText() {
+    const f = state.fault;
+    return [diagnosticsText(), f ? `fault (${f.where}, ×${f.count}, ${new Date(f.at).toISOString()}): ${f.message}\n${f.stack}` : 'fault: none'].join('\n');
+  }
+
+  // ============================================================ updates
+  // The service worker installs a new version in the background and takes over at once; the page
+  // still runs the old code, so offer a reload. iOS rarely re-checks on its own: check on return.
+  let swReg = null; let swCheckedAt = 0;
+  function watchUpdates(reg) {
+    swReg = reg;
+    const hadController = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController && !state.updateReady) { state.updateReady = true; render(); } });
+  }
+  function checkForUpdate() {
+    if (!swReg || Date.now() - swCheckedAt < 15 * 60e3) return;
+    swCheckedAt = Date.now(); swReg.update().catch(() => {});
+  }
 
   // ============================================================== boot
   async function boot() {
@@ -2395,7 +2519,7 @@
     if (navigator.storage && navigator.storage.persisted) { try { state.persisted = await navigator.storage.persisted(); } catch (e) { /* ignore */ } }
     if (!state.settings.seenWalkthrough) state.walkthrough = true;
     render();
-    if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
+    if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').then(watchUpdates).catch(() => {});
   }
   window.__aliquot = { state, C }; // for tests/diagnostics only
   boot();
