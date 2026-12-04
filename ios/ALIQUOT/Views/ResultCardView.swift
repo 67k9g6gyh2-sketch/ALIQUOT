@@ -46,7 +46,7 @@ struct ResultCardView: View {
                             Text(Self.keys[min(i, 4)]).font(.system(.caption, design: .serif).weight(.bold))
                                 .frame(width: 22, height: 22).overlay(Circle().stroke(Theme.text, lineWidth: 1.2))
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(l.label + (l.fractionId != nil ? " (\(fmt1(l.deltaGrams)) g)" : "") + (l.basis == "mass balance" ? "" : l.basis == "measured" ? " · measured E" : " · \(l.basis)"))
+                                Text(leverLabel(l))
                                 Text(leverText(l))
                                     .font(.subheadline).foregroundStyle(Theme.muted).monospacedDigit()
                             }
@@ -71,6 +71,13 @@ struct ResultCardView: View {
         }
     }
 
+    private func leverLabel(_ l: BrewResult.Lever) -> String {
+        var t: String = l.label
+        if l.fractionId != nil { t += " (" + fmt1(l.deltaGrams) + " g)" }
+        if l.basis == "measured" { t += " · measured E" } else if l.basis != "mass balance" { t += " · " + l.basis }
+        return t
+    }
+
     private func leverText(_ l: BrewResult.Lever) -> String {
         var t = String(format: "%.2f %% at %.1f %%  (%+.2f", l.tds, l.ey, l.dTds)
         if abs(l.dEy) > 0.05 { t += String(format: ", %+.1f pts", l.dEy) }
@@ -84,26 +91,40 @@ struct ResultCardView: View {
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    private func zoneText(_ z: BrewResult.Zone, _ what: String, _ digits: Int) -> String {
+        let range: String = fmtPct(z.lo) + "–" + fmtPct(z.hi) + " %"
+        if z.where_ == "inside" { return what + " inside the classic " + range + "." }
+        var t: String = what + " " + String(format: "%.\(digits)f", z.by)
+        if digits == 1 { t += " points" }
+        t += " " + z.where_ + " the classic " + range + "."
+        return t
+    }
+
     private func verdict(_ r: BrewResult.Result) -> [String] {
         guard let p = r.point, let tz = r.tdsZone, let ez = r.eyZone, let line = r.line else { return [] }
-        func zone(_ z: BrewResult.Zone, _ what: String, _ d: Int) -> String {
-            z.where_ == "inside" ? "\(what) inside the classic \(fmtPct(z.lo))–\(fmtPct(z.hi)) %."
-                : "\(what) " + String(format: "%.\(d)f", z.by) + (d == 1 ? " points" : "") + " \(z.where_) the classic \(fmtPct(z.lo))–\(fmtPct(z.hi)) %."
-        }
-        var out = [zone(tz, "Strength", 2), zone(ez, "Extraction", 1)]
-        let held = r.held.filter { ($0.share ?? 0) > 0.02 }
+        var out: [String] = [zoneText(tz, "Strength", 2), zoneText(ez, "Extraction", 1)]
+        let held: [BrewResult.Held] = r.held.filter { ($0.share ?? 0) > 0.02 }
         if !held.isEmpty, let g = r.grounds {
-            out.append("You held back " + held.map { "\(Int((($0.share ?? 0) * 100).rounded())) % of \($0.id)" }.joined(separator: " and ")
-                       + ", so this counts only what is in the cup. With it, the brew yielded " + String(format: "%.1f %%", g.percent) + ".")
+            let parts: [String] = held.map { h in String(Int(((h.share ?? 0) * 100).rounded())) + " % of " + h.id }
+            var t: String = "You held back " + parts.joined(separator: " and ")
+            t += ", so this counts only what is in the cup. With it, the brew yielded " + String(format: "%.1f %%", g.percent) + "."
+            out.append(t)
         }
-        out.append(line.reachesClassicRegion
-                   ? "Your cup size crosses the classic region between " + String(format: "%.1f and %.1f %%", line.classicExtractionOnLine![0], line.classicExtractionOnLine![1]) + " extraction."
-                   : "At this cup size the classic strengths come at " + String(format: "%.1f–%.1f %%", line.eyForClassicStrength[0], line.eyForClassicStrength[1]) + " extraction, so grind and time alone can't reach the classic region.")
+        if line.reachesClassicRegion, let on = line.classicExtractionOnLine {
+            out.append("Your cup size crosses the classic region between " + String(format: "%.1f and %.1f %%", on[0], on[1]) + " extraction.")
+        } else {
+            let a: String = String(format: "%.1f–%.1f %%", line.eyForClassicStrength[0], line.eyForClassicStrength[1])
+            out.append("At this cup size the classic strengths come at " + a + " extraction, so grind and time alone can't reach the classic region.")
+        }
         if p.source != "model", let m = r.model, let res = m.residual {
-            out.append(String(format: "The model predicted %.2f %% (range %.2f–%.2f): you measured %+.2f points, ", m.tds, m.tdsRange[0], m.tdsRange[1], res) + ((m.inside ?? false) ? "inside its range." : "outside its range."))
+            let t: String = String(format: "The model predicted %.2f %% (range %.2f–%.2f): you measured %+.2f points, ", m.tds, m.tdsRange[0], m.tdsRange[1], res)
+            out.append(t + ((m.inside ?? false) ? "inside its range." : "outside its range."))
         }
         if let h = r.historySummary {
-            out.append("Your earlier cups: " + r.history.map { String(format: "%.2f", $0.tds) }.joined(separator: " → ") + " %" + (h.vsLast.map { String(format: "; this one is %+.2f vs the last", $0.dTds) } ?? "") + ".")
+            let trail: [String] = r.history.map { x in String(format: "%.2f", x.tds) }
+            var t: String = "Your earlier cups: " + trail.joined(separator: " → ") + " %"
+            if let v = h.vsLast { t += String(format: "; this one is %+.2f vs the last", v.dTds) }
+            out.append(t + ".")
         }
         return out
     }
