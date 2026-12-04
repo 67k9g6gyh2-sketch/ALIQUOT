@@ -496,3 +496,33 @@ svg.resultchart .rc-pt-model { fill: var(--m); stroke: var(--ink); stroke-width:
 .levers .lt { font-size: 15px; }
 .levers .lv { font-size: 14px; font-variant-numeric: tabular-nums; color: var(--ink); }
 .levers .lv b { font-family: var(--serif); }
+
+/* ---- classic Coffee Brewing Control Chart (v1.7.1) */
+:root { --bcc-paper: #ffffff; --bcc-ext: #fbf3d1; --bcc-str: #ebebf2; --bcc-mid: #ece3c9; --bcc-ratio: #2aa6df; --bcc-cell: #4b5a6b; --bcc-grid: #e3e5e8; }
+@media (prefers-color-scheme: dark) {
+  :root { --bcc-paper: #1f262e; --bcc-ext: #3a3522; --bcc-str: #2b2c3a; --bcc-mid: #44402c; --bcc-ratio: #5cbce9; --bcc-cell: #b9c2cc; --bcc-grid: #2f3843; }
+}
+.bcc-title { font-family: var(--sans); font-weight: 700; font-size: 15px; margin: 14px 0 0; }
+svg.bcc .bcc-paper { fill: var(--bcc-paper); }
+svg.bcc .bcc-ext { fill: var(--bcc-ext); }
+svg.bcc .bcc-str { fill: var(--bcc-str); }
+svg.bcc .bcc-mid { fill: var(--bcc-mid); }
+svg.bcc .bcc-edge { fill: none; stroke: var(--bcc-cell); stroke-opacity: .25; stroke-width: 1; }
+svg.bcc .bcc-grid { stroke: var(--bcc-grid); stroke-width: 1; }
+svg.bcc .bcc-grid.minor { stroke-opacity: .55; }
+svg.bcc .bcc-frame { fill: none; stroke: var(--bcc-grid); stroke-width: 1; }
+svg.bcc .bcc-tick { font-family: var(--sans); font-size: 9px; fill: var(--pencil); }
+svg.bcc .bcc-axis { font-family: var(--sans); font-size: 10.5px; fill: var(--ink); letter-spacing: .02em; }
+svg.bcc .bcc-ratio { stroke: var(--bcc-ratio); stroke-width: 1.3; }
+svg.bcc .bcc-ratio-l { font-family: var(--sans); font-size: 8.5px; fill: var(--pencil); }
+svg.bcc .bcc-cell { font-family: var(--sans); font-size: 9.5px; fill: var(--bcc-cell); letter-spacing: .02em; opacity: .75; }
+svg.bcc .bcc-cell.ideal { font-weight: 700; }
+svg.bcc .bcc-cell.here { fill: var(--ink); opacity: 1; font-weight: 700; }
+svg.bcc .rc-line { stroke: var(--ink); stroke-width: 1.6; stroke-dasharray: 6 4; opacity: .85; }
+.k-bccratio { width: 16px; height: 0; border-top: 1.5px solid var(--bcc-ratio); }
+.zone-name { font-family: var(--sans); font-weight: 700; letter-spacing: .02em; }
+svg.bcc .rc-mrange { stroke-width: 6; opacity: .2; }
+svg.bcc .rc-lever.out circle { stroke-dasharray: 2 2; }
+svg.bcc .rc-model.out polygon, svg.bcc .rc-hist.out { opacity: .55; }
+svg.bcc .rc-pt { stroke: var(--bcc-paper); stroke-width: 2.5; }
+svg.bcc .rc-halo { opacity: .45; }

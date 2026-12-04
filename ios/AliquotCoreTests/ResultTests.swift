@@ -20,6 +20,8 @@ final class ResultTests: XCTestCase {
         XCTAssertEqual(r.eyZone?.where_, e["zones"]!["ey"]!["where"]!.stringValue!)
         XCTAssertEqual(r.eyZone?.nearEdge, e["zones"]!["ey"]!["nearEdge"]!.boolValue!)
         near(r.line?.slope, e["line"]!["slope"]!.doubleValue!, 1e-14)
+        near(r.line?.classicGramsPerLiter, e["line"]!["classicGramsPerLiter"]!.doubleValue!, 1e-9)
+        XCTAssertEqual(r.classicZone?.name, e["classicZone"]!["name"]!.stringValue!)
         XCTAssertEqual(r.line?.reachesClassicRegion, e["line"]!["reachesClassicRegion"]!.boolValue!)
         let lv = e["levers"]!.arrayValue!
         XCTAssertEqual(r.levers.map { $0.id }, lv.map { $0["id"]!.stringValue! }, name)
@@ -34,6 +36,14 @@ final class ResultTests: XCTestCase {
             near(r.historySummary?.meanTds, mt, 1e-12)
             near(r.historySummary?.vsLast?.dTds, hs["vsLast"]!["dTds"]!.doubleValue!, 1e-12)
         }
+    }
+
+    func testClassicChartGeometryMatchesThePrintedChart() {
+        near(BrewResult.Classic.slope(55) * 26, 1.607, 0.01)
+        near(1.6 / BrewResult.Classic.slope(70), 19.66, 0.05)
+        XCTAssertEqual(BrewResult.Classic.zone(tds: 1.25, ey: 20).name, "IDEAL OPTIMUM BALANCE")
+        XCTAssertEqual(BrewResult.Classic.zone(tds: 1.5, ey: 16).name, "STRONG UNDER-DEVELOPED")
+        XCTAssertEqual(BrewResult.Classic.zone(tds: 1.0, ey: 24).name, "WEAK BITTER")
     }
 
     func testCupReadWithHistory() throws { try check("cupRead", history: ["earlier", "cupRead"]) }

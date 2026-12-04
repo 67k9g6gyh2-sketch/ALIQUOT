@@ -6,7 +6,7 @@
   'use strict';
   const C = window.AliquotCore;
   const PROV = C.PROV;
-  const APP_VERSION = '1.7.0';
+  const APP_VERSION = '1.7.1';
   const root = document.getElementById('app');
   const announcer = document.getElementById('announce');
 
@@ -1580,50 +1580,92 @@
   // ---- end-of-brew result: where the cup sits on the brewing chart
   const LEVER_KEYS = 'ABCDE';
   const signed = (x, d = 2) => `${x >= 0 ? '+' : '−'}${Math.abs(x).toFixed(d)}`;
-  /** Zoomed brewing chart for one cup: the reading, its uncertainty along the mass line, the classic region, model, history and blend levers. */
+  /**
+   * The classic Coffee Brewing Control Chart, drawn as printed (14–26 % extraction, 0.80–1.60 % TDS, nine named
+   * cells, the 18–22 % column and 1.15–1.35 % row shaded, ratio lines in g/L), with the cup on it: the reading and
+   * its uncertainty along the cup's own line, the model, earlier cups and the blend levers. The window grows only
+   * when something lies outside the printed range.
+   */
   function resultChart(r) {
-    const p = r.point, R = C.REFERENCE_REGION;
-    const W = 340, H = 300, L = 44, B = 36, T = 12, Rr = 12;
-    const xsAll = [p.ey, ...R.extractionPercent, ...r.levers.map((l) => l.ey), ...r.history.map((h) => h.ey)].concat(r.model ? [r.model.ey] : []);
-    const ysAll = [p.tds, ...R.tdsPercent, ...r.levers.map((l) => l.tds), ...r.history.map((h) => h.tds)].concat(r.model ? [r.model.tds] : []);
-    const xMin = Math.floor(Math.min(...xsAll) - 1.2), xMax = Math.ceil(Math.max(...xsAll) + 1.2);
-    const yMin = Math.floor((Math.min(...ysAll) - 0.07) * 20) / 20, yMax = Math.ceil((Math.max(...ysAll) + 0.07) * 20) / 20;
+    const p = r.point, R = C.REFERENCE_REGION, K = C.CLASSIC_CHART;
+    const W = 360, H = 440, L = 46, Rr = 34, T = 22, B = 46;
+    // the printed window, widened only so the cup itself is on it; anything else outside is pinned to the edge
+    const xMin = Math.max(8, Math.min(K.extractionPercent[0], Math.floor(p.ey - 0.8)));
+    const xMax = Math.min(30, Math.max(K.extractionPercent[1], Math.ceil(p.ey + 0.8)));
+    const yMin = Math.max(0.5, Math.min(K.tdsPercent[0], Math.floor((p.tds - 0.05) * 10) / 10));
+    const yMax = Math.min(2.0, Math.max(K.tdsPercent[1], Math.ceil((p.tds + 0.05) * 10) / 10));
     const X = (x) => L + ((x - xMin) / (xMax - xMin)) * (W - L - Rr);
     const Y = (y) => H - B - ((y - yMin) / (yMax - yMin)) * (H - B - T);
+    const inside = (x, y) => x >= xMin && x <= xMax && y >= yMin && y <= yMax;
+    const pin = (x, y, inset = 9) => [Math.max(L + inset, Math.min(W - Rr - inset, X(x))), Math.max(T + inset, Math.min(H - B - inset, Y(y)))];
     const f1 = (v) => v.toFixed(1);
-    const xStep = xMax - xMin > 12 ? 2 : 1, yStep = yMax - yMin > 0.6 ? 0.1 : 0.05;
     const cx = X(p.ey), cy = Y(p.tds);
+    const ex = R.extractionPercent, tx = R.tdsPercent;
+    // shaded column, row and centre, as printed
+    const bands = `<rect class="bcc-ext" x="${f1(X(ex[0]))}" y="${T}" width="${f1(X(ex[1]) - X(ex[0]))}" height="${H - B - T}"/>
+      <rect class="bcc-str" x="${L}" y="${f1(Y(tx[1]))}" width="${W - L - Rr}" height="${f1(Y(tx[0]) - Y(tx[1]))}"/>
+      <rect class="bcc-mid" x="${f1(X(ex[0]))}" y="${f1(Y(tx[1]))}" width="${f1(X(ex[1]) - X(ex[0]))}" height="${f1(Y(tx[0]) - Y(tx[1]))}"/>
+      <rect class="bcc-edge" x="${f1(X(ex[0]))}" y="${f1(Y(tx[1]))}" width="${f1(X(ex[1]) - X(ex[0]))}" height="${f1(Y(tx[0]) - Y(tx[1]))}"/>`;
     let grid = '';
-    for (let v = Math.ceil(xMin / xStep) * xStep; v <= xMax + 1e-9; v += xStep) grid += `<line class="grid" x1="${f1(X(v))}" x2="${f1(X(v))}" y1="${T}" y2="${H - B}"/>${Math.abs(X(v) - cx) < 24 ? '' : `<text x="${f1(X(v))}" y="${H - B + 13}" text-anchor="middle">${v}</text>`}`;
-    for (let v = Math.ceil(yMin / yStep - 1e-9) * yStep; v <= yMax + 1e-9; v += yStep) grid += `<line class="grid" x1="${L}" x2="${W - Rr}" y1="${f1(Y(v))}" y2="${f1(Y(v))}"/>${Math.abs(Y(v) - cy) < 11 ? '' : `<text x="${L - 5}" y="${f1(Y(v) + 3)}" text-anchor="end">${v.toFixed(2)}</text>`}`;
-    const clipX = (x) => Math.max(xMin, Math.min(xMax, x)), clipY = (y) => Math.max(yMin, Math.min(yMax, y));
-    const box = `<rect class="rc-box" x="${f1(X(clipX(R.extractionPercent[0])))}" y="${f1(Y(clipY(R.tdsPercent[1])))}" width="${f1(X(clipX(R.extractionPercent[1])) - X(clipX(R.extractionPercent[0])))}" height="${f1(Y(clipY(R.tdsPercent[0])) - Y(clipY(R.tdsPercent[1])))}"><title>${esc(R.label)}</title></rect>
-      <text class="rc-boxl" x="${f1(X(clipX(R.extractionPercent[0])) + 5)}" y="${f1(Y(clipY(R.tdsPercent[1])) + 12)}">classic region</text>
-      ${R.tdsPercent.map((t) => `<line class="rc-zone" x1="${L}" x2="${W - Rr}" y1="${f1(Y(t))}" y2="${f1(Y(t))}"/>`).join('')}
-      ${R.extractionPercent.map((e) => `<line class="rc-zone" x1="${f1(X(e))}" x2="${f1(X(e))}" y1="${T}" y2="${H - B}"/>`).join('')}`;
-    // mass line inside the window
+    for (let v = xMin; v <= xMax + 1e-9; v += 1) grid += `<line class="bcc-grid" x1="${f1(X(v))}" x2="${f1(X(v))}" y1="${T}" y2="${H - B}"/>${Math.abs(X(v) - cx) < 22 ? '' : `<text class="bcc-tick" x="${f1(X(v))}" y="${H - B + 13}" text-anchor="middle">${v}%</text>`}`;
+    for (let k = Math.round(yMin * 20); k <= Math.round(yMax * 20); k++) {
+      const v = k / 20, major = k % 2 === 0;
+      grid += `<line class="bcc-grid${major ? '' : ' minor'}" x1="${L}" x2="${W - Rr}" y1="${f1(Y(v))}" y2="${f1(Y(v))}"/>`;
+      if (major && Math.abs(Y(v) - cy) >= 11) grid += `<text class="bcc-tick" x="${L - 5}" y="${f1(Y(v) + 3)}" text-anchor="end">${v < 1 ? v.toFixed(2).slice(1) : v.toFixed(2)}%</text>`;
+    }
+    // ratio lines (g of coffee per litre of brew water), labelled where they leave the chart
+    const ratioLine = (slope, cls, label, title) => {
+      const xa = Math.max(xMin, yMin / slope), xb = Math.min(xMax, yMax / slope);
+      if (!(xb > xa)) return '';
+      const top = slope * xMax > yMax;
+      const lx = top ? X(yMax / slope) : W - Rr + 3, ly = top ? T - 5 : Y(slope * xMax) + 3;
+      return `<line class="${cls}" x1="${f1(X(xa))}" y1="${f1(Y(xa * slope))}" x2="${f1(X(xb))}" y2="${f1(Y(xb * slope))}"><title>${esc(title)}</title></line>
+        ${label ? `<text class="${cls}-l" x="${f1(lx)}" y="${f1(ly)}" text-anchor="${top ? 'middle' : 'start'}">${esc(label)}</text>` : ''}`;
+    };
+    const ratios = K.ratioLinesGPerL.map((g) => ratioLine(C.classicRatioSlope(g), 'bcc-ratio', `${g}g`, `${g} g of coffee per litre of brew water`)).join('');
+    // the nine printed cells
+    const colX = [(xMin + ex[0]) / 2, (ex[0] + ex[1]) / 2, (ex[1] + xMax) / 2];
+    const rowY = [(tx[1] + yMax) / 2, (tx[0] + tx[1]) / 2, (yMin + tx[0]) / 2];
+    const words = [[['STRONG', 'UNDER-', 'DEVELOPED'], ['STRONG'], ['STRONG', 'BITTER']], [['UNDER-', 'DEVELOPED'], ['IDEAL', 'OPTIMUM', 'BALANCE'], ['BITTER']],
+      [['WEAK', 'UNDER-', 'DEVELOPED'], ['WEAK'], ['WEAK', 'BITTER']]];
+    const z = r.classicZone;
+    let cells = '';
+    for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) {
+      const lines = words[i][j], x = X(colX[j]), y0 = Y(rowY[i]) - (lines.length - 1) * 6 + 3.5;
+      const here = z && z.row === i && z.col === j;
+      cells += `<text class="bcc-cell${i === 1 && j === 1 ? ' ideal' : ''}${here ? ' here' : ''}" x="${f1(x)}" text-anchor="middle">${lines.map((w, k) => `<tspan x="${f1(x)}" y="${f1(y0 + k * 12)}">${w}</tspan>`).join('')}</text>`;
+    }
+    // overlays: the cup's own line, model, history, levers, reading
     const sl = r.line.slope;
-    const x0 = Math.max(xMin, yMin / sl), x1 = Math.min(xMax, yMax / sl);
-    const line = x1 > x0 ? `<line class="rc-line" x1="${f1(X(x0))}" y1="${f1(Y(x0 * sl))}" x2="${f1(X(x1))}" y2="${f1(Y(x1 * sl))}"><title>Every cup of this size: TDS = extraction × ${sl.toFixed(4)} (${g1(r.line.doseGrams)} g ÷ ${g1(r.line.cupGrams)} g)</title></line>` : '';
-    const model = r.model && p.source !== 'model' ? `<g class="rc-model"><line x1="${f1(X(r.model.eyRange[0]))}" y1="${f1(Y(r.model.tdsRange[0]))}" x2="${f1(X(r.model.eyRange[1]))}" y2="${f1(Y(r.model.tdsRange[1]))}" class="rc-mrange"/><polygon points="${[[0, -6], [6, 0], [0, 6], [-6, 0]].map(([dx, dy]) => `${f1(X(r.model.ey) + dx)},${f1(Y(r.model.tds) + dy)}`).join(' ')}"/><title>Model estimate ${r.model.tds.toFixed(2)} % (range ${r.model.tdsRange[0].toFixed(2)}–${r.model.tdsRange[1].toFixed(2)})</title></g>`
-      : r.model ? `<line x1="${f1(X(r.model.eyRange[0]))}" y1="${f1(Y(r.model.tdsRange[0]))}" x2="${f1(X(r.model.eyRange[1]))}" y2="${f1(Y(r.model.tdsRange[1]))}" class="rc-mrange"><title>Model range across plausible physics</title></line>` : '';
-    const hist = r.history.length ? `<polyline class="rc-hist-l" points="${r.history.map((h) => `${f1(X(h.ey))},${f1(Y(h.tds))}`).join(' ')} ${f1(X(p.ey))},${f1(Y(p.tds))}"/>${r.history.map((h, i) => `<circle class="rc-hist" cx="${f1(X(h.ey))}" cy="${f1(Y(h.tds))}" r="3.2" style="opacity:${(0.35 + 0.65 * (i + 1) / r.history.length).toFixed(2)}"><title>${when(h.at)}: ${h.tds.toFixed(2)} % at ${h.ey.toFixed(1)} %</title></circle>`).join('')}` : '';
-    const levers = r.levers.map((l, i) => `<g class="rc-lever"><line x1="${f1(X(p.ey))}" y1="${f1(Y(p.tds))}" x2="${f1(X(l.ey))}" y2="${f1(Y(l.tds))}"/><circle cx="${f1(X(l.ey))}" cy="${f1(Y(l.tds))}" r="8"/><text x="${f1(X(l.ey))}" y="${f1(Y(l.tds) + 3.5)}" text-anchor="middle">${LEVER_KEYS[i]}</text><title>${esc(l.label)}: ${l.tds.toFixed(2)} % at ${l.ey.toFixed(1)} %</title></g>`).join('');
+    const own = ratioLine(sl, 'rc-line', '', `Every cup of this size: ${g1(r.line.doseGrams)} g of coffee ÷ ${g1(r.line.cupGrams)} g in the cup — the same line as ${r.line.classicGramsPerLiter.toFixed(0)} g/L on this chart`);
+    const [mx, my] = r.model ? pin(r.model.ey, r.model.tds) : [0, 0];
+    const mrange = r.model ? `<line x1="${f1(X(r.model.eyRange[0]))}" y1="${f1(Y(r.model.tdsRange[0]))}" x2="${f1(X(r.model.eyRange[1]))}" y2="${f1(Y(r.model.tdsRange[1]))}" class="rc-mrange"><title>Model range across plausible physics</title></line>` : '';
+    const model = r.model && p.source !== 'model' ? `<g class="rc-model${inside(r.model.ey, r.model.tds) ? '' : ' out'}"><polygon points="${[[0, -6], [6, 0], [0, 6], [-6, 0]].map(([dx, dy]) => `${f1(mx + dx)},${f1(my + dy)}`).join(' ')}"/><title>Model estimate ${r.model.tds.toFixed(2)} % (range ${r.model.tdsRange[0].toFixed(2)}–${r.model.tdsRange[1].toFixed(2)})</title></g>`
+      : '';
+    const hp = r.history.map((h) => pin(h.ey, h.tds, 4));
+    const hist = r.history.length ? `<polyline class="rc-hist-l" points="${hp.map(([x, y]) => `${f1(x)},${f1(y)}`).join(' ')} ${f1(cx)},${f1(cy)}"/>${r.history.map((h, i) => `<circle class="rc-hist${inside(h.ey, h.tds) ? '' : ' out'}" cx="${f1(hp[i][0])}" cy="${f1(hp[i][1])}" r="3.2" style="opacity:${(0.35 + 0.65 * (i + 1) / r.history.length).toFixed(2)}"><title>${when(h.at)}: ${h.tds.toFixed(2)} % at ${h.ey.toFixed(1)} %</title></circle>`).join('')}` : '';
+    const levers = r.levers.map((l, i) => {
+      const [lx, ly] = pin(l.ey, l.tds); const out = !inside(l.ey, l.tds);
+      return `<g class="rc-lever${out ? ' out' : ''}"><line x1="${f1(cx)}" y1="${f1(cy)}" x2="${f1(lx)}" y2="${f1(ly)}"/><circle cx="${f1(lx)}" cy="${f1(ly)}" r="8"/><text x="${f1(lx)}" y="${f1(ly + 3.5)}" text-anchor="middle">${LEVER_KEYS[i]}</text><title>${esc(l.label)}: ${l.tds.toFixed(2)} % at ${l.ey.toFixed(1)} %${out ? ' (off the chart; pinned to its edge)' : ''}</title></g>`;
+    }).join('');
     const meas = p.source !== 'model';
     const err = meas && isNum(p.uTds) ? `<line class="rc-err" x1="${f1(X(p.ey - p.uEy))}" y1="${f1(Y(p.tds - p.uTds))}" x2="${f1(X(p.ey + p.uEy))}" y2="${f1(Y(p.tds + p.uTds))}"><title>±${p.uTds.toFixed(2)} % reading uncertainty — it moves the point along your line</title></line>` : '';
     const cross = `<line class="rc-cross" x1="${f1(cx)}" y1="${f1(cy)}" x2="${f1(cx)}" y2="${H - B}"/><line class="rc-cross" x1="${L}" y1="${f1(cy)}" x2="${f1(cx)}" y2="${f1(cy)}"/>
-      <rect class="rc-tag" x="${f1(cx - 19)}" y="${H - B + 3}" width="38" height="15" rx="4"/><text class="rc-tagt" x="${f1(cx)}" y="${H - B + 14}" text-anchor="middle">${p.ey.toFixed(1)}</text>
-      <rect class="rc-tag" x="15" y="${f1(cy - 8)}" width="${L - 18}" height="15" rx="4"/><text class="rc-tagt" x="${15 + (L - 18) / 2}" y="${f1(cy + 3.5)}" text-anchor="middle">${p.tds.toFixed(2)}</text>`;
+      <rect class="rc-tag" x="${f1(cx - 20)}" y="${H - B + 3}" width="40" height="15" rx="4"/><text class="rc-tagt" x="${f1(cx)}" y="${H - B + 14}" text-anchor="middle">${p.ey.toFixed(1)}%</text>
+      <rect class="rc-tag" x="18" y="${f1(cy - 8)}" width="${L - 21}" height="15" rx="4"/><text class="rc-tagt" x="${18 + (L - 21) / 2}" y="${f1(cy + 3.5)}" text-anchor="middle">${p.tds.toFixed(2)}</text>`;
     const dot = meas ? `<circle class="rc-halo" cx="${f1(cx)}" cy="${f1(cy)}" r="12"/><circle class="rc-pt" cx="${f1(cx)}" cy="${f1(cy)}" r="6.5"><title>Your cup: ${p.tds.toFixed(2)} % TDS at ${p.ey.toFixed(1)} %</title></circle>`
       : `<polygon class="rc-pt-model" points="${[[0, -8], [8, 0], [0, 8], [-8, 0]].map(([dx, dy]) => `${f1(cx + dx)},${f1(cy + dy)}`).join(' ')}"><title>Model estimate — not measured</title></polygon>`;
-    return `<svg class="chart resultchart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Brewing chart zoomed on your cup: ${p.tds.toFixed(2)} percent TDS at ${p.ey.toFixed(1)} percent extraction${meas ? ', measured' : ', model estimate'}">
-      <defs><pattern id="rc-hatch" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="5" class="rc-hatchl"/></pattern>
-        <clipPath id="rc-clip"><rect x="${L}" y="${T}" width="${W - L - Rr}" height="${H - B - T}"/></clipPath></defs>
-      ${grid}${box}
-      <line class="axis" x1="${L}" y1="${H - B}" x2="${W - Rr}" y2="${H - B}"/><line class="axis" x1="${L}" y1="${T}" x2="${L}" y2="${H - B}"/>
-      <g clip-path="url(#rc-clip)">${line}${model}${hist}${levers}${err}</g>${cross}${dot}
-      <text x="${(W + L) / 2}" y="${H - 3}" text-anchor="middle">extraction (%) — coffee in the cup ÷ dose</text>
-      <text x="9" y="${(H - B) / 2}" text-anchor="middle" transform="rotate(-90 9 ${(H - B) / 2})">strength, TDS (%)</text></svg>`;
+    return `<svg class="chart resultchart bcc" viewBox="0 0 ${W} ${H}" role="img" aria-label="Classic coffee brewing control chart with your cup at ${p.tds.toFixed(2)} percent TDS and ${p.ey.toFixed(1)} percent extraction${z ? `, in the ${z.name.toLowerCase()} cell` : ''}${meas ? ', measured' : ', model estimate'}">
+      <defs><clipPath id="rc-clip"><rect x="${L}" y="${T}" width="${W - L - Rr}" height="${H - B - T}"/></clipPath></defs>
+      <rect class="bcc-paper" x="${L}" y="${T}" width="${W - L - Rr}" height="${H - B - T}"/>
+      ${bands}${grid}
+      <g clip-path="url(#rc-clip)">${cells}</g>
+      ${ratios}
+      <rect class="bcc-frame" x="${L}" y="${T}" width="${W - L - Rr}" height="${H - B - T}"/>
+      <g clip-path="url(#rc-clip)">${own}${mrange}${err}</g>${model}${hist}${levers}${cross}${dot}
+      <text class="bcc-axis" x="${(W + L - Rr) / 2}" y="${H - 8}" text-anchor="middle">EXTRACTION: Solubles Yield</text>
+      <text class="bcc-axis" x="9" y="${(H - B + T) / 2}" text-anchor="middle" transform="rotate(-90 9 ${(H - B + T) / 2})">STRENGTH: Solubles Concentration</text>
+      <text class="bcc-axis" x="${W - 6}" y="${(H - B + T) / 2}" text-anchor="middle" transform="rotate(90 ${W - 6} ${(H - B + T) / 2})">BREWING RATIO: Grams per Liter</text></svg>`;
   }
   function resultCard(s, cup) {
     const r = C.brewResult(s, cup.id, { history: state.sessions });
@@ -1635,7 +1677,9 @@
       ? `<b>${what}</b> inside the classic ${zz.lo}–${zz.hi}${unit}${zz.nearEdge ? ', within reading accuracy of its edge' : ''}.`
       : `<b>${what}</b> ${zz.by.toFixed(d)}${unit === ' %' ? ' points' : ''} ${zz.where} the classic ${zz.lo}–${zz.hi}${unit}${zz.nearEdge ? ' (within reading accuracy of it)' : ''}.`;
     const held = r.held.filter((h) => h.share > 0.02);
-    const facts = [zoneLine('tds', z.tds, ' %', 2, 'Strength'), zoneLine('ey', z.ey, ' %', 1, 'Extraction')];
+    const cz = r.classicZone;
+    const facts = [`<b>Classic chart:</b> <span class="zone-name">${esc(cz.name)}</span>${z.tds.nearEdge || z.ey.nearEdge ? ' — within reading accuracy of the next cell' : ''}.`,
+      zoneLine('tds', z.tds, ' %', 2, 'Strength'), zoneLine('ey', z.ey, ' %', 1, 'Extraction')];
     if (held.length && r.grounds) facts.push(`You held back ${held.map((h) => `${Math.round(100 * h.share)} % of ${esc(h.id)}`).join(' and ')}, so this counts only what is in the cup. With it, the brew yielded <b>${r.grounds.percent.toFixed(1)} %</b>${/model/.test(r.grounds.basis) ? ` <span class="muted">(${esc(r.grounds.basis)})</span>` : ''}. The classic region was drawn for whole brews.`);
     facts.push(r.line.reachesClassicRegion
       ? `Your cup size (${g1(r.line.doseGrams)}&nbsp;g → ${g1(r.line.cupGrams)}&nbsp;g) crosses the classic region between ${r.line.classicExtractionOnLine[0].toFixed(1)} and ${r.line.classicExtractionOnLine[1].toFixed(1)} % extraction.`
@@ -1660,12 +1704,13 @@
       </div>
       <p class="small muted">${meas ? (p.source === 'cup' ? `R2 reading of the cup${p.readings > 1 ? `, mean of ${p.readings}` : ''}` : 'From your R2 readings of the fractions, blended by mass') : '<span class="tag model">model estimate, not measured</span>'} · ${g1(r.line.doseGrams)}&nbsp;g dose · ${g1(r.line.cupGrams)}&nbsp;g cup</p>
       ${measure}
+      <p class="bcc-title">Classic Coffee Brewing Control Chart</p>
       ${resultChart(r)}
-      <p class="small legend rc-legend">${meas ? '<span><span class="key k-meas"></span>your cup</span>' : '<span><span class="key k-model"></span>model estimate</span>'}<span><span class="key k-line"></span>cups of this size</span><span><span class="key k-ref"></span>classic region</span>${meas && r.model ? '<span><span class="key k-model"></span>model</span>' : ''}${r.history.length ? '<span><span class="key k-hist"></span>earlier cups</span>' : ''}</p>
+      <p class="small legend rc-legend">${meas ? '<span><span class="key k-meas"></span>your cup</span>' : '<span><span class="key k-model"></span>model estimate</span>'}<span><span class="key k-line"></span>your cup's line (≈ ${r.line.classicGramsPerLiter.toFixed(0)} g/L)</span><span><span class="key k-bccratio"></span>brewing ratio, g/L</span>${meas && r.model ? '<span><span class="key k-model"></span>model</span>' : ''}${r.history.length ? '<span><span class="key k-hist"></span>earlier cups</span>' : ''}</p>
       <ul class="verdict">${facts.map((f) => `<li>${f}</li>`).join('')}</ul>
       ${levers ? `<h3>To move it next time</h3><ul class="levers">${levers}</ul>
         <p class="small">Grind finer, brew hotter or hold longer and the cup moves up along the dashed line: more extraction and more strength together. How far is for your next reading to show.${r.levers.some((l) => /model/.test(l.basis)) ? ' Points marked <span class="tag model">model</span> use the estimated strength of the held-back fraction; read it with the R2 to make them exact.' : ''}</p>` : ''}
-      <p class="small muted">The classic region (${R.tdsPercent[0]}–${R.tdsPercent[1]} % TDS, ${R.extractionPercent[0]}–${R.extractionPercent[1]} % extraction) dates from the 1950s. UC Davis's 2023 update found coffee drinkers split into groups that like different parts of the chart, so it is a landmark, not a target. Your blind tastings decide.</p>
+      <p class="small muted">The chart and its cell names are the classic one from the 1950s; its ratio lines assume the grounds keep 2 g of water per gram, so your fractionated cup is drawn on its own line instead. UC Davis's 2023 update found coffee drinkers split into groups that like different parts of the chart, so the centre is a landmark, not a target. Your blind tastings decide.</p>
     </section>`;
   }
   /** Unified brewing-chart SVG: ratio line, model band, whole-brew → cup arrow, measured/scenario points. */

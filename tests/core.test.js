@@ -957,3 +957,15 @@ test('result: without a reading the model places the cup; history keeps earlier 
   assert.ok(m.ok); assert.equal(m.point.source, 'model'); assert.equal(m.model.residual, null);
   assert.ok(m.levers.every((l) => l.basis === 'model' || l.basis === 'mass balance'));
 });
+
+test('classic chart: ratio lines match the printed chart, and every cell has its printed name', () => {
+  near(C.classicRatioSlope(55) * 26, 1.607, 0.01, '55 g line meets 26 % at ~1.60 %');
+  near(1.6 / C.classicRatioSlope(70), 19.66, 0.05, '70 g line meets 1.60 % at ~19.7 %');
+  near(C.classicRatioSlope(45) * 26, 1.286, 0.01, '45 g line meets 26 % at ~1.29 %');
+  near(C.classicRatioOf(C.classicRatioSlope(62.5)), 62.5, 1e-9, 'inverse');
+  const names = [[1.5, 16], [1.5, 20], [1.5, 24], [1.25, 16], [1.25, 20], [1.25, 24], [1.0, 16], [1.0, 20], [1.0, 24]].map(([t, e]) => C.classicZone(t, e).name);
+  assert.deepEqual(names, ['STRONG UNDER-DEVELOPED', 'STRONG', 'STRONG BITTER', 'UNDER-DEVELOPED', 'IDEAL OPTIMUM BALANCE', 'BITTER', 'WEAK UNDER-DEVELOPED', 'WEAK', 'WEAK BITTER']);
+  const s = r2Export(); const r = C.brewResult(s, s.cups[0].id);
+  assert.equal(r.classicZone.name, 'UNDER-DEVELOPED');
+  near(C.classicRatioSlope(r.line.classicGramsPerLiter), r.line.slope, 1e-12, 'cup line expressed as its classic g/L equivalent');
+});

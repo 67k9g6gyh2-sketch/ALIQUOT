@@ -25,6 +25,13 @@ enum Theme {
     static let l = dynamic(0xC7984C, 0xE8C887)          // Late
     static let water = dynamic(0xB9CCD8, 0x56718A)
     static let model = m                                // theoretical marks are drawn in the coffee, dashed
+    // classic Coffee Brewing Control Chart, as printed
+    static let bccPaper = dynamic(0xFFFFFF, 0x1F262E)
+    static let bccExt = dynamic(0xFBF3D1, 0x3A3522)
+    static let bccStr = dynamic(0xEBEBF2, 0x2B2C3A)
+    static let bccMid = dynamic(0xECE3C9, 0x44402C)
+    static let bccRatio = dynamic(0x2AA6DF, 0x5CBCE9)
+    static let bccCell = dynamic(0x4B5A6B, 0xB9C2CC)
 
     /// Coffee colour by collection order: first (strongest) dark, last pale.
     static func fraction(_ index: Int, of count: Int) -> Color {

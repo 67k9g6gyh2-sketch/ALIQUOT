@@ -34,6 +34,7 @@ struct ResultCardView: View {
                     }
                     .padding(12).background(Theme.bg, in: RoundedRectangle(cornerRadius: 14))
                 }
+                Text("Classic Coffee Brewing Control Chart").font(.subheadline.weight(.bold)).padding(.top, 6)
                 ResultChart(r: r)
                 ForEach(Array(verdict(r).enumerated()), id: \.offset) { _, t in
                     Text(t).font(.subheadline).frame(maxWidth: .infinity, alignment: .leading)
@@ -54,7 +55,7 @@ struct ResultCardView: View {
                     }
                     Text("Grind finer, brew hotter or hold longer and the cup moves up along the dashed line: more extraction and more strength together.").font(.footnote)
                 }
-                Text("The classic region (1.15–1.35 % TDS, 18–22 % extraction) dates from the 1950s. UC Davis's 2023 update found drinkers split into groups that like different parts of the chart: a landmark, not a target.")
+                Text("The chart and its cell names are the classic one from the 1950s; its ratio lines assume the grounds keep 2 g of water per gram, so your fractionated cup is drawn on its own dashed line. UC Davis's 2023 update found drinkers split into groups that like different parts of the chart: the centre is a landmark, not a target.")
                     .font(.caption).foregroundStyle(Theme.muted)
             } else {
                 Text("Where your cup sits").font(.headline)
@@ -102,7 +103,9 @@ struct ResultCardView: View {
 
     private func verdict(_ r: BrewResult.Result) -> [String] {
         guard let p = r.point, let tz = r.tdsZone, let ez = r.eyZone, let line = r.line else { return [] }
-        var out: [String] = [zoneText(tz, "Strength", 2), zoneText(ez, "Extraction", 1)]
+        var out: [String] = []
+        if let cz = r.classicZone { out.append("Classic chart: " + cz.name + ".") }
+        out.append(zoneText(tz, "Strength", 2)); out.append(zoneText(ez, "Extraction", 1))
         let held: [BrewResult.Held] = r.held.filter { ($0.share ?? 0) > 0.02 }
         if !held.isEmpty, let g = r.grounds {
             let parts: [String] = held.map { h in String(Int(((h.share ?? 0) * 100).rounded())) + " % of " + h.id }
@@ -130,44 +133,60 @@ struct ResultCardView: View {
     }
 }
 
-/// Zoomed brewing chart around the cup.
+/// The classic Coffee Brewing Control Chart as printed (14–26 %, 0.80–1.60 %, nine named cells, 40–70 g/L ratio
+/// lines), widened only to keep the cup on it, with the cup, its line, the model, earlier cups and the levers.
 struct ResultChart: View {
     let r: BrewResult.Result
-    static func values(_ v: Double, _ range: ClosedRange<Double>, _ a: [Double], _ b: [Double], _ m: Double?) -> [Double] {
-        var out = [v, range.lowerBound, range.upperBound]
-        out.append(contentsOf: a); out.append(contentsOf: b)
-        if let m { out.append(m) }
-        return out
+
+    struct Cell: Identifiable { let id: Int; let x: Double; let y: Double; let text: String; let ideal: Bool; let here: Bool }
+    struct Seg: Identifiable { let id: String; let x0: Double; let y0: Double; let x1: Double; let y1: Double; let label: String }
+
+    static func segment(_ slope: Double, _ id: String, _ label: String, x: ClosedRange<Double>, y: ClosedRange<Double>) -> Seg? {
+        let a = max(x.lowerBound, y.lowerBound / slope), b = min(x.upperBound, y.upperBound / slope)
+        guard b > a else { return nil }
+        return Seg(id: id, x0: a, y0: a * slope, x1: b, y1: b * slope, label: label)
     }
+
     var body: some View {
         if let p = r.point, let line = r.line {
-            let tdsR = ReferenceRegion.tdsPercent, eyR = ReferenceRegion.extractionPercent
-            let xs: [Double] = Self.values(p.ey, eyR, r.levers.map { $0.ey }, r.history.map { $0.ey }, r.model?.ey)
-            let ys: [Double] = Self.values(p.tds, tdsR, r.levers.map { $0.tds }, r.history.map { $0.tds }, r.model?.tds)
+            let C = BrewResult.Classic.self
+            let xr: ClosedRange<Double> = max(8, min(C.extractionPercent.lowerBound, (p.ey - 0.8).rounded(.down)))...min(30, max(C.extractionPercent.upperBound, (p.ey + 0.8).rounded(.up)))
+            let yr: ClosedRange<Double> = max(0.5, min(C.tdsPercent.lowerBound, ((p.tds - 0.05) * 10).rounded(.down) / 10))...min(2.0, max(C.tdsPercent.upperBound, ((p.tds + 0.05) * 10).rounded(.up) / 10))
+            let ex = ReferenceRegion.extractionPercent, tx = ReferenceRegion.tdsPercent
+            let ratios: [Seg] = C.ratioLinesGPerL.compactMap { g in Self.segment(C.slope(g), "r\(Int(g))", "\(Int(g))g", x: xr, y: yr) }
+            let own: Seg? = Self.segment(line.slope, "own", "", x: xr, y: yr)
+            let cells: [Cell] = Self.cells(xr, yr, r.classicZone?.row, r.classicZone?.col)
+            let clampX = { (v: Double) in min(max(v, xr.lowerBound + 0.2), xr.upperBound - 0.2) }
+            let clampY = { (v: Double) in min(max(v, yr.lowerBound + 0.02), yr.upperBound - 0.02) }
             let shape: BasicChartSymbolShape = p.source == "model" ? .diamond : .circle
-            let xMin = (xs.min()! - 1.2).rounded(.down), xMax = (xs.max()! + 1.2).rounded(.up)
-            let yMin = ((ys.min()! - 0.07) * 20).rounded(.down) / 20, yMax = ((ys.max()! + 0.07) * 20).rounded(.up) / 20
-            let x0 = max(xMin, yMin / line.slope), x1 = min(xMax, yMax / line.slope)
             Chart {
-                RectangleMark(xStart: .value("e0", eyR.lowerBound), xEnd: .value("e1", eyR.upperBound), yStart: .value("t0", tdsR.lowerBound), yEnd: .value("t1", tdsR.upperBound))
-                    .foregroundStyle(Theme.muted.opacity(0.12))
-                    .annotation(position: .overlay, alignment: .topLeading) { Text("classic region").font(.caption2.italic()).foregroundStyle(Theme.muted).padding(3) }
-                if x1 > x0 {
-                    LineMark(x: .value("EY", x0), y: .value("TDS", x0 * line.slope), series: .value("s", "line"))
-                        .foregroundStyle(Theme.text.opacity(0.6)).lineStyle(StrokeStyle(lineWidth: 1.2, dash: [6, 4]))
-                    LineMark(x: .value("EY", x1), y: .value("TDS", x1 * line.slope), series: .value("s", "line"))
-                        .foregroundStyle(Theme.text.opacity(0.6)).lineStyle(StrokeStyle(lineWidth: 1.2, dash: [6, 4]))
+                RectangleMark(xStart: .value("a", ex.lowerBound), xEnd: .value("b", ex.upperBound), yStart: .value("c", yr.lowerBound), yEnd: .value("d", yr.upperBound)).foregroundStyle(Theme.bccExt)
+                RectangleMark(xStart: .value("a", xr.lowerBound), xEnd: .value("b", xr.upperBound), yStart: .value("c", tx.lowerBound), yEnd: .value("d", tx.upperBound)).foregroundStyle(Theme.bccStr)
+                RectangleMark(xStart: .value("a", ex.lowerBound), xEnd: .value("b", ex.upperBound), yStart: .value("c", tx.lowerBound), yEnd: .value("d", tx.upperBound)).foregroundStyle(Theme.bccMid)
+                ForEach(cells) { c in
+                    PointMark(x: .value("EY", c.x), y: .value("TDS", c.y)).opacity(0)
+                        .annotation(position: .overlay) {
+                            Text(c.text).font(.system(size: 8.5, weight: c.ideal || c.here ? .bold : .regular)).multilineTextAlignment(.center)
+                                .foregroundStyle(c.here ? Theme.text : Theme.bccCell.opacity(0.8))
+                        }
                 }
-                if let m = r.model {
-                    LineMark(x: .value("EY", m.eyRange[0]), y: .value("TDS", m.tdsRange[0]), series: .value("s", "range")).foregroundStyle(Theme.m.opacity(0.3)).lineStyle(StrokeStyle(lineWidth: 9, lineCap: .round))
-                    LineMark(x: .value("EY", m.eyRange[1]), y: .value("TDS", m.tdsRange[1]), series: .value("s", "range")).foregroundStyle(Theme.m.opacity(0.3)).lineStyle(StrokeStyle(lineWidth: 9, lineCap: .round))
-                    if p.source != "model" { PointMark(x: .value("EY", m.ey), y: .value("TDS", m.tds)).symbol(.diamond).foregroundStyle(Theme.m) }
+                ForEach(ratios) { sg in
+                    LineMark(x: .value("EY", sg.x0), y: .value("TDS", sg.y0), series: .value("s", sg.id)).foregroundStyle(Theme.bccRatio).lineStyle(StrokeStyle(lineWidth: 1.2))
+                    LineMark(x: .value("EY", sg.x1), y: .value("TDS", sg.y1), series: .value("s", sg.id)).foregroundStyle(Theme.bccRatio).lineStyle(StrokeStyle(lineWidth: 1.2))
+                        .annotation(position: .topTrailing, spacing: 1) { Text(sg.label).font(.system(size: 8)).foregroundStyle(Theme.muted) }
+                }
+                if let o = own {
+                    LineMark(x: .value("EY", o.x0), y: .value("TDS", o.y0), series: .value("s", "own")).foregroundStyle(Theme.text.opacity(0.8)).lineStyle(StrokeStyle(lineWidth: 1.6, dash: [6, 4]))
+                    LineMark(x: .value("EY", o.x1), y: .value("TDS", o.y1), series: .value("s", "own")).foregroundStyle(Theme.text.opacity(0.8)).lineStyle(StrokeStyle(lineWidth: 1.6, dash: [6, 4]))
+                }
+                if let m = r.model, p.source != "model" {
+                    PointMark(x: .value("EY", clampX(m.ey)), y: .value("TDS", clampY(m.tds))).symbol(.diamond).foregroundStyle(Theme.m)
                 }
                 ForEach(Array(r.history.enumerated()), id: \.offset) { _, h in
-                    PointMark(x: .value("EY", h.ey), y: .value("TDS", h.tds)).symbolSize(25).foregroundStyle(Theme.muted)
+                    PointMark(x: .value("EY", clampX(h.ey)), y: .value("TDS", clampY(h.tds))).symbolSize(25).foregroundStyle(Theme.muted)
                 }
                 ForEach(Array(r.levers.enumerated()), id: \.offset) { i, l in
-                    PointMark(x: .value("EY", l.ey), y: .value("TDS", l.tds)).symbol(.circle).symbolSize(160).foregroundStyle(Theme.card)
+                    PointMark(x: .value("EY", clampX(l.ey)), y: .value("TDS", clampY(l.tds))).symbol(.circle).symbolSize(160).foregroundStyle(Theme.card)
                         .annotation(position: .overlay) { Text(["A", "B", "C", "D", "E"][min(i, 4)]).font(.system(size: 10, weight: .bold, design: .serif)) }
                 }
                 if let u = p.uTds, let ue = p.uEy {
@@ -180,13 +199,31 @@ struct ResultChart: View {
                     .symbol(shape).symbolSize(p.source == "model" ? 130 : 110)
                     .foregroundStyle(p.source == "model" ? Theme.m : Theme.text)
             }
-            .chartXScale(domain: xMin...xMax)
-            .chartYScale(domain: yMin...yMax)
-            .chartXAxisLabel("extraction (%) — coffee in the cup ÷ dose")
-            .chartYAxisLabel("strength, TDS (%)")
-            .frame(height: 280)
+            .chartXScale(domain: xr)
+            .chartYScale(domain: yr)
+            .chartXAxis { AxisMarks(values: .stride(by: 1)) { v in AxisGridLine(); AxisValueLabel { if let x = v.as(Double.self) { Text("\(Int(x))%").font(.system(size: 8)) } } } }
+            .chartYAxis { AxisMarks(position: .leading, values: .stride(by: 0.1)) { v in AxisGridLine(); AxisValueLabel { if let y = v.as(Double.self) { Text(String(format: "%.2f%%", y)).font(.system(size: 8)) } } } }
+            .chartXAxisLabel("EXTRACTION: Solubles Yield", alignment: .center)
+            .chartYAxisLabel("STRENGTH: Solubles Concentration")
+            .chartPlotStyle { $0.background(Theme.bccPaper) }
+            .frame(height: 400)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(String(format: "Brewing chart zoomed on your cup: %.2f percent TDS at %.1f percent extraction", p.tds, p.ey))
+            .accessibilityLabel(String(format: "Classic coffee brewing control chart with your cup at %.2f percent TDS and %.1f percent extraction", p.tds, p.ey)
+                                + (r.classicZone.map { ", in the \($0.name.lowercased()) cell" } ?? ""))
         }
+    }
+
+    static func cells(_ xr: ClosedRange<Double>, _ yr: ClosedRange<Double>, _ hereRow: Int?, _ hereCol: Int?) -> [Cell] {
+        let ex = ReferenceRegion.extractionPercent, tx = ReferenceRegion.tdsPercent
+        let colX: [Double] = [(xr.lowerBound + ex.lowerBound) / 2, (ex.lowerBound + ex.upperBound) / 2, (ex.upperBound + xr.upperBound) / 2]
+        let rowY: [Double] = [(tx.upperBound + yr.upperBound) / 2, (tx.lowerBound + tx.upperBound) / 2, (yr.lowerBound + tx.lowerBound) / 2]
+        let words: [[String]] = [["STRONG\nUNDER-\nDEVELOPED", "STRONG", "STRONG\nBITTER"],
+                                 ["UNDER-\nDEVELOPED", "IDEAL\nOPTIMUM\nBALANCE", "BITTER"],
+                                 ["WEAK\nUNDER-\nDEVELOPED", "WEAK", "WEAK\nBITTER"]]
+        var out: [Cell] = []
+        for i in 0..<3 { for j in 0..<3 {
+            out.append(Cell(id: i * 3 + j, x: colX[j], y: rowY[i], text: words[i][j], ideal: i == 1 && j == 1, here: hereRow == i && hereCol == j))
+        } }
+        return out
     }
 }

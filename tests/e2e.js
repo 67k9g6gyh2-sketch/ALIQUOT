@@ -315,6 +315,10 @@ async function brewStage(page, grams, holdSec, label) {
     ok(await res3.locator('svg.resultchart line.rc-err').count() === 1 && await res3.locator('svg.resultchart circle.rc-pt').count() === 1, 'measured point drawn with its uncertainty along the line');
     ok(await res3.locator('svg.resultchart .rc-model polygon').count() === 1 && /The model predicted [0-9.]+ %/.test(await res3.textContent()), 'model shown for comparison');
     ok(/measured E/.test(await res3.locator('ul.levers').textContent()), 'returning E computed from the measured E');
+    ok(await res3.locator('svg.bcc text.bcc-cell').count() === 9 && /IDEAL\s*OPTIMUM\s*BALANCE/.test(await res3.locator('svg.bcc text.bcc-cell.ideal').textContent()), 'classic chart: the nine printed cells');
+    ok(await res3.locator('svg.bcc line.bcc-ratio').count() === 7 && (await res3.locator('svg.bcc text.bcc-ratio-l').allTextContents()).join(' ') === '40g 45g 50g 55g 60g 65g 70g', 'classic chart: 40–70 g/L ratio lines, labelled');
+    ok(/UNDER-\s*DEVELOPED/.test(await res3.locator('svg.bcc text.bcc-cell.here').textContent()) && /Classic chart: UNDER-DEVELOPED/.test(await res3.locator('.verdict').textContent()), 'the cell of the cup named on the chart and in words');
+    ok(/14%/.test(await res3.locator('svg.bcc').textContent()) && /26%/.test(await res3.locator('svg.bcc').textContent()) && /1\.60%/.test(await res3.locator('svg.bcc').textContent()), 'printed axes: 14–26 % and up to 1.60 %');
     ok(await q.evaluate(() => window.__aliquot.state.settings.refractometer && window.__aliquot.state.settings.refractometer.device === 'DiFluid R2 Extract'), 'the R2 is remembered after the first reading');
     await res3.screenshot({ path: path.join(SHOTS, '390-21-result-measured.png') });
     ok(/From your refractometer readings/.test(mixed), 'expected taste switches to the readings');

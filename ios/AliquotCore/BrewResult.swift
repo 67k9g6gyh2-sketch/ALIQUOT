@@ -4,6 +4,24 @@ import Foundation
 public enum BrewResult {
     public static let r2AccuracyPercent = 0.03
 
+    /// The classic Coffee Brewing Control Chart as printed (core.js CLASSIC_CHART): 14–26 % × 0.80–1.60 %, ratio lines
+    /// in g of coffee per litre of brew water with the beverage at water − 2 × coffee.
+    public enum Classic {
+        public static let extractionPercent = 14.0...26.0
+        public static let tdsPercent = 0.8...1.6
+        public static let retainedWaterPerGram = 2.0
+        public static let ratioLinesGPerL: [Double] = [40, 45, 50, 55, 60, 65, 70]
+        public static func slope(_ gPerL: Double) -> Double { gPerL / (1000 - retainedWaterPerGram * gPerL) }
+        public static func ratio(ofSlope s: Double) -> Double { 1000 * s / (1 + retainedWaterPerGram * s) }
+        public static func zone(tds: Double, ey: Double) -> (row: Int, col: Int, name: String) {
+            let row = tds > ReferenceRegion.tdsPercent.upperBound ? 0 : tds < ReferenceRegion.tdsPercent.lowerBound ? 2 : 1
+            let col = ey < ReferenceRegion.extractionPercent.lowerBound ? 0 : ey > ReferenceRegion.extractionPercent.upperBound ? 2 : 1
+            if row == 1 && col == 1 { return (row, col, "IDEAL OPTIMUM BALANCE") }
+            let name = [["STRONG", "", "WEAK"][row], ["UNDER-DEVELOPED", "", "BITTER"][col]].filter { !$0.isEmpty }.joined(separator: " ")
+            return (row, col, name)
+        }
+    }
+
     public struct Point: Equatable {
         public let source: String             // cup | fractions | model
         public let tds: Double, ey: Double
@@ -14,6 +32,7 @@ public enum BrewResult {
     public struct Line: Equatable {
         public let slope: Double, doseGrams: Double, cupGrams: Double, solidsGrams: Double
         public let eyForClassicStrength: [Double]
+        public let classicGramsPerLiter: Double
         public let reachesClassicRegion: Bool
         public let classicExtractionOnLine: [Double]?
     }
@@ -38,6 +57,7 @@ public enum BrewResult {
         public var point: Point? = nil
         public var model: Model? = nil
         public var tdsZone: Zone? = nil, eyZone: Zone? = nil
+        public var classicZone: (row: Int, col: Int, name: String)? = nil
         public var line: Line? = nil
         public var levers: [Lever] = []
         public var held: [Held] = []
@@ -108,7 +128,8 @@ public enum BrewResult {
         let slope = d / m, solids = p.tds / 100 * m
         let eyFor = [ReferenceRegion.tdsPercent.lowerBound / slope, ReferenceRegion.tdsPercent.upperBound / slope]
         let lo = max(eyFor[0], ReferenceRegion.extractionPercent.lowerBound), hi = min(eyFor[1], ReferenceRegion.extractionPercent.upperBound)
-        out.line = Line(slope: slope, doseGrams: d, cupGrams: m, solidsGrams: solids, eyForClassicStrength: eyFor,
+        out.classicZone = Classic.zone(tds: p.tds, ey: p.ey)
+        out.line = Line(slope: slope, doseGrams: d, cupGrams: m, solidsGrams: solids, eyForClassicStrength: eyFor, classicGramsPerLiter: Classic.ratio(ofSlope: slope),
                         reachesClassicRegion: lo <= hi, classicExtractionOnLine: lo <= hi ? [lo, hi] : nil)
         // held-back fractions
         let k: Double = (p.source != "model" && est.ok && (est.central?.cupTdsPercent ?? 0) > 0) ? p.tds / est.central!.cupTdsPercent : 1

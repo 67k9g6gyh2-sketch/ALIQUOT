@@ -19,7 +19,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const CORE_VERSION = '1.6.0';
+  const CORE_VERSION = '1.6.1';
   const SCHEMA_VERSION = 1;
   const EPS = 1e-9;
 
@@ -1361,6 +1361,29 @@
   }
 
   // ------------------------------------------------ end-of-brew result: where the cup sits
+  /**
+   * The classic Coffee Brewing Control Chart as it is printed: 14–26 % extraction, 0.80–1.60 % TDS, nine named
+   * cells around the 18–22 % / 1.15–1.35 % centre, and brewing-ratio lines in grams of coffee per litre of brew
+   * water. The printed ratio lines put the beverage at water − 2 × coffee (read off the chart: the 55 g line
+   * meets 26 % at 1.60 %, the 70 g line meets 1.60 % at 19.7 %, the 45 g line meets 26 % at 1.29 %).
+   */
+  const CLASSIC_CHART = Object.freeze({
+    extractionPercent: [14, 26], tdsPercent: [0.8, 1.6], retainedWaterPerGram: 2,
+    ratioLinesGPerL: [40, 45, 50, 55, 60, 65, 70],
+    rows: ['STRONG', '', 'WEAK'], cols: ['UNDER-DEVELOPED', '', 'BITTER'],
+  });
+  /** TDS (%) per extraction (%) on a classic ratio line. */
+  const classicRatioSlope = (gPerL) => gPerL / (1000 - CLASSIC_CHART.retainedWaterPerGram * gPerL);
+  /** The classic ratio (g/L) whose line has this slope (TDS % per extraction %). */
+  const classicRatioOf = (slope) => (1000 * slope) / (1 + CLASSIC_CHART.retainedWaterPerGram * slope);
+  /** The classic chart's cell for a point: row by strength, column by extraction, and its printed name. */
+  function classicZone(tds, ey) {
+    const R = REFERENCE_REGION;
+    const row = tds > R.tdsPercent[1] ? 0 : tds < R.tdsPercent[0] ? 2 : 1;
+    const col = ey < R.extractionPercent[0] ? 0 : ey > R.extractionPercent[1] ? 2 : 1;
+    const name = row === 1 && col === 1 ? 'IDEAL OPTIMUM BALANCE' : [CLASSIC_CHART.rows[row], CLASSIC_CHART.cols[col]].filter(Boolean).join(' ');
+    return { row, col, name };
+  }
   /** Measured position of a cup: the cup's own reading, else its fractions' readings blended by mass. Null without readings. */
   function measuredPosition(session, cup, ev, D, M) {
     if (ev.measuredCup) {
@@ -1399,7 +1422,7 @@
    *  - history: earlier measured cups of the same recipe.
    */
   function brewResult(session, cupId, { history = [] } = {}) {
-    const out = { ok: false, reason: null, point: null, model: null, zones: null, line: null, levers: [], held: [], grounds: null, history: [], historySummary: null };
+    const out = { ok: false, reason: null, point: null, model: null, zones: null, classicZone: null, line: null, levers: [], held: [], grounds: null, history: [], historySummary: null };
     const cup = (session.cups || []).find((c) => c.id === cupId);
     if (!cup) { out.reason = 'No such cup'; return out; }
     const input = cupInputFromSession(session, cupId);
@@ -1428,7 +1451,8 @@
     const slope = D / M, solids = p.tds / 100 * M;
     const eyForStrength = R.tdsPercent.map((t) => t / slope);
     const lo = Math.max(eyForStrength[0], R.extractionPercent[0]), hi = Math.min(eyForStrength[1], R.extractionPercent[1]);
-    out.line = { slope, doseGrams: D, cupGrams: M, solidsGrams: solids, eyForClassicStrength: eyForStrength,
+    out.classicZone = classicZone(p.tds, p.ey);
+    out.line = { slope, doseGrams: D, cupGrams: M, solidsGrams: solids, eyForClassicStrength: eyForStrength, classicGramsPerLiter: classicRatioOf(slope),
       reachesClassicRegion: lo <= hi, classicExtractionOnLine: lo <= hi ? [lo, hi] : null };
     // held-back fractions and their concentration
     const k = p.source !== 'model' && est.ok && est.central.cupTdsPercent > 0 ? p.tds / est.central.cupTdsPercent : 1;
@@ -2026,7 +2050,7 @@
     sessionsToCSV, csvDictionary,
     crc16Modbus, crc16Cms, timemoreParser, timemoreWeight,
     SCALE_DIVISORS, inferScaleDivisor, stableReading, POUR, pourAnalysis, pourVsPulses, pourByStage,
-    brewResult, cupPositions,
+    brewResult, cupPositions, CLASSIC_CHART, classicRatioSlope, classicRatioOf, classicZone,
     R2, R2_COMMANDS, r2Frame, r2Parser, r2Session, refractometerSummary, refractometerRecord, extractionUncertainty, refractometerCheck
   };
 });
