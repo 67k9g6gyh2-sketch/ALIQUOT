@@ -6,7 +6,7 @@
   'use strict';
   const C = window.AliquotCore;
   const PROV = C.PROV;
-  const APP_VERSION = '1.7.2';
+  const APP_VERSION = '1.7.3';
   const root = document.getElementById('app');
   const announcer = document.getElementById('announce');
 
@@ -527,7 +527,7 @@
   const exploreActions = {
     async open() { state.sheet = 'explore'; render(); if (!state.bibliography) loadBibliography(); },
     async close() { state.sheet = null; render(); },
-    async scale() { state.sheet = 'scale'; render(); },
+    async scale() { state.sheet = 'scale'; render(); btCheckAvailability(); },
     async tutorial() { state.tutorial = !state.tutorial; render(); },
     async scnToggle() {
       const s = exploreSession(); if (!s) return;
@@ -632,10 +632,61 @@
    * readings work everywhere. Nothing here changes the R2's settings: it only asks for device
    * info, starts tests and listens.
    */
-  const r2bt = { status: 'idle', device: null, ch: null, parser: null, session: null, info: {}, error: null, log: [] };
+  const r2bt = { status: 'idle', device: null, ch: null, parser: null, session: null, info: {}, error: null, log: [], attempt: 0, suggestAll: false };
   const btAvailable = () => !!(navigator.bluetooth && navigator.bluetooth.requestDevice);
+
+  // ------------------------------------------- Bluetooth, shared by the scale, the R2 and the trace recorder
+  /*
+   * Bluefy (like Chrome) shows its own device list on requestDevice. If that list closes without an answer, or a
+   * connection hangs, the promise may never settle, and a screen that waits on it is stuck. So every attempt has a
+   * number and a newer tap replaces it; Cancel and Try again stay on screen; each Bluetooth step has a time limit;
+   * every step goes into a log that can be copied and sent.
+   */
+  const bt = { log: [], available: null, checkedAt: -1e9 };
+  function btlog(line) { bt.log.push(`${new Date(now()).toISOString().slice(11, 19)} ${line}`); if (bt.log.length > 150) bt.log.shift(); }
+  const BT_LIMIT = { connectMs: 20000, stepMs: 15000 };
+  function timed(promise, ms, what) {
+    let t;
+    const limit = new Promise((resolve, reject) => { t = setTimeout(() => reject(Object.assign(new Error(`${what} took longer than ${Math.round(ms / 1000)} s`), { name: 'TimeoutError' })), ms); });
+    return Promise.race([promise, limit]).finally(() => clearTimeout(t));
+  }
+  const uuid16 = (u) => { const m = /^0000([0-9a-f]{4})-/i.exec(String(u)); return m ? m[1] : String(u); };
+  /** What went wrong, in plain words, with what to try. null when the list was simply closed. */
+  function btProblem(e, who) {
+    const name = (e && e.name) || ''; const msg = String((e && e.message) || e || '');
+    const app = who === 'R2' ? 'DiFluid' : 'TIMEMORE';
+    if (/cancel/i.test(msg)) return null;
+    if (name === 'NotFoundError') return `Nothing was picked. If the ${who} wasn't in the list: wake it, keep it near the phone, and close the ${app} app — it can hold the ${who} while it runs.`;
+    if (name === 'SecurityError' || name === 'NotAllowedError') return 'Bluefy isn’t allowed to use Bluetooth. On the iPhone: Settings › Bluefy › Bluetooth on, and Bluetooth on in Control Center.';
+    if (name === 'TimeoutError') return `${msg}. The ${who} may be asleep or still connected to the ${app} app: close that app, wake the ${who} and try again.`;
+    if (name === 'NetworkError' || /gatt|disconnect|connection/i.test(msg)) return `The ${who} dropped the connection (${msg}). Close the ${app} app, turn the ${who} off and on, and try again.`;
+    return msg || 'Unknown Bluetooth error';
+  }
+  async function btCheckAvailability() {
+    if (!btAvailable() || !navigator.bluetooth.getAvailability || now() - bt.checkedAt < 5000) return;
+    bt.checkedAt = now();
+    try {
+      const a = await navigator.bluetooth.getAvailability();
+      if (a !== bt.available) { bt.available = a; btlog(`Bluetooth: ${a ? 'available' : 'off, or not allowed for this browser'}`); render(); }
+    } catch (e) { bt.available = null; }
+  }
+  // If the page's security policy ever blocks part of the browser's Bluetooth bridge, it shows up in the log.
+  document.addEventListener('securitypolicyviolation', (e) => btlog(`page policy blocked ${e.violatedDirective}${e.blockedURI ? ` (${e.blockedURI})` : ''}`));
+  /** Checklist, radio state and the copyable log, under every Connect button. */
+  function btCheckCard(who) {
+    const app = who === 'R2' ? 'DiFluid' : 'TIMEMORE';
+    const radio = bt.available === false ? '<span class="tag warn">off or not allowed</span>' : bt.available ? '<span class="tag measured">on</span>' : '<span class="tag missing">not reported</span>';
+    return `<details class="sec mini btcheck"${bt.available === false ? ' open' : ''}><summary>${bt.available === false ? 'Bluetooth is off or not allowed' : 'Bluetooth check'} <span class="small muted">${bt.available === false ? 'see below' : 'if it won’t connect'}</span></summary><div class="body">
+      <p class="small">This browser: ${btAvailable() ? '<b>can use Bluetooth</b>' : '<b>has no Web Bluetooth</b> (Safari); open the app in Bluefy'}. Bluetooth: ${radio}</p>
+      <ol class="small howto"><li>Close the ${app} app (swipe it away). The ${who} talks to one app at a time and may not be listed while that app holds it.</li>
+        <li>Wake the ${who} and keep it close to the phone.</li>
+        <li>iPhone Settings › Bluefy › Bluetooth: on.</li>
+        <li>In the list, pick the ${who} by its name.${who === 'scale' ? ' If several devices have no name, turn the scale off and on and see which one comes back.' : ''}</li></ol>
+      <pre class="btlog">${bt.log.length ? esc(bt.log.slice(-40).join('\n')) : 'Nothing logged yet.'}</pre>
+      <button class="btn small ghost" data-act="btCopyLog">Copy the Bluetooth log</button></div></details>`;
+  }
   const hexOf = (b) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join(' ');
-  function r2log(line) { r2bt.log.push(`${new Date().toISOString().slice(11, 19)} ${line}`); if (r2bt.log.length > 60) r2bt.log.shift(); }
+  function r2log(line) { r2bt.log.push(`${new Date().toISOString().slice(11, 19)} ${line}`); if (r2bt.log.length > 60) r2bt.log.shift(); btlog(`R2: ${line}`); }
   function r2Device() { return state.settings.refractometer && state.settings.refractometer.device; }
   async function r2Write(bytes) {
     if (!r2bt.ch) throw new Error('R2 not connected');
@@ -675,34 +726,60 @@
   }
   async function r2Connect(all) {
     // requestDevice must run first, inside the tap that asked for it.
-    const req = navigator.bluetooth.requestDevice(all
-      ? { acceptAllDevices: true, optionalServices: [C.R2.advertisedService, C.R2.cleartext, C.R2.encrypted] }
-      : { filters: [{ services: [C.R2.advertisedService] }], optionalServices: [C.R2.cleartext, C.R2.encrypted] });
-    r2bt.status = 'connecting'; r2bt.error = null; render();
+    const token = ++r2bt.attempt;
+    let req;
     try {
-      const dev = await req;
-      r2bt.device = dev; r2log(`picked ${dev.name || '(no name)'}`);
-      dev.addEventListener('gattserverdisconnected', () => { r2bt.status = 'disconnected'; r2bt.ch = null; r2log('disconnected'); render(); });
-      const server = await dev.gatt.connect();
+      req = navigator.bluetooth.requestDevice(all
+        ? { acceptAllDevices: true, optionalServices: [C.R2.advertisedService, C.R2.cleartext, C.R2.encrypted] }
+        : { filters: [{ services: [C.R2.advertisedService] }], optionalServices: [C.R2.cleartext, C.R2.encrypted] });
+    } catch (e) { r2log(`the device list did not open (${e.name}: ${e.message})`); Object.assign(r2bt, { status: 'idle', error: btProblem(e, 'R2') }); render(); return; }
+    r2log(all ? 'device list opened (every nearby device)' : 'device list opened (R2 service)');
+    Object.assign(r2bt, { status: 'choosing', error: null, suggestAll: false }); render();
+    let dev;
+    try { dev = await req; } catch (e) {
+      if (token !== r2bt.attempt) return;
+      r2log(`no device (${e.name || 'Error'}: ${e.message})`);
+      Object.assign(r2bt, { status: 'idle', error: btProblem(e, 'R2'), suggestAll: !all }); render(); return;
+    }
+    if (token !== r2bt.attempt) { r2log(`"${dev.name || 'unnamed'}" picked after Cancel; ignored`); return; }
+    r2bt.device = dev; r2log(`picked ${dev.name || '(no name)'}`);
+    r2bt.status = 'connecting'; render();
+    if (!dev.__aliquotR2) {
+      dev.__aliquotR2 = true;
+      dev.addEventListener('gattserverdisconnected', () => { if (r2bt.device !== dev || r2bt.status !== 'connected') return; r2bt.status = 'disconnected'; r2bt.ch = null; r2log('disconnected'); render(); });
+    }
+    try {
+      const server = await timed(dev.gatt.connect(), BT_LIMIT.connectMs, 'Connecting to the R2');
+      if (token !== r2bt.attempt) { try { dev.gatt.disconnect(); } catch (e) { /* gone */ } return; }
       let ch = null;
       for (const svcId of [C.R2.advertisedService, C.R2.cleartext]) {
         let svc = null;
-        try { svc = await server.getPrimaryService(svcId); } catch (e) { r2log(`no service ${svcId.toString(16)}`); continue; }
-        const chars = await svc.getCharacteristics();
+        try { svc = await timed(server.getPrimaryService(svcId), BT_LIMIT.stepMs, 'Finding the R2 service'); } catch (e) { r2log(`no service ${svcId.toString(16)}`); continue; }
+        const chars = await timed(svc.getCharacteristics(), BT_LIMIT.stepMs, 'Reading the R2 channels');
         r2log(`service ${svc.uuid}: ${chars.map((c) => c.uuid.slice(4, 8)).join(', ')}`);
         ch = chars.find((c) => c.uuid.startsWith('0000aa01')) || (svcId === C.R2.cleartext ? chars.find((c) => c.properties.notify) : null)
           || (chars.length >= 2 ? chars[1] : null);   // DiFluid's demo uses the second characteristic for cleartext
         if (ch) break;
       }
-      if (!ch) throw new Error('This device does not offer the R2 cleartext channel');
+      if (!ch) {
+        const k = C.classifyBleDevice(dev.name);
+        throw Object.assign(new Error(k.kind === 'timemore' || k.kind === 'scale'
+          ? `“${dev.name}” is your scale, not the R2. Connect the scale from the scale button at the top of the screen, and pick the R2 here`
+          : `“${dev.name || 'That device'}” doesn't offer the R2's reading channel, so it isn't the R2. Try again and pick the R2 by its name`), { name: 'WrongDevice' });
+      }
       r2bt.parser = C.r2Parser(); r2bt.session = C.r2Session(); r2bt.info = {};
-      ch.addEventListener('characteristicvaluechanged', (ev) => r2Bytes(new Uint8Array(ev.target.value.buffer.slice(ev.target.value.byteOffset, ev.target.value.byteOffset + ev.target.value.byteLength))));
-      await ch.startNotifications();
+      if (!ch.__aliquot) { ch.__aliquot = true; ch.addEventListener('characteristicvaluechanged', (ev) => r2Bytes(new Uint8Array(ev.target.value.buffer.slice(ev.target.value.byteOffset, ev.target.value.byteOffset + ev.target.value.byteLength)))); }
+      await timed(ch.startNotifications(), BT_LIMIT.stepMs, 'Starting the R2 channel');
+      if (token !== r2bt.attempt) { try { dev.gatt.disconnect(); } catch (e) { /* gone */ } return; }
       r2bt.ch = ch; r2bt.status = 'connected'; r2log(`listening on ${ch.uuid}`);
       render();
       for (const cmd of [C.R2_COMMANDS.serial(), C.R2_COMMANDS.model(), C.R2_COMMANDS.firmware()]) { await r2Write(cmd); await new Promise((r) => setTimeout(r, 150)); }
     } catch (e) {
-      r2bt.status = 'idle'; r2bt.error = /cancel/i.test(e.message) ? null : e.message; r2log(`error: ${e.message}`); render();
+      if (token !== r2bt.attempt) return;
+      r2log(`error: ${e.name || 'Error'}: ${e.message}`);
+      Object.assign(r2bt, { status: 'idle', ch: null, error: e.name === 'WrongDevice' ? `${e.message}.` : btProblem(e, 'R2') });
+      try { dev.gatt.disconnect(); } catch (x) { /* gone */ }
+      render();
     }
   }
 
@@ -712,38 +789,69 @@
    * so the Black Mirror 2's format can be decoded. It never writes to the scale.
    */
   const SCALE_SERVICES = [0xfff0, 0xffe0, 0xffb0, 0xff00, 0xfee7, 0x181d, 0x181b, 0x180a, 0x180f, '49535343-fe7d-4ae5-8fa9-9fafd205e455'];
-  const trace = { status: 'idle', device: null, chars: [], frames: [], marks: [], info: {}, tm: null, tmFrames: 0, lastRaw: null, error: null, startedAt: null };
+  const trace = { status: 'idle', device: null, chars: [], frames: [], marks: [], info: {}, tm: null, tmFrames: 0, lastRaw: null, error: null, startedAt: null, attempt: 0 };
   async function traceConnect() {
-    const req = navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: SCALE_SERVICES });
-    trace.status = 'connecting'; trace.error = null; render();
+    const token = ++trace.attempt;
+    let req;
+    try { req = navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: SCALE_SERVICES }); }
+    catch (e) { btlog(`trace: the device list did not open (${e.name}: ${e.message})`); Object.assign(trace, { status: 'idle', error: btProblem(e, 'scale') }); render(); return; }
+    btlog('trace: device list opened');
+    Object.assign(trace, { status: 'choosing', error: null }); render();
+    let dev;
+    try { dev = await req; } catch (e) {
+      if (token !== trace.attempt) return;
+      btlog(`trace: no device (${e.name || 'Error'}: ${e.message})`);
+      Object.assign(trace, { status: 'idle', error: btProblem(e, 'scale') }); render(); return;
+    }
+    if (token !== trace.attempt) return;
+    await traceAttach(dev, token);
+  }
+  /** Record from a device already picked: from the list, or the scale that didn't speak the published format. */
+  async function traceAttach(dev, token) {
+    Object.assign(trace, { status: 'connecting', error: null, device: dev, chars: [], frames: [], marks: [], info: { name: dev.name || '' }, tm: C.timemoreParser(), tmFrames: 0, lastRaw: null, startedAt: now() });
+    btlog(`trace: connecting to "${dev.name || '(no name)'}"`); render();
+    if (!dev.__aliquotTrace) {
+      dev.__aliquotTrace = true;
+      dev.addEventListener('gattserverdisconnected', () => { if (trace.device !== dev || trace.status !== 'recording') return; trace.status = 'disconnected'; btlog('trace: disconnected'); render(); });
+    }
     try {
-      const dev = await req;
-      Object.assign(trace, { device: dev, chars: [], frames: [], marks: [], info: { name: dev.name || '' }, tm: C.timemoreParser(), tmFrames: 0, lastRaw: null, startedAt: now() });
-      dev.addEventListener('gattserverdisconnected', () => { trace.status = 'disconnected'; render(); });
-      const server = await dev.gatt.connect();
-      const services = await server.getPrimaryServices();
+      const server = await timed(dev.gatt.connect(), BT_LIMIT.connectMs, 'Connecting to the scale');
+      if (token !== trace.attempt) { try { dev.gatt.disconnect(); } catch (e) { /* gone */ } return; }
+      const services = await timed(server.getPrimaryServices(), BT_LIMIT.stepMs, 'Listing the scale’s services');
+      btlog(`trace: services ${services.map((x) => uuid16(x.uuid)).join(', ') || 'none'}`);
       for (const svc of services) {
         let chars = [];
-        try { chars = await svc.getCharacteristics(); } catch (e) { continue; }
+        try { chars = await timed(svc.getCharacteristics(), BT_LIMIT.stepMs, 'Reading the scale’s channels'); } catch (e) { continue; }
         for (const ch of chars) {
           const pr = ch.properties;
           trace.chars.push({ service: svc.uuid, uuid: ch.uuid, props: ['read', 'write', 'writeWithoutResponse', 'notify', 'indicate'].filter((k) => pr[k]) });
           if (svc.uuid.startsWith('0000180a') && pr.read) {
-            try { const v = await ch.readValue(); trace.info[ch.uuid.slice(4, 8)] = new TextDecoder().decode(v); } catch (e) { /* not readable */ }
+            try { const v = await timed(ch.readValue(), BT_LIMIT.stepMs, 'Reading the device name'); trace.info[ch.uuid.slice(4, 8)] = new TextDecoder().decode(v); } catch (e) { /* not readable */ }
           }
           if (pr.notify || pr.indicate) {
-            ch.addEventListener('characteristicvaluechanged', (ev) => {
-              const v = ev.target.value; const bytes = new Uint8Array(v.buffer.slice(v.byteOffset, v.byteOffset + v.byteLength));
-              if (trace.frames.length < 5000) trace.frames.push({ at: now(), char: ch.uuid, hex: hexOf(bytes) });
-              for (const f of trace.tm.push(bytes)) { trace.tmFrames++; const w = C.timemoreWeight(f); if (w) trace.lastRaw = w.weightRaw; }
-              if (trace.frames.length % 10 === 1 && state.sheet === 'scale') render();
-            });
-            try { await ch.startNotifications(); } catch (e) { trace.chars[trace.chars.length - 1].error = e.message; }
+            if (!ch.__aliquotTrace) {
+              ch.__aliquotTrace = true;
+              ch.addEventListener('characteristicvaluechanged', (ev) => {
+                if (trace.device !== dev) return;
+                const v = ev.target.value; const bytes = new Uint8Array(v.buffer.slice(v.byteOffset, v.byteOffset + v.byteLength));
+                if (trace.frames.length < 5000) trace.frames.push({ at: now(), char: ch.uuid, hex: hexOf(bytes) });
+                for (const f of trace.tm.push(bytes)) { trace.tmFrames++; const w = C.timemoreWeight(f); if (w) trace.lastRaw = w.weightRaw; }
+                if (trace.frames.length % 10 === 1 && state.sheet === 'scale') render();
+              });
+            }
+            try { await timed(ch.startNotifications(), BT_LIMIT.stepMs, 'Starting a channel'); } catch (e) { trace.chars[trace.chars.length - 1].error = e.message; }
           }
         }
       }
-      trace.status = 'recording'; render();
-    } catch (e) { trace.status = 'idle'; trace.error = /cancel/i.test(e.message) ? null : e.message; render(); }
+      if (token !== trace.attempt) { try { dev.gatt.disconnect(); } catch (e) { /* gone */ } return; }
+      trace.status = 'recording';
+      btlog(`trace: recording, ${trace.chars.filter((c) => c.props.includes('notify') || c.props.includes('indicate')).length} channels sending`); render();
+    } catch (e) {
+      if (token !== trace.attempt) return;
+      btlog(`trace: ${e.name || 'Error'}: ${e.message}`);
+      try { dev.gatt.disconnect(); } catch (x) { /* gone */ }
+      Object.assign(trace, { status: 'idle', error: btProblem(e, 'scale') }); render();
+    }
   }
 
   /*
@@ -751,10 +859,11 @@
    * protocol (service FFF0, notify FFF1) and never writes to the scale. Raw counts become grams only
    * after you check them against the scale's own display; two checks at least 10 g apart verify it.
    * While a brew runs every reading is kept with the brew (scaleTrace), so pours can be detected,
-   * drawn and used by the percolation model.
+   * drawn and used by the percolation model. A dropped connection is retried three times.
    */
   const scale = { status: 'idle', device: null, key: null, name: '', parser: null, frames: 0, lastRaw: null, lastAt: null, overload: false,
-    error: null, services: [], recent: [], rec: null, lastFlush: 0, an: null, anLen: -1, anAt: 0, uiAt: 0, armed: null, candidate: null };
+    error: null, services: [], recent: [], rec: null, lastFlush: 0, an: null, anLen: -1, anAt: 0, uiAt: 0, armed: null, candidate: null,
+    attempt: 0, retries: 0, kind: null, packets: 0, noFrameLogged: false };
   const scaleCal = () => (scale.key && (state.settings.scaleCal || {})[scale.key]) || null;
   const scaleDivisor = () => { const c = scaleCal(); return c ? c.divisor : null; };
   const scaleVerified = () => { const c = scaleCal(); return !!(c && c.confirmations.length >= 2 && Math.max(...c.confirmations) - Math.min(...c.confirmations) >= 10); };
@@ -762,29 +871,87 @@
   const scaleAuto = () => state.settings.scaleAuto !== false;
   const scaleGrams = () => (scaleLive() && isNum(scale.lastRaw) ? scale.lastRaw / scaleDivisor() : null);
   const scaleStable = () => C.stableReading(scale.recent, now());
+  const scaleBusy = () => ['choosing', 'connecting', 'reconnecting'].includes(scale.status);
   async function scaleConnect() {
-    const req = navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: SCALE_SERVICES });
-    Object.assign(scale, { status: 'connecting', error: null }); render();
+    // requestDevice must run first, inside the tap that asked for it.
+    const token = ++scale.attempt;
+    let req;
+    try { req = navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: SCALE_SERVICES }); }
+    catch (e) { btlog(`scale: the device list did not open (${e.name}: ${e.message})`); Object.assign(scale, { status: 'idle', error: btProblem(e, 'scale') }); render(); return; }
+    btlog('scale: device list opened');
+    Object.assign(scale, { status: 'choosing', error: null }); render();
+    let dev;
+    try { dev = await req; } catch (e) {
+      if (token !== scale.attempt) return;
+      btlog(`scale: no device (${e.name || 'Error'}: ${e.message})`);
+      Object.assign(scale, { status: 'idle', error: btProblem(e, 'scale') }); render(); return;
+    }
+    if (token !== scale.attempt) { btlog(`scale: "${dev.name || 'unnamed'}" picked after Cancel; ignored`); return; }
+    btlog(`scale: picked "${dev.name || '(no name)'}"`);
+    await scaleAttach(dev, token);
+  }
+  /** Connect to a picked or remembered device and listen to its weight. True when listening. */
+  async function scaleAttach(dev, token, reconnecting = false) {
+    const fresh = scale.device !== dev || !reconnecting;
+    Object.assign(scale, { status: reconnecting ? 'reconnecting' : 'connecting', device: dev, key: dev.id || dev.name || 'scale', name: dev.name || 'Scale', error: null });
+    if (fresh) Object.assign(scale, { parser: C.timemoreParser(), frames: 0, packets: 0, noFrameLogged: false, lastRaw: null, lastAt: null, recent: [], services: [], kind: C.classifyBleDevice(dev.name) });
+    if (!dev.__aliquotScale) { dev.__aliquotScale = true; dev.addEventListener('gattserverdisconnected', () => onScaleDropped(dev)); }
+    render();
     try {
-      const dev = await req;
-      Object.assign(scale, { device: dev, key: dev.id || dev.name || 'scale', name: dev.name || 'Scale', parser: C.timemoreParser(), frames: 0,
-        lastRaw: null, lastAt: null, recent: [], services: [] });
-      dev.addEventListener('gattserverdisconnected', () => { if (scale.device !== dev) return; flushTrace(true); scale.status = 'disconnected'; render(); });
-      const server = await dev.gatt.connect();
-      const services = await server.getPrimaryServices();
+      const server = await timed(dev.gatt.connect(), BT_LIMIT.connectMs, 'Connecting to the scale');
+      if (token !== scale.attempt) { btlog('scale: connected after Cancel; letting go'); try { dev.gatt.disconnect(); } catch (e) { /* gone */ } return false; }
+      btlog('scale: connected');
+      const services = await timed(server.getPrimaryServices(), BT_LIMIT.stepMs, 'Listing the scale’s services');
       scale.services = services.map((x) => x.uuid);
+      scale.kind = C.classifyBleDevice(dev.name, scale.services);
+      btlog(`scale: services ${scale.services.map(uuid16).join(', ') || 'none'}: ${scale.kind.label}${scale.kind.protocol === 'timemore-open' ? ', published TIMEMORE format' : ''}`);
+      if (scale.kind.kind === 'r2') { scale.status = 'wrong-device'; try { dev.gatt.disconnect(); } catch (e) { /* gone */ } render(); return false; }
       const svc = services.find((x) => /^0000fff0/i.test(x.uuid));
-      const chars = svc ? await svc.getCharacteristics() : [];
+      const chars = svc ? await timed(svc.getCharacteristics(), BT_LIMIT.stepMs, 'Reading the scale’s channels') : [];
       const ch = chars.find((c) => /^0000fff1/i.test(c.uuid) && (c.properties.notify || c.properties.indicate));
-      if (!ch) { scale.status = 'no-protocol'; try { dev.gatt.disconnect(); } catch (e) { /* gone */ } render(); return; }
-      ch.addEventListener('characteristicvaluechanged', onScalePacket);
-      await ch.startNotifications();
-      scale.status = 'connected'; render();
-    } catch (e) { scale.status = 'idle'; scale.error = /cancel/i.test(e.message) ? null : e.message; render(); }
+      if (!ch) { btlog('scale: no FFF1 weight channel'); scale.status = 'no-protocol'; try { dev.gatt.disconnect(); } catch (e) { /* gone */ } render(); return false; }
+      if (!ch.__aliquotScale) { ch.__aliquotScale = true; ch.addEventListener('characteristicvaluechanged', onScalePacket); }
+      await timed(ch.startNotifications(), BT_LIMIT.stepMs, 'Starting the weight stream');
+      if (token !== scale.attempt) { try { dev.gatt.disconnect(); } catch (e) { /* gone */ } return false; }
+      scale.status = 'connected'; scale.retries = 0;
+      state.settings.lastScale = { name: scale.name, at: now() }; saveSettings();
+      btlog('scale: listening for weight (FFF1)'); render();
+      return true;
+    } catch (e) {
+      if (token !== scale.attempt) return false;
+      btlog(`scale: ${e.name || 'Error'}: ${e.message}`);
+      try { dev.gatt.disconnect(); } catch (x) { /* gone */ }
+      if (!reconnecting) Object.assign(scale, { status: 'idle', error: btProblem(e, 'scale') });
+      render();
+      return false;
+    }
+  }
+  /** A drop while listening (the scale slept, or walked out of range): try three times, then offer Reconnect. */
+  function onScaleDropped(dev) {
+    if (scale.device !== dev) return;
+    flushTrace(true);
+    if (scale.status !== 'connected') return;
+    btlog('scale: connection lost');
+    scale.retries = 0;
+    reconnectScale(dev, ++scale.attempt);
+  }
+  async function reconnectScale(dev, token) {
+    for (const wait of [800, 3000, 8000]) {
+      scale.status = 'reconnecting'; scale.retries += 1; render();
+      await new Promise((r) => setTimeout(r, wait));
+      if (token !== scale.attempt) return;
+      btlog(`scale: reconnecting (try ${scale.retries} of 3)`);
+      if (await scaleAttach(dev, token, true)) { toast('Scale reconnected'); return; }
+      if (token !== scale.attempt) return;
+    }
+    Object.assign(scale, { status: 'disconnected', error: 'The scale stopped answering; it may have gone to sleep. Wake it and tap Reconnect.' });
+    btlog('scale: gave up reconnecting'); render();
   }
   function onScalePacket(ev) {
     const v = ev.target.value; const bytes = new Uint8Array(v.buffer.slice(v.byteOffset, v.byteOffset + v.byteLength));
     const t = now(); const first = !isNum(scale.lastRaw);
+    scale.packets += 1;
+    if (scale.packets === 50 && !scale.frames && !scale.noFrameLogged) { scale.noFrameLogged = true; btlog('scale: data arriving, but not in the published TIMEMORE framing'); }
     for (const f of scale.parser.push(bytes)) {
       scale.frames++;
       const w = C.timemoreWeight(f); if (!w) continue;
@@ -794,7 +961,7 @@
       scale.recent.push([t, g]); while (scale.recent.length && scale.recent[0][0] < t - 3000) scale.recent.shift();
       recordSample(t, g);
     }
-    if (first && isNum(scale.lastRaw)) render();
+    if (first && isNum(scale.lastRaw)) { btlog(`scale: first weight reading (raw ${scale.lastRaw})`); render(); }
     scaleTick();
   }
   function recordSample(t, g) {
@@ -903,6 +1070,7 @@
       <div class="spacer"></div>
       ${scale.status === 'connected'
         ? `<button class="pill live" data-act="scale" aria-label="Scale connected. Tap for details."><span class="dot on" aria-hidden="true"></span><span data-tick="scale-g">${isNum(scaleGrams()) ? `${g1(scaleGrams())} g` : 'Check scale'}</span></button>`
+        : scaleBusy() ? `<button class="pill" data-act="scale" aria-label="Scale: ${scale.status === 'reconnecting' ? 'reconnecting' : 'connecting'}. Tap for details."><span class="dot" aria-hidden="true"></span>${scale.status === 'reconnecting' ? 'Reconnecting…' : 'Connecting…'}</button>`
         : '<button class="pill" data-act="scale" aria-label="Scale connection: Manual. Tap for details."><span class="dot" aria-hidden="true"></span>Manual<span class="pfx"> scale</span></button>'}
       <button class="pill" data-act="open" aria-label="Explore: fraction data, charts, research">Explore</button>
     </header>`;
@@ -2064,20 +2232,37 @@
         <p>Safari on iPhone has no Web Bluetooth, so here you read the scale display and type the number. Each weight is stored as <span class="tag measured">weighed</span> with the time you entered it.</p>
         <p>To connect a TIMEMORE scale, open this page in <b>Bluefy</b>. There the app weighs for you, detects each pour and draws it. Bluefy keeps its own journal; move brews with Export and Import.</p></div>`}
       ${bt && scale.status !== 'connected' ? traceCard() : ''}
+      ${bt ? btCheckCard('scale') : ''}
     </div></div>`;
   }
   function liveScaleCard() {
     const cal = scaleCal();
     const head = '<h3 style="margin-top:0">TIMEMORE scale</h3>';
-    if (scale.status === 'connecting') return `<div class="card">${head}<p>Connecting…</p></div>`;
-    if (scale.status === 'no-protocol') return `<div class="card">${head}
-      <p><b>${esc(scale.name)}</b> doesn't use TIMEMORE's published Bluetooth format (it has no FFF0 service${scale.services.length ? `; found ${scale.services.map((u) => esc(u.slice(4, 8))).join(', ')}` : ''}). Record a trace below so its format can be decoded.</p>
-      <button class="btn block" data-act="scaleConnect">Try another scale</button></div>`;
+    const err = scale.error ? `<p class="small bt-error" role="alert">${esc(scale.error)}</p>` : '';
+    if (scale.status === 'choosing') return `<div class="card">${head}<p>Pick your scale in the list Bluefy shows. If the list closed without connecting, tap <b>Try again</b>.</p>
+      <div class="row"><button class="btn primary grow" data-act="scaleConnect">Try again</button><button class="btn ghost" data-act="scaleCancel">Cancel</button></div></div>`;
+    if (scale.status === 'connecting') return `<div class="card">${head}<p>Connecting to <b>${esc(scale.name)}</b>…</p>
+      <div class="row"><button class="btn grow" data-act="scaleConnect">Pick another device</button><button class="btn ghost" data-act="scaleCancel">Cancel</button></div></div>`;
+    if (scale.status === 'reconnecting') return `<div class="card">${head}<p>Lost <b>${esc(scale.name)}</b>. Reconnecting (try ${scale.retries} of 3)… Readings already taken are kept.</p>
+      <div class="row"><button class="btn ghost" data-act="scaleCancel">Stop trying</button></div></div>`;
+    if (scale.status === 'wrong-device') return `<div class="card">${head}<p><b>${esc(scale.name)}</b> is your DiFluid R2, not the scale. Connect the R2 from a reading on the Mix screen; here, pick the scale.</p>
+      <button class="btn primary block" data-act="scaleConnect">Pick the scale</button></div>`;
+    if (scale.status === 'no-protocol') {
+      const found = scale.services.length ? `; it offers ${scale.services.map((u) => esc(uuid16(u))).join(', ')}` : '';
+      const tm = scale.kind && scale.kind.kind === 'timemore';
+      return `<div class="card">${head}
+      <p>${tm ? `Found <b>${esc(scale.name)}</b>, a TIMEMORE scale, but it doesn't use the Bluetooth format TIMEMORE published for the DOT and Basic3 Link (no FFF0 service${found}).`
+        : `<b>${esc(scale.name)}</b> doesn't use TIMEMORE's published Bluetooth format (no FFF0 service${found}). If it isn't your scale, pick another device.`}</p>
+      <p class="small">Record its data and send me the file: with a minute of readings and two known weights, a reader can be written for it.</p>
+      <div class="row"><button class="btn primary grow" data-act="scaleRecord">Record its data</button><button class="btn grow" data-act="scaleConnect">Pick another device</button></div></div>`;
+    }
     if (scale.status !== 'connected') return `<div class="card">${head}
       <p>Connect the scale and the app weighs for you: it notices when you start and stop pouring, draws every pour against the recipe, and fills in weights when the reading is steady.</p>
-      <p class="small muted">Reads TIMEMORE's published format (service FFF0). Nothing is ever sent to the scale.${scale.status === 'disconnected' ? ' <b>Disconnected.</b>' : ''}</p>
-      <button class="btn primary block" data-act="scaleConnect">Connect scale</button>
-      ${scale.error ? `<p class="small" style="color:var(--danger)">${esc(scale.error)}</p>` : ''}</div>`;
+      <p class="small muted">Reads TIMEMORE's published format (service FFF0). Nothing is ever sent to the scale.</p>
+      ${scale.status === 'disconnected' && scale.device
+        ? `<div class="row"><button class="btn primary grow" data-act="scaleReconnect">Reconnect ${esc(scale.name)}</button><button class="btn grow" data-act="scaleConnect">Pick a device</button></div>`
+        : `<p class="small">Before you tap: close the TIMEMORE app and wake the scale.</p><button class="btn primary block" data-act="scaleConnect">Connect scale</button>`}
+      ${err}</div>`;
     const g = scaleGrams();
     const live = `<div class="scale-live"><span data-tick="scale-g">${isNum(g) ? `${g1(g)} g` : isNum(scale.lastRaw) ? String(scale.lastRaw) : '—'}</span>${isNum(g) ? '' : '<small>raw</small>'}</div>`;
     const checkForm = `<div class="row"><input id="scale-check" inputmode="decimal" placeholder="grams on the display" style="max-width:180px"><button class="btn small" data-act="scaleCheck">Check</button></div>`;
@@ -2097,14 +2282,17 @@
     return `<div class="card"><h3 style="margin-top:0">Record a Bluetooth trace</h3>
       <p class="small">If your scale isn't recognised above, a short recording of its Bluetooth data lets the format be decoded. Nothing is sent to the scale.</p>
       ${trace.status === 'recording' || trace.status === 'disconnected' ? `
-        <p class="small"><b>${esc(trace.info.name || 'Device')}</b>: ${trace.chars.length} characteristics, ${trace.chars.filter((c) => c.props.includes('notify') || c.props.includes('indicate')).length} sending. <b>${trace.frames.length}</b> packets recorded${trace.status === 'disconnected' ? ' (disconnected)' : ''}.</p>
+        <p class="small"><b>${esc(trace.info.name || 'Device')}</b>: ${trace.chars.length} channel${trace.chars.length === 1 ? '' : 's'}, ${trace.chars.filter((c) => c.props.includes('notify') || c.props.includes('indicate')).length} sending. <b>${trace.frames.length}</b> packets recorded${trace.status === 'disconnected' ? ' (disconnected)' : ''}.</p>
         ${tmLine}
         <div class="row"><input id="trace-g" inputmode="decimal" placeholder="grams on the display" style="max-width:170px"><button class="btn small" data-act="traceMark">Mark this weight</button><button class="btn small ghost" data-act="traceMark" data-empty="1">Mark empty</button></div>
         <p class="small muted">${trace.marks.length ? trace.marks.map((m) => `${clockText((m.at - trace.startedAt) / 1000)} ${m.grams === 0 ? 'empty' : m.grams + ' g'}`).join(' · ') : 'Marks: none yet.'}</p>
         <div class="row"><button class="btn primary grow" data-act="traceSave" ${trace.frames.length ? '' : 'disabled'}>Save the trace</button><button class="btn small ghost" data-act="traceStop">Stop</button></div>`
       : `<ol class="howto small"><li>Turn the scale on and empty it.</li><li>Connect and pick the scale from the list.</li><li>Tap <b>Mark empty</b>, then put on something you know the weight of, type what the display shows and tap <b>Mark this weight</b>. Do this two or three times with different weights.</li><li>Save the trace and send me the file.</li></ol>
-        <button class="btn block" data-act="traceConnect" ${trace.status === 'connecting' ? 'disabled' : ''}>${trace.status === 'connecting' ? 'Connecting…' : 'Connect and record'}</button>`}
-      ${trace.error ? `<p class="small" style="color:var(--danger)">${esc(trace.error)}</p>` : ''}
+        ${trace.status === 'choosing' || trace.status === 'connecting'
+          ? `<p class="small">${trace.status === 'choosing' ? 'Pick the scale in the list Bluefy shows.' : `Connecting to <b>${esc(trace.info.name || 'the device')}</b>…`}</p>
+             <div class="row"><button class="btn grow" data-act="traceConnect">Try again</button><button class="btn ghost" data-act="traceCancel">Cancel</button></div>`
+          : '<button class="btn block" data-act="traceConnect">Connect and record</button>'}`}
+      ${trace.error ? `<p class="small bt-error" role="alert">${esc(trace.error)}</p>` : ''}
     </div>`;
   }
   /** Short description of a stored reading. */
@@ -2128,21 +2316,26 @@
       const ev = C.evaluateSessionCup(s, d.id); const D = gramsOf(s.dose); const M = ev.masses.finalMass;
       if (M > 0 && D > 0) ey = `<p class="small">That puts the cup at <b>${(sm.mean * M / D).toFixed(1)} % extraction</b> (${r1(M)} g cup, ${r1(D)} g dose), ± ${C.extractionUncertainty(sm.uncertaintyPercent, M, D).toFixed(2)} from the reading's uncertainty.</p>`;
     }
-    const bt = btAvailable() ? (r2bt.status === 'connected' ? `
+    const btHtml = btAvailable() ? (r2bt.status === 'connected' ? `
         <p class="small"><span class="pill ok"><span class="dot"></span>Connected</span> ${esc(r2bt.info.model || 'R2')}${r2bt.info.firmware ? `, firmware ${esc(r2bt.info.firmware)}` : ''}${r2bt.info.serial ? `, SN ${esc(r2bt.info.serial)}` : ''}</p>
         <div class="row"><button class="btn primary grow" data-act="r2Read" ${d.busy ? 'disabled' : ''}>Read once</button><button class="btn grow" data-act="r2Avg" ${d.busy ? 'disabled' : ''}>Average of 3</button></div>
         <div class="row" style="margin-top:6px"><button class="btn small ghost" data-act="r2Zero" ${d.busy ? 'disabled' : ''}>Zero with distilled water</button><span class="grow"></span><button class="btn small ghost" data-act="r2Disconnect">Disconnect</button></div>`
-      : `<div class="row"><button class="btn grow" data-act="r2Connect" ${r2bt.status === 'connecting' ? 'disabled' : ''}>${r2bt.status === 'connecting' ? 'Connecting…' : 'Connect the R2 by Bluetooth'}</button></div>
-         <p class="small muted">Turn the R2 on first. If it doesn't appear, <button class="linkish" data-act="r2ConnectAll">show every nearby device</button>.</p>`)
+      : r2bt.status === 'choosing' || r2bt.status === 'connecting'
+        ? `<p class="small">${r2bt.status === 'choosing' ? 'Pick the R2 in the list Bluefy shows. If the list closed without connecting, tap <b>Try again</b>.' : `Connecting to <b>${esc((r2bt.device && r2bt.device.name) || 'the R2')}</b>…`}</p>
+           <div class="row"><button class="btn primary grow" data-act="r2Connect">Try again</button><button class="btn ghost" data-act="r2Cancel">Cancel</button></div>`
+        : `<div class="row"><button class="btn grow" data-act="r2Connect">Connect the R2 by Bluetooth</button></div>
+         ${r2bt.suggestAll ? '<button class="btn block" data-act="r2ConnectAll" style="margin-top:8px">Show every nearby device</button>'
+           : '<p class="small muted">Turn the R2 on first and close the DiFluid app. If it doesn\'t appear, <button class="linkish" data-act="r2ConnectAll">show every nearby device</button>.</p>'}`)
       : `<p class="small muted">This browser can't use Bluetooth (Safari on iPhone has no Web Bluetooth). Read the number on the R2's screen and type it here. To read it straight from the R2, open Aliquot in a Web Bluetooth browser such as Bluefy; its journal is separate, so move brews across with Export and Import.</p>`;
     return `<div class="sheet" role="dialog" aria-label="Refractometer reading"><div class="inner">
       <div class="sheethead"><h1 style="margin:0">R2 reading</h1><span class="spacer"></span><button class="btn small" data-act="r2Close">Cancel</button></div>
       <p class="muted">For ${esc(name)}${d.kind === 'fraction' ? '. Swirl the vessel first.' : '. Stir the cup first.'}</p>
-      <div class="card">${bt}
+      <div class="card">${btHtml}
         ${d.busy ? `<p class="phase" style="margin:10px 0 0">${esc(d.busy)}</p>` : ''}
-        ${r2bt.error ? `<p class="small" style="color:var(--danger)">${esc(r2bt.error)}</p>` : ''}
+        ${r2bt.error ? `<p class="small bt-error" role="alert">${esc(r2bt.error)}</p>` : ''}
         <p class="small ${z && zMin < 120 ? 'muted' : ''}">${z ? `Zeroed ${zMin < 1 ? 'just now' : zMin < 120 ? `${zMin} min ago` : 'more than 2 hours ago. Zero again with distilled water.'}` : 'Not zeroed yet. Zero the R2 with distilled water before the first reading.'}
           ${btAvailable() && r2bt.status === 'connected' ? '' : '<button class="linkish" data-act="r2ZeroManual">I just zeroed it</button>'}</p>
+        ${btAvailable() && r2bt.status !== 'connected' ? btCheckCard('R2') : ''}
       </div>
       <div class="card">
         <h3 style="margin-top:0">Readings</h3>
@@ -2281,7 +2474,25 @@
     chartOpen: (d) => { state.chart = { sid: d.sid, cid: d.cid, zoom: 1, scrolled: false }; state.sheet = 'chart'; render(); },
     chartZoom: (d) => { if (state.chart) { state.chart.zoom = Number(d.v) === 2 ? 2 : 1; state.chart.scrolled = false; } render(); },
     scaleConnect: () => scaleConnect(),
-    scaleDisconnect: () => { flushTrace(true); scale.rec = null; const d = scale.device; scale.status = 'idle'; scale.device = null; try { d && d.gatt.disconnect(); } catch (e) { /* gone */ } render(); },
+    scaleCancel: () => {
+      scale.attempt += 1; const d = scale.device;
+      if (d && scale.status !== 'connected') { try { d.gatt.disconnect(); } catch (e) { /* gone */ } }
+      btlog('scale: cancelled');
+      Object.assign(scale, { status: scale.status === 'reconnecting' ? 'disconnected' : 'idle', error: null }); render();
+    },
+    scaleReconnect: async () => {
+      const d = scale.device; if (!d) { await scaleConnect(); return; }
+      btlog(`scale: reconnect to "${scale.name}"`); scale.retries = 0;
+      await scaleAttach(d, ++scale.attempt);
+    },
+    scaleRecord: async () => { const d = scale.device; if (!d) return; await traceAttach(d, ++trace.attempt); },
+    traceCancel: () => { trace.attempt += 1; const d = trace.device; if (d && trace.status === 'connecting') { try { d.gatt.disconnect(); } catch (e) { /* gone */ } } btlog('trace: cancelled'); Object.assign(trace, { status: 'idle', error: null }); render(); },
+    r2Cancel: () => { r2bt.attempt += 1; const d = r2bt.device; if (d && r2bt.status === 'connecting') { try { d.gatt.disconnect(); } catch (e) { /* gone */ } } r2log('cancelled'); Object.assign(r2bt, { status: 'idle', error: null }); render(); },
+    btCopyLog: async () => {
+      const t = [diagnosticsText(), `bluetooth radio: ${bt.available === null ? 'not reported' : bt.available ? 'on' : 'off or not allowed'}`, '', ...bt.log].join('\n');
+      try { await navigator.clipboard.writeText(t); toast('Bluetooth log copied'); } catch (e) { download('aliquot-bluetooth-log.txt', t, 'text/plain'); }
+    },
+    scaleDisconnect: () => { scale.attempt += 1; btlog('scale: disconnected by you'); flushTrace(true); scale.rec = null; const d = scale.device; scale.status = 'idle'; scale.device = null; try { d && d.gatt.disconnect(); } catch (e) { /* gone */ } render(); },
     scaleRecheck: async () => { const all = { ...(state.settings.scaleCal || {}) }; delete all[scale.key]; state.settings.scaleCal = all; await saveSettings(); scale.recent = []; render(); },
     scaleCheck: async () => {
       const el = document.getElementById('scale-check'); const g = parseNum(el && el.value);
@@ -2308,7 +2519,7 @@
       if (!isNum(g) || g < 0) { toast('Type the grams the scale display shows'); return; }
       trace.marks.push({ at: now(), grams: g, packetIndex: trace.frames.length }); toast(g ? `Marked ${g} g` : 'Marked empty'); render();
     },
-    traceStop: () => { try { trace.device && trace.device.gatt.disconnect(); } catch (e) { /* gone */ } trace.status = 'disconnected'; render(); },
+    traceStop: () => { trace.attempt += 1; try { trace.device && trace.device.gatt.disconnect(); } catch (e) { /* gone */ } trace.status = 'disconnected'; btlog('trace: stopped'); render(); },
     traceSave: async () => {
       const body = JSON.stringify({ format: 'aliquot-ble-trace', version: 1, app: APP_VERSION, recordedAt: new Date(trace.startedAt).toISOString(), userAgent: navigator.userAgent,
         device: trace.info, characteristics: trace.chars, marks: trace.marks, timemore: { frames: trace.tmFrames, variant: trace.tm && trace.tm.variant, crcFailures: trace.tm && trace.tm.failures },
@@ -2324,7 +2535,7 @@
         values: r ? r.tdsPercent.slice() : cur && isNum(cur.value) ? [Math.round(cur.value * 10000) / 100] : [],
         mode: r ? r.mode : 'single', origin: r ? r.origin : 'manual', sampleTempC: r ? r.sampleTempC ?? null : null, prismTempC: r ? r.prismTempC ?? null : null,
         refractiveIndex: r ? r.refractiveIndex ?? null : null, sampleGrams: r ? r.sampleGrams ?? null : null };
-      state.sheet = 'r2'; render();
+      state.sheet = 'r2'; render(); btCheckAvailability();
     },
     r2Close: () => { state.sheet = null; state.r2 = null; render(); },
     r2Add: () => {
@@ -2336,7 +2547,7 @@
     r2Remove: (d) => { state.r2.values.splice(Number(d.i), 1); render(); },
     r2Connect: () => r2Connect(false),
     r2ConnectAll: () => r2Connect(true),
-    r2Disconnect: () => { try { r2bt.device && r2bt.device.gatt.disconnect(); } catch (e) { /* already gone */ } r2bt.status = 'idle'; r2bt.ch = null; render(); },
+    r2Disconnect: () => { r2bt.attempt += 1; r2log('disconnected by you'); try { r2bt.device && r2bt.device.gatt.disconnect(); } catch (e) { /* already gone */ } r2bt.status = 'idle'; r2bt.ch = null; render(); },
     r2Read: async () => { state.r2.busy = 'Reading…'; render(); await r2Write(C.R2_COMMANDS.singleTest()); },
     r2Avg: async () => { state.r2.busy = 'Reading 1 of 3…'; state.r2.mode = 'average'; render(); await r2Write(C.R2_COMMANDS.averageTest(3)); },
     r2Zero: async () => { state.r2.busy = 'Zeroing…'; render(); await r2Write(C.R2_COMMANDS.calibrate()); },

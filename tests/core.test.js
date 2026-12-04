@@ -979,3 +979,20 @@ test('classic chart: ratio lines match the printed chart, and every cell has its
   assert.equal(r.classicZone.name, 'UNDER-DEVELOPED');
   near(C.classicRatioSlope(r.line.classicGramsPerLiter), r.line.slope, 1e-12, 'cup line expressed as its classic g/L equivalent');
 });
+
+// ------------------------------------------------------------ Bluetooth device recognition
+test('Bluetooth: devices recognised by name first, services second', () => {
+  const u = (x) => `0000${x}-0000-1000-8000-00805f9b34fb`;
+  const k = (n, sv) => C.classifyBleDevice(n, sv);
+  assert.equal(k('TIMEMORE Black Mirror 2', [u('fff0')]).protocol, 'timemore-open');
+  assert.equal(k('TIMEMORE Black Mirror 2', [u('180a'), u('ffe0')]).protocol, 'other');           // a TIMEMORE that speaks another format
+  assert.equal(k('Black Mirror 2').kind, 'timemore');
+  assert.equal(k('TES008', null).protocol, 'unknown');                                            // not connected yet
+  assert.equal(k('R2', [u('00ff')]).kind, 'r2');
+  assert.equal(k('DiFluid R2 Extract').kind, 'r2');
+  assert.equal(k('', [u('00ff')]).kind, 'r2');                                                     // unnamed, but the R2's service
+  assert.equal(k('Weigh-2000', [0xfff0]).kind, 'scale');                                           // numeric UUIDs too
+  assert.equal(k('JBL Flip 5', [u('180f')]).kind, 'unknown');
+  assert.equal(k('R2-D2 speaker', []).kind, 'r2');                                                 // names can mislead: services confirm later
+  assert.equal(k(undefined, undefined).kind, 'unknown');
+});

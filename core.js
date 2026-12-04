@@ -1347,6 +1347,35 @@
 
   /** Raw counts → grams: the divisor (1, 10, 100 or 1000) whose conversion matches the display, if exactly one does. */
   const SCALE_DIVISORS = [1, 10, 100, 1000];
+  // ------------------------------------------------ which Bluetooth device is this?
+  /*
+   * From the advertised name and the GATT services found after connecting. The name decides first: FFF0 and
+   * 00FF are generic vendor services that many unrelated devices use, so a service alone only says "a scale
+   * that speaks TIMEMORE's published format" or "something with the R2's service".
+   *  - TIMEMORE's open protocol (service FFF0, notify FFF1) is published for the DOT (TES017) and Basic3 Link
+   *    (TES016); other TIMEMORE models, the Black Mirror 2 (TES008) among them, may use another format.
+   *  - DiFluid R2: advertised service 0x00FF, cleartext characteristic 0xAA01 (DiFluid's document).
+   */
+  const BLE_KINDS = Object.freeze({ timemore: 'TIMEMORE scale', r2: 'DiFluid R2', scale: 'scale', unknown: 'device' });
+  const short16 = (u) => {
+    if (typeof u === 'number') return u.toString(16).padStart(4, '0');
+    const m = /^0000([0-9a-f]{4})-0000-1000-8000-00805f9b34fb$/i.exec(String(u || ''));
+    return m ? m[1].toLowerCase() : String(u || '').toLowerCase();
+  };
+  function classifyBleDevice(name, serviceUuids = null) {
+    const n = String(name || '').trim();
+    const known = Array.isArray(serviceUuids);
+    const sv = known ? serviceUuids.map(short16) : [];
+    const timemoreName = /timemore|black\s*mirror|^tes0\d\d/i.test(n);
+    const r2Name = /difluid|\br2\b|r2\s*extract|^dft-?r/i.test(n);
+    const open = sv.includes('fff0');
+    if (r2Name) return { kind: 'r2', label: BLE_KINDS.r2, name: n, protocol: !known ? 'unknown' : sv.includes('00ff') ? 'r2' : 'other' };
+    if (timemoreName) return { kind: 'timemore', label: BLE_KINDS.timemore, name: n, protocol: !known ? 'unknown' : open ? 'timemore-open' : 'other' };
+    if (known && open) return { kind: 'scale', label: BLE_KINDS.scale, name: n, protocol: 'timemore-open' };
+    if (known && sv.includes('00ff')) return { kind: 'r2', label: BLE_KINDS.r2, name: n, protocol: 'r2', byService: true };
+    return { kind: 'unknown', label: BLE_KINDS.unknown, name: n, protocol: known ? 'other' : 'unknown' };
+  }
+
   function inferScaleDivisor(raw, displayedGrams, toleranceGrams = 0.15) {
     if (!isNum(raw) || !isNum(displayedGrams) || Math.abs(displayedGrams) < 1) return null;
     const m = SCALE_DIVISORS.filter((d) => Math.abs(raw / d - displayedGrams) <= toleranceGrams);
@@ -2053,7 +2082,7 @@
     canonicalJSON, sha256Hex, buildExport, validateImport, planMerge, migrateSession,
     sessionsToCSV, csvDictionary,
     crc16Modbus, crc16Cms, timemoreParser, timemoreWeight,
-    SCALE_DIVISORS, inferScaleDivisor, stableReading, POUR, pourAnalysis, pourVsPulses, pourByStage,
+    SCALE_DIVISORS, inferScaleDivisor, classifyBleDevice, BLE_KINDS, stableReading, POUR, pourAnalysis, pourVsPulses, pourByStage,
     brewResult, cupPositions, CLASSIC_CHART, classicRatioSlope, classicRatioOf, classicZone,
     R2, R2_COMMANDS, r2Frame, r2Parser, r2Session, refractometerSummary, refractometerRecord, extractionUncertainty, refractometerCheck
   };

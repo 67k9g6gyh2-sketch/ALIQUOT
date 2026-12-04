@@ -545,3 +545,10 @@ svg.resultchart .rc-whole.out circle { stroke-dasharray: 2 2; }
 .banner.fault { position: sticky; top: calc(62px + env(safe-area-inset-top)); z-index: 4; box-shadow: 0 0 0 1px var(--rule); }
 .fault-page { padding-top: calc(24px + env(safe-area-inset-top)); }
 .fault-page .btn.block { margin-top: 10px; }
+
+/* ---- 1.7.3: Bluetooth check */
+.bt-error { color: var(--danger); }
+.btcheck { margin-top: 10px; }
+.btcheck .howto { padding-left: 1.2em; margin: 6px 0; }
+pre.btlog { white-space: pre-wrap; word-break: break-word; font-size: 12px; line-height: 1.45; background: var(--sunk); color: var(--ink);
+  border-radius: 10px; padding: 8px 10px; max-height: 220px; overflow: auto; margin: 8px 0; }

@@ -509,6 +509,119 @@ async function brewStage(page, grams, holdSec, label) {
     ok(p6.errors.length === 0, 'no console errors with the live scale: ' + p6.errors.join(' | '));
     await p6.ctx.close();
 
+    // ------------------------------------------------ Bluetooth: a stalled list, refusals, drops, the wrong device
+    const p8 = await newPage(browser, 390);
+    await p8.ctx.addInitScript(() => {
+      const B = window.__bt = { mode: 'ok', calls: 0, connects: 0, connectHang: false, failConnects: 0, avail: true, raw: 2340, pick: { name: 'TIMEMORE Black Mirror 2', kind: 'tm' }, dev: null, resolve: null };
+      const u = (x) => `0000${x}-0000-1000-8000-00805f9b34fb`;
+      const crc = (bytes) => { let c = 0xffff; for (const b of bytes) { c ^= b; for (let i = 0; i < 8; i++) c = (c & 1) ? (c >>> 1) ^ 0xa001 : c >>> 1; } return c & 0xffff; };
+      const frame = (raw) => { const w = raw | 0; const body = [0xa5, 0x5a, 1, 1, 0, 9, (w >>> 24) & 255, (w >>> 16) & 255, (w >>> 8) & 255, w & 255, 0, 0, 0, 0, 0]; const c = crc(body); return new Uint8Array([...body, c >> 8, c & 255]); };
+      const chan = (dev, id, bytes) => { const fns = []; let timer = null; const ch = { uuid: u(id), properties: { notify: true }, addEventListener: (t, fn) => fns.push(fn),
+        startNotifications: async () => { clearInterval(timer); timer = setInterval(() => { if (!dev.gatt.connected) return; const b = bytes(); fns.forEach((fn) => fn({ target: { value: new DataView(b.buffer) } })); }, 100); return ch; } }; return ch; };
+      const server = (dev, kind) => {
+        const svcs = kind === 'tm' ? [{ uuid: u('fff0'), getCharacteristics: async () => [chan(dev, 'fff1', () => frame(B.raw))] }]
+          : kind === 'other' ? [{ uuid: u('180a'), getCharacteristics: async () => [] }, { uuid: u('ffe0'), getCharacteristics: async () => [chan(dev, 'ffe4', () => new Uint8Array([0x10, 0x20, 0x30, 0x40]))] }]
+          : [{ uuid: u('00ff'), getCharacteristics: async () => [{ uuid: u('ff01'), properties: { notify: true } }, chan(dev, 'aa01', () => new Uint8Array([]))] }];
+        return { getPrimaryServices: async () => svcs,
+          getPrimaryService: async (id) => { const want = typeof id === 'number' ? u(id.toString(16).padStart(4, '0')) : id; const f = svcs.find((x) => x.uuid === want); if (!f) throw Object.assign(new Error('No Services matching UUID found in Device.'), { name: 'NotFoundError' }); return f; } };
+      };
+      const device = (name, kind) => {
+        const l = [];
+        const dev = { id: 'id-' + name, name, addEventListener: (t, fn) => { if (t === 'gattserverdisconnected') l.push(fn); },
+          gatt: { connected: false,
+            connect: () => { B.connects++; if (B.connectHang) return new Promise(() => {});
+              if (B.failConnects > 0) { B.failConnects--; return Promise.reject(Object.assign(new Error('GATT Server is disconnected. Cannot perform GATT operations.'), { name: 'NetworkError' })); }
+              dev.gatt.connected = true; return Promise.resolve(server(dev, kind)); },
+            disconnect: () => { if (!dev.gatt.connected) return; dev.gatt.connected = false; setTimeout(() => l.forEach((fn) => fn({})), 0); } },
+          drop: () => { dev.gatt.connected = false; l.forEach((fn) => fn({})); } };
+        return dev;
+      };
+      Object.defineProperty(navigator, 'bluetooth', { configurable: true, value: {
+        getAvailability: async () => B.avail,
+        requestDevice: (opts) => {
+          B.calls++; B.lastOpts = opts;
+          if (B.mode === 'throw') throw new TypeError("Failed to execute 'requestDevice': Invalid Service name");
+          if (B.mode === 'hang') return new Promise(() => {});
+          if (B.mode === 'later') return new Promise((res) => { B.resolve = () => res(B.dev = device(B.pick.name, B.pick.kind)); });
+          if (B.mode === 'cancel') return Promise.reject(Object.assign(new Error('User cancelled the requestDevice() chooser.'), { name: 'NotFoundError' }));
+          if (B.mode === 'denied') return Promise.reject(Object.assign(new Error('Bluetooth permission has been blocked.'), { name: 'NotAllowedError' }));
+          return Promise.resolve(B.dev = device(B.pick.name, B.pick.kind));
+        } } });
+    });
+    const b = p8.page;
+    const bset = (o) => b.evaluate((x) => Object.assign(window.__bt, x), o);
+    const bget = () => b.evaluate(() => ({ calls: window.__bt.calls, connects: window.__bt.connects }));
+    const brun = async (ms) => { await b.clock.runFor(ms); await b.waitForTimeout(60); };
+    const sheetText = async () => (await b.locator('.sheet').textContent()).replace(/\s+/g, ' ');
+    const connectEnabled = () => b.locator('.sheet button[data-act="scaleConnect"]:not([disabled])').count();
+    await b.goto(BASE); await b.waitForSelector('.walk'); await act(b, 'walkDone');
+    await act(b, 'scale'); await brun(100);
+    ok(await b.locator('.btcheck').count() === 1 && /Bluetooth: on/.test(await b.locator('.btcheck').textContent()), 'Bluetooth check under the Connect button, radio reported on');
+    ok(/close the TIMEMORE app/i.test(await sheetText()), 'before connecting: close the TIMEMORE app, wake the scale');
+    // 1. the list never answers: the screen must still have buttons
+    await bset({ mode: 'hang' });
+    await act(b, 'scaleConnect');
+    ok(/Pick your scale in the list/.test(await sheetText()) && await connectEnabled() === 1 && await b.locator('.sheet [data-act="scaleCancel"]').count() === 1, 'a list that never answers leaves Try again and Cancel on screen');
+    ok(/Connecting…/.test(await b.locator('header').textContent()), 'header shows the scale is connecting');
+    await act(b, 'scaleCancel');
+    ok(await connectEnabled() === 1 && /Connect scale/.test(await sheetText()), 'Cancel brings back a working Connect button');
+    // 2. Try again after a stalled list connects
+    await act(b, 'scaleConnect');
+    await bset({ mode: 'ok' }); await act(b, 'scaleConnect'); await brun(500);
+    ok(/2340/.test(await b.locator('.scale-live').textContent()), 'Try again after a stalled list connects and reads the scale');
+    ok(/scale: picked "TIMEMORE Black Mirror 2"/.test(await b.locator('pre.btlog').textContent()) && /first weight reading \(raw 2340\)/.test(await b.locator('pre.btlog').textContent()), 'each step written to the Bluetooth log');
+    // 3. the scale drops: reconnect by itself
+    await b.evaluate(() => window.__bt.dev.drop()); await b.waitForTimeout(60);
+    ok(/Reconnecting/.test(await b.locator('header').textContent()) && /Reconnecting \(try 1 of 3\)/.test(await sheetText()), 'a dropped scale is retried at once');
+    await brun(1200);
+    ok(/2340/.test(await b.locator('.scale-live').textContent()) && /Scale reconnected/.test(await b.locator('body').textContent()), 'reconnected on its own, readings flowing again');
+    // 4. it keeps failing: give up after three tries, then Reconnect without the list
+    await bset({ failConnects: 3 });
+    const before = await bget();
+    await b.evaluate(() => window.__bt.dev.drop()); await brun(900); await brun(3100); await brun(8100);
+    ok(/Reconnect TIMEMORE Black Mirror 2/.test(await sheetText()) && /stopped answering/.test(await sheetText()), 'after three failed tries: Reconnect offered, with why');
+    await act(b, 'scaleReconnect'); await brun(400);
+    const after = await bget();
+    ok(/2340/.test(await b.locator('.scale-live').textContent()) && after.calls === before.calls, 'Reconnect works without opening the device list again');
+    await act(b, 'scaleDisconnect');
+    // 5. connecting hangs: a time limit, then a way out
+    await bset({ connectHang: true });
+    await act(b, 'scaleConnect'); await b.waitForTimeout(60);
+    ok(/Connecting to/.test(await sheetText()) && await b.locator('.sheet [data-act="scaleCancel"]').count() === 1, 'while connecting, Cancel is offered');
+    await brun(20500);
+    ok(/took longer than 20 s/.test(await sheetText()) && /close that app/.test(await sheetText()) && await connectEnabled() === 1, 'a hung connection times out with advice and a Connect button');
+    await bset({ connectHang: false });
+    // 6. closing the list is not an error; refusals and a broken list are explained
+    await bset({ mode: 'cancel' }); await act(b, 'scaleConnect');
+    ok(await b.locator('.sheet .bt-error').count() === 0 && await connectEnabled() === 1, 'closing the list just returns to Connect');
+    await bset({ mode: 'denied' }); await act(b, 'scaleConnect');
+    ok(/Settings › Bluefy › Bluetooth/.test(await b.locator('.sheet .bt-error').textContent()), 'Bluetooth not allowed: says where to switch it on');
+    await bset({ mode: 'throw' }); await act(b, 'scaleConnect');
+    ok(/Invalid Service name/.test(await b.locator('.sheet .bt-error').textContent()) && await connectEnabled() === 1, 'a list that fails to open is reported, the button stays');
+    // 7. a pick that arrives after Cancel is ignored
+    await bset({ mode: 'later' }); await act(b, 'scaleConnect'); await act(b, 'scaleCancel');
+    await b.evaluate(() => window.__bt.resolve()); await brun(300); await act(b, 'close'); await act(b, 'scale');
+    ok(await b.locator('.scale-live').count() === 0 && /picked after Cancel; ignored/.test(await b.locator('pre.btlog').textContent()), 'a device picked after Cancel is let go');
+    // 8. the wrong device, and a TIMEMORE that speaks another format
+    await bset({ mode: 'ok', pick: { name: 'R2', kind: 'r2' } }); await act(b, 'scaleConnect'); await brun(200);
+    ok(/is your DiFluid R2, not the scale/.test(await sheetText()), 'the R2 picked as a scale is recognised');
+    await bset({ pick: { name: 'TIMEMORE TES008', kind: 'other' } });
+    const c0 = (await bget()).calls;
+    await act(b, 'scaleConnect'); await brun(200);
+    ok(/a TIMEMORE scale, but it doesn't use the Bluetooth format TIMEMORE published/.test(await sheetText()) && /180a, ffe0/.test(await sheetText()), 'a TIMEMORE scale without the published format is named, with what it offers');
+    await act(b, 'scaleRecord'); await brun(1500);
+    ok(/packets recorded/.test(await sheetText()) && (await bget()).calls === c0 + 1, 'Record its data reuses the same scale: no second device list');
+    ok(/TIMEMORE TES008/.test(await sheetText()), 'trace names the scale');
+    await act(b, 'traceStop');
+    await b.screenshot({ path: path.join(SHOTS, '390-42-bluetooth-check.png'), fullPage: true });
+    const log = await b.locator('pre.btlog').textContent();
+    ok(/services 180a, ffe0: TIMEMORE scale/.test(log) && /no FFF1 weight channel/.test(log) && /reconnecting \(try 1 of 3\)/.test(log), 'the log tells the story: services found, what was missing, the reconnects');
+    // 9. Bluetooth off
+    await act(b, 'close'); await bset({ avail: false }); await brun(6000); await act(b, 'scale'); await brun(100);
+    ok(await b.locator('.btcheck[open]').count() === 1 && /off or not allowed/.test(await b.locator('.btcheck').textContent()), 'Bluetooth off: the check opens by itself and says so');
+    ok(p8.errors.length === 0, 'no console errors in the Bluetooth flows: ' + p8.errors.join(' | '));
+    await p8.ctx.close();
+
     // ------------------------------------------------ faults and updates
     const p7 = await newPage(browser, 390); const f = p7.page;
     await f.goto(BASE); await f.waitForSelector('.walk'); await act(f, 'walkDone');
