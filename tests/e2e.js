@@ -114,6 +114,7 @@ async function brewStage(page, grams, holdSec, label) {
       const whole = parseFloat(/Whole brew ([0-9.]+) %/.exec(await res.locator('.whole-line').textContent())[1]);
       ok(whole > cupEy && await res.locator('svg.resultchart .rc-whole circle').count() === 1, `both extractions named and drawn: cup ${cupEy} %, whole brew ${whole} %`);
       ok(/Expected taste reads the cup at this figure/.test(await res.locator('.whole-line').textContent()), 'the card says which extraction expected taste uses');
+      ok(/model, not measured/.test(await res.locator('.whole-line').textContent()) && await res.locator('svg.resultchart .rc-whole.model').count() === 1, 'whole brew labelled model, not measured, and drawn as a dashed ring (blueprint audit)');
     }
     ok(/Return the rest of E/.test(rt) && /Leave out the bypass water/.test(rt) && await res.locator('ul.levers li').count() >= 3, 'levers to move the cup listed');
     ok(await res.locator('svg.resultchart g.rc-lever').count() === await res.locator('ul.levers li').count(), 'every lever drawn on the chart');
@@ -122,6 +123,11 @@ async function brewStage(page, grams, holdSec, label) {
     ok(/expectation bias/.test(await expDetails.textContent()), 'reason for hiding is stated');
     ok(/compared with a classic 1\.25 % \/ 20 % drip cup/.test(await expDetails.textContent()), 'expected-taste headline built');
     ok(await expDetails.locator('ul.tendencies li').count() === 8, 'eight attribute tendencies listed');
+    {
+      const pills = await expDetails.locator('ul.tendencies .conf').allTextContents();
+      ok(pills.length === 8 && pills.every((t) => /^[0-9]+ of [0-9]+ agree$/.test(t.trim())) && !pills.some((t) => /likely|leaning|uncertain/.test(t)), `agreement shown as counts, not probability words (${pills[0]})`);
+      ok(/not a probability/.test(await expDetails.textContent()) && /drip-study hypothesis/.test(await expDetails.locator('summary').first().textContent()), 'expected taste labelled a drip-study hypothesis; agreement explained as not a probability');
+    }
     ok(/The model and expected taste/.test(summary), 'model details and expected taste follow the result');
     ok(/15\.0\s?g → 180\.0\s?g/.test(summary), 'cup-size line uses 15 g ÷ 180 g');
     const tdsTxt = (summary.match(/Cup strength \(TDS\)≈ ([0-9.]+) %/) || [])[1];
@@ -201,10 +207,24 @@ async function brewStage(page, grams, holdSec, label) {
     await page.screenshot({ path: path.join(SHOTS, '390-10-journal.png'), fullPage: true });
     ok(await page.locator('button.entry .tag.model').count() >= 1, 'journal rows show the model position');
     ok(await page.locator('button.entry').first().textContent().then((t) => /♥ 7/.test(t)), 'journal rows show liking');
+    {
+      // back from an entry returns to the same place in the list (blueprint: preserve scroll position)
+      const vp = page.viewportSize(); await page.setViewportSize({ width: vp.width, height: 360 }); await page.waitForTimeout(80);
+      const room = await page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight);
+      const y0 = Math.min(150, Math.max(0, Math.floor(room)));
+      await page.evaluate((y) => window.scrollTo(0, y), y0);
+      await page.evaluate(() => document.querySelector('button.entry').click()); await page.waitForTimeout(120);
+      const inEntry = await page.locator('main').textContent().then((t) => /Fractions \(g\)/.test(t));
+      await page.evaluate(() => document.querySelector('[data-act="back"]').click()); await page.waitForTimeout(120);
+      const y1 = await page.evaluate(() => window.scrollY);
+      ok(inEntry && y0 >= 40 && Math.abs(y1 - y0) <= 2, `back to the journal list keeps its scroll position (${y0} → ${y1} px)`);
+      await page.setViewportSize(vp); await page.waitForTimeout(80);
+    }
     await act(page, 'tab', '[data-v="brew"]');
     ok(await page.locator('.entry.lastbrew').textContent().then((t) => /Last brew/.test(t) && /model/i.test(t)), 'Brew home shows the last brew');
     await act(page, 'openEntry');
     ok(await page.locator('main').textContent().then((t) => /Fractions \(g\)/.test(t)), 'last-brew card opens the journal entry');
+    ok(/Water/.test(await page.locator('main').textContent()), 'journal entry lists the water');
     ok(await page.locator('nav.tabs button[aria-current="page"]').textContent().then((t) => /Journal/.test(t)), 'journal tab selected');
     ok(errors.length === 0, 'no console errors at 390 px: ' + errors.join(' | '));
     await ctx.close();
@@ -323,7 +343,7 @@ async function brewStage(page, grams, holdSec, label) {
     ok(/measured E/.test(await res3.locator('ul.levers').textContent()), 'returning E computed from the measured E');
     ok(await res3.locator('svg.bcc text.bcc-cell').count() === 9 && /IDEAL\s*OPTIMUM\s*BALANCE/.test(await res3.locator('svg.bcc text.bcc-cell.ideal').textContent()), 'classic chart: the nine printed cells');
     ok(await res3.locator('svg.bcc line.bcc-ratio').count() === 7 && (await res3.locator('svg.bcc text.bcc-ratio-l').allTextContents()).join(' ') === '40g 45g 50g 55g 60g 65g 70g', 'classic chart: 40–70 g/L ratio lines, labelled');
-    ok(/UNDER-\s*DEVELOPED/.test(await res3.locator('svg.bcc text.bcc-cell.here').textContent()) && /Classic chart: UNDER-DEVELOPED/.test(await res3.locator('.verdict').textContent()), 'the cell of the cup named on the chart and in words');
+    ok(/UNDER-\s*DEVELOPED/.test(await res3.locator('svg.bcc text.bcc-cell.here').textContent()) && /Classic chart cell: UNDER-DEVELOPED/.test(await res3.locator('.verdict').textContent()) && /not a verdict on taste/.test(await res3.locator('.verdict').textContent()), 'the cell of the cup named on the chart and in words');
     ok(/18%/.test(await res3.locator('svg.bcc').textContent()) && /26%/.test(await res3.locator('svg.bcc').textContent()) && /1\.60%/.test(await res3.locator('svg.bcc').textContent()), 'printed axes: to 26 % and up to 1.60 % (labels next to the cup give way to its tag)');
     ok(await q.evaluate(() => window.__aliquot.state.settings.refractometer && window.__aliquot.state.settings.refractometer.device === 'DiFluid R2 Extract'), 'the R2 is remembered after the first reading');
     await res3.screenshot({ path: path.join(SHOTS, '390-21-result-measured.png') });
@@ -333,6 +353,14 @@ async function brewStage(page, grams, holdSec, label) {
       const whole = parseFloat(/Whole brew ([0-9.]+) %/.exec(await res3.locator('.whole-line').textContent())[1]);
       const taste = /([0-9.]+) % extraction of the whole brew/.exec(mixed);
       ok(whole > cupEy && taste && Math.abs(parseFloat(taste[1]) - whole) < 0.05, `measured: whole brew ${whole} % above the cup's ${cupEy} %, and expected taste reads the same figure`);
+      ok(/from your fraction readings/.test(await res3.locator('.whole-line').textContent()) && await res3.locator('svg.resultchart .rc-whole.model').count() === 0, 'all fractions read: whole brew labelled from your fraction readings, solid ring');
+      // the Dec 5 case: only the cup read, held-back coffee not read -> the whole brew is model-scaled, and says so
+      const saved = await q.evaluate(() => { const s = window.__aliquot.state.sessions[0]; const keep = s.fractions.map((f) => f.concentration); s.fractions.forEach((f) => { f.concentration = { value: null, provenance: 'missing' }; }); window.__keepConc = keep; return keep.length; });
+      await act(q, 'tab', '[data-v="mix"]');
+      const wl = await q.locator('.card.result .whole-line').textContent();
+      ok(saved === 3 && /model-scaled, not measured/.test(wl) && /held-back coffee was not read/.test(wl) && await q.locator('.card.result svg.resultchart .rc-whole.model').count() === 1, 'cup read but held-back coffee not: whole brew labelled model-scaled, not measured');
+      await q.evaluate(() => { const s = window.__aliquot.state.sessions[0]; s.fractions.forEach((f, i) => { f.concentration = window.__keepConc[i]; }); });
+      await act(q, 'tab', '[data-v="mix"]');
       const px = await res3.evaluate((el) => { const svg = el.querySelector('svg.bcc'); const k = svg.getBoundingClientRect().width / 360; return Math.min(...[...svg.querySelectorAll('text')].map((t) => parseFloat(getComputedStyle(t).fontSize) * k)); });
       ok(px >= 9.9, `chart labels at least 10 px on a 390 px phone (${px.toFixed(1)} px)`);
       await act(q, 'chartOpen', '.chart-full');
@@ -382,8 +410,13 @@ async function brewStage(page, grams, holdSec, label) {
     for (const [id, g] of [['E', '49.6'], ['M', '79.3'], ['L', '49.1']]) { await h.fill(`#w-${id}`, g); await act(h, 'saveFraction', `[data-frac="${id}"]`); }
     ok(await h.locator('h1').first().textContent().then((t) => t === 'Mix'), 'HyTrac moves to Mix after weighing');
     let c4 = 0;
-    for (const x of [79.3, 49.1, 49.6 * 0.65, 15]) { c4 += x; await h.fill('#mix-reading', c4.toFixed(1)); await act(h, 'record'); }
+    for (const x of [79.3, 49.1, 49.6 * 0.65]) { c4 += x; await h.fill('#mix-reading', c4.toFixed(1)); await act(h, 'record'); }
+    await act(h, 'record');   // last pour: the suggested reading kept as shown, untouched
     const m4 = await h.locator('main').textContent();
+    {
+      const entries = await h.evaluate(() => window.__aliquot.state.sessions[0].cups[0].steps.map((x) => x.entry));
+      ok(entries.slice(0, 3).every((e) => e === 'typed') && entries[3] === 'suggested-value-kept' && /suggested value kept/.test(m4) && /One pour was recorded by keeping the suggested scale reading/.test(m4), `a reading kept from the suggestion is marked, typed ones are not (${entries.join(', ')})`);
+    }
     ok(/is mixed/.test(m4) && /Where your cup should land/.test(m4), 'HyTrac cup mixed and placed on the chart');
     ok(/percolation version of the same model/.test(await h.locator('.position').first().innerHTML()), 'chart explains the percolation model');
     const est4 = await h.evaluate(() => { const s = window.__aliquot.state.sessions[0]; const C = window.AliquotCore; const e = C.modelCupEstimate(s, C.cupInputFromSession(s, s.cups[0].id)); return { ok: e.ok, mode: e.mode, e: e.central.concentrations.E, m: e.central.concentrations.M }; });

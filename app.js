@@ -6,7 +6,7 @@
   'use strict';
   const C = window.AliquotCore;
   const PROV = C.PROV;
-  const APP_VERSION = '1.7.3';
+  const APP_VERSION = '1.7.4';
   const root = document.getElementById('app');
   const announcer = document.getElementById('announce');
 
@@ -345,7 +345,10 @@
         render(); return;
       }
       const c = scale.candidate;
-      await logMixStep(s, cup, st, i, reading, actual, c && c.target === 'mix-reading' && c.grams === reading && now() - c.at < 120000 ? { provenance: PROV.OBSERVED_BLE } : {});
+      const ble = c && c.target === 'mix-reading' && c.grams === reading && now() - c.at < 120000;
+      // A reading recorded without touching the pre-filled target is kept, but marked: it may be the target, not what the scale showed.
+      const kept = !ble && input && input.dataset.edited !== '1';
+      await logMixStep(s, cup, st, i, reading, actual, ble ? { provenance: PROV.OBSERVED_BLE } : kept ? { entry: 'suggested-value-kept' } : { entry: 'typed' });
     },
     async allOf(d) {
       const s = active() || byId(state.journalId); const cup = cupOf(s);
@@ -471,8 +474,8 @@
   }
   const stamp = () => new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
   const journalActions = {
-    async open(d) { state.tab = 'journal'; state.journalId = d.id; state.compare = false; render(); window.scrollTo(0, 0); },
-    async back() { state.journalId = null; state.compare = false; render(); },
+    async open(d) { if (!state.journalId) state.journalListY = window.scrollY; state.tab = 'journal'; state.journalId = d.id; state.compare = false; render(); window.scrollTo(0, 0); },
+    async back() { state.journalId = null; state.compare = false; render(); window.scrollTo(0, state.journalListY || 0); },
     async compare() { state.compare = !state.compare; state.journalId = null; render(); },
     async resume(d) { const s = byId(d.id); state.activeId = s.id; state.cupId = s.cups[0].id; state.tab = s.status === 'brewing' ? 'brew' : s.status === 'mixing' ? 'mix' : 'taste'; if (s.status === 'brewing') keepAwake(true); render(); },
     async star(d) { const s = byId(d.id); await mutate(s, () => { s.starred = !s.starred; }, { undoable: false }); },
@@ -1369,6 +1372,7 @@
         <dl class="kv"><dt>Cup mass from logged pours</dt><dd>${g1(m.modelMass)} g</dd>
         ${m.perFraction.filter((p) => p.selected > 0).map((p) => `<dt>${esc(p.id)} in cup</dt><dd>${g2(p.selected)} g</dd>`).join('')}
         <dt>Bypass water</dt><dd>${g1(m.bypassGrams)} g</dd></dl>
+        ${(() => { const k = cup.steps.filter((x) => x && x.entry === 'suggested-value-kept').length; return k ? `<p class="small kept-note"><span class="tag model">suggested value kept</span> ${k === 1 ? 'One pour was' : `${k} pours were`} recorded by keeping the suggested scale reading without changing it. If the scale showed something else, restart this cup's mix and type what it showed.</p>` : ''; })()}
         ${reserved.length ? `<p style="margin-top:10px">${reserved.map((p) => `<span class="reserve" style="--frac:${fracColor(s, p.id)}"><span class="sw" aria-hidden="true"></span>${esc(p.id)} reserved ${g2(p.reserved)} g</span>`).join(' ')}</p>` : ''}
         <label class="field"><span>Weighed the served cup separately? (optional)</span><input inputmode="decimal" data-field="finalMass" value="${cup.measuredFinalMass ? cup.measuredFinalMass.valueGrams : ''}" placeholder="grams"></label>
         ${m.finalMassStatus === 'discrepancy' || (m.finalMassStatus || '').startsWith('reconciled') ? reconcileBox(m, cup) : ''}
@@ -1537,7 +1541,7 @@
         <button class="btn small" data-act="open">Explore this brew</button><span class="grow"></span><button class="btn small ghost danger" data-act="del" data-id="${s.id}">Delete</button></div>
       <div class="card"><h3 style="margin-top:0">Setup</h3><dl class="kv"><dt>Dose</dt><dd>${g2(s.dose.valueGrams)} g ${provTag(s.dose.provenance)}</dd>
         <dt>Grinder</dt><dd>${esc(s.equipment.grinder.name)} ${esc(s.equipment.grinder.setting)}</dd><dt>Dripper / filter</dt><dd>${esc(s.equipment.dripper)} / ${esc(s.equipment.filter)}</dd>
-        <dt>Kettle</dt><dd>${isNum(s.equipment.kettleTempC.value) ? s.equipment.kettleTempC.value + ' °C' : '—'} ${provTag('nominal')}</dd><dt>Water</dt><dd>${esc(s.equipment.water || '—')}</dd></dl></div>
+        <dt>Kettle</dt><dd>${isNum(s.equipment.kettleTempC.value) ? s.equipment.kettleTempC.value + ' °C' : '—'} ${provTag('nominal')}</dd><dt>Water</dt><dd>${s.equipment.water ? esc(s.equipment.water) : '<span class="muted">not recorded</span>'}</dd></dl></div>
       <div class="card"><h3 style="margin-top:0">Stages</h3>${stageSummary(s)}<p class="small muted">* Recipe target; the actual water wasn't entered.</p></div>
       <div class="card"><h3 style="margin-top:0">Fractions (g)</h3><table class="cmp"><thead><tr><th></th><th>Collected</th><th>Taken out</th><th>In cups</th><th>Left</th></tr></thead><tbody>
         ${s.fractions.map((f) => { const v = inv[f.id]; return `<tr><td>${esc(f.id)}</td><td>${g1(v.collected)}</td><td>${g1(v.sampled + v.lost)}</td><td>${g1(v.allocated)}</td><td>${g1(v.remaining)}</td></tr>`; }).join('')}</tbody></table>
@@ -1824,7 +1828,8 @@
     let wholeMark = '';
     if (whole) {
       const [wx, wy] = pin(whole.ey, whole.tds); const out = !inside(whole.ey, whole.tds);
-      wholeMark = `<g class="rc-whole${out ? ' out' : ''}"><line class="rc-whole-l" x1="${f1(cx)}" y1="${f1(cy)}" x2="${f1(wx)}" y2="${f1(wy)}"/><circle cx="${f1(wx)}" cy="${f1(wy)}" r="6"/><title>Whole brew: ${whole.ey.toFixed(1)} % extracted, counting what you held back — expected taste reads the cup here${out ? ' (off the chart; pinned to its edge)' : ''}</title></g>`;
+      const wModel = whole.prov && whole.prov !== 'measured';
+      wholeMark = `<g class="rc-whole${out ? ' out' : ''}${wModel ? ' model' : ''}"><line class="rc-whole-l" x1="${f1(cx)}" y1="${f1(cy)}" x2="${f1(wx)}" y2="${f1(wy)}"/><circle cx="${f1(wx)}" cy="${f1(wy)}" r="6"/><title>Whole brew${wModel ? ' (model-based, not measured)' : ''}: ${whole.ey.toFixed(1)} % extracted, counting what you held back — expected taste reads the cup here${out ? ' (off the chart; pinned to its edge)' : ''}</title></g>`;
     }
     const err = meas && isNum(p.uTds) ? `<line class="rc-err" x1="${f1(X(p.ey - p.uEy))}" y1="${f1(Y(p.tds - p.uTds))}" x2="${f1(X(p.ey + p.uEy))}" y2="${f1(Y(p.tds + p.uTds))}"><title>±${p.uTds.toFixed(2)} % reading uncertainty — it moves the point along your line</title></line>` : '';
     const cross = `<line class="rc-cross" x1="${f1(cx)}" y1="${f1(cy)}" x2="${f1(cx)}" y2="${H - B}"/><line class="rc-cross" x1="${L}" y1="${f1(cy)}" x2="${f1(cx)}" y2="${f1(cy)}"/>
@@ -1851,13 +1856,28 @@
    */
   function wholeBrewOf(s, cup, r) {
     const ex = C.expectedTasteForSession(s, cup.id);
-    if (ex.ok && isNum(ex.pe) && isNum(ex.tds)) return Math.abs(ex.pe - r.point.ey) >= 0.3 ? { ey: ex.pe, tds: ex.tds, basis: 'taste' } : null;
-    if (r.grounds && Math.abs(r.grounds.percent - r.point.ey) >= 0.3) return { ey: r.grounds.percent, tds: r.point.tds, basis: r.grounds.basis };
+    // prov: 'measured' only when every held-back fraction was read; otherwise the held-back coffee's strength
+    // comes from the model ('model-scaled' when the model was scaled to a cup reading).
+    if (ex.ok && isNum(ex.pe) && isNum(ex.tds)) {
+      if (Math.abs(ex.pe - r.point.ey) < 0.3) return null;
+      return { ey: ex.pe, tds: ex.tds, basis: 'taste', prov: ex.source === 'measured' ? 'measured' : ex.source === 'measured-cup' ? 'model-scaled' : 'model' };
+    }
+    if (r.grounds && Math.abs(r.grounds.percent - r.point.ey) >= 0.3) {
+      const b = r.grounds.basis;
+      return { ey: r.grounds.percent, tds: r.point.tds, basis: b, prov: /scaled/.test(b) ? 'model-scaled' : /model/.test(b) ? 'model' : 'measured' };
+    }
     return null;
+  }
+  /** Provenance tag and one plain sentence for the whole-brew figure (blueprint audit, Dec 2026). */
+  function wholeProv(whole) {
+    if (!whole) return { tag: '', note: '' };
+    if (whole.prov === 'measured') return { tag: '<span class="tag measured">from your fraction readings</span>', note: '' };
+    if (whole.prov === 'model-scaled') return { tag: '<span class="tag model">model-scaled, not measured</span>', note: ' The held-back coffee was not read with the R2, so its strength comes from the model scaled to your cup reading. Read the held-back fraction to make this figure measured.' };
+    return { tag: '<span class="tag model">model, not measured</span>', note: '' };
   }
   function resultLegend(r, whole) {
     const meas = r.point.source !== 'model';
-    return `<p class="small legend rc-legend">${meas ? '<span><span class="key k-meas"></span>your cup</span>' : '<span><span class="key k-model"></span>model estimate</span>'}${whole ? '<span><span class="key k-whole"></span>whole brew (taste reads here)</span>' : ''}<span><span class="key k-line"></span>your cup's line (≈ ${r.line.classicGramsPerLiter.toFixed(0)} g/L)</span><span><span class="key k-bccratio"></span>brewing ratio, g/L</span>${meas && r.model ? '<span><span class="key k-model"></span>model</span>' : ''}${r.history.length ? '<span><span class="key k-hist"></span>earlier cups</span>' : ''}</p>`;
+    return `<p class="small legend rc-legend">${meas ? '<span><span class="key k-meas"></span>your cup</span>' : '<span><span class="key k-model"></span>model estimate</span>'}${whole ? `<span><span class="key k-whole${whole.prov !== 'measured' ? ' model' : ''}"></span>whole brew${whole.prov !== 'measured' ? ', model-based' : ''} (taste reads here)</span>` : ''}<span><span class="key k-line"></span>your cup's line (≈ ${r.line.classicGramsPerLiter.toFixed(0)} g/L)</span><span><span class="key k-bccratio"></span>brewing ratio, g/L</span>${meas && r.model ? '<span><span class="key k-model"></span>model</span>' : ''}${r.history.length ? '<span><span class="key k-hist"></span>earlier cups</span>' : ''}</p>`;
   }
   function resultCard(s, cup) {
     const r = C.brewResult(s, cup.id, { history: state.sessions });
@@ -1871,9 +1891,9 @@
     const held = r.held.filter((h) => h.share > 0.02);
     const whole = wholeBrewOf(s, cup, r);
     const cz = r.classicZone;
-    const facts = [`<b>Classic chart:</b> <span class="zone-name">${esc(cz.name)}</span>${z.tds.nearEdge || z.ey.nearEdge ? ' — within reading accuracy of the next cell' : ''}.`,
+    const facts = [`<b>Classic chart cell:</b> <span class="zone-name">${esc(cz.name)}</span>${z.tds.nearEdge || z.ey.nearEdge ? ' — within reading accuracy of the next cell' : ''}. <span class="muted">A reference region of the 1950s chart, not a verdict on taste: only your tasting can say that.</span>`,
       zoneLine('tds', z.tds, ' %', 2, 'Strength'), zoneLine('ey', z.ey, ' %', 1, 'Extraction')];
-    if (held.length) facts.push(`You held back ${held.map((h) => `${Math.round(100 * h.share)} % of ${esc(h.id)}`).join(' and ')}, so the extraction <b>in the cup</b> counts only what you serve.${whole ? ` Counting it, the <b>whole brew</b> extracted <b>${whole.ey.toFixed(1)} %</b>${r.grounds && /model/.test(r.grounds.basis) ? ` <span class="muted">(held-back strength: ${esc(r.grounds.basis)})</span>` : ''}. The classic region was drawn for whole brews.` : ''}`);
+    if (held.length) facts.push(`You held back ${held.map((h) => `${Math.round(100 * h.share)} % of ${esc(h.id)}`).join(' and ')}, so the extraction <b>in the cup</b> counts only what you serve.${whole ? ` Counting it, the <b>whole brew</b> extracted <b>${whole.ey.toFixed(1)} %</b> ${wholeProv(whole).tag}${r.grounds && /model/.test(r.grounds.basis) ? ` <span class="muted">(held-back strength: ${esc(r.grounds.basis)})</span>` : ''}. The classic region was drawn for whole brews.` : ''}`);
     facts.push(r.line.reachesClassicRegion
       ? `Your cup size (${g1(r.line.doseGrams)}&nbsp;g → ${g1(r.line.cupGrams)}&nbsp;g) crosses the classic region between ${r.line.classicExtractionOnLine[0].toFixed(1)} and ${r.line.classicExtractionOnLine[1].toFixed(1)} % extraction.`
       : `At this cup size (${g1(r.line.doseGrams)}&nbsp;g → ${g1(r.line.cupGrams)}&nbsp;g) the classic strengths come at ${r.line.eyForClassicStrength[0].toFixed(1)}–${r.line.eyForClassicStrength[1].toFixed(1)} % extraction, so grind and time alone can't put the cup in the classic region; the cup size has to change too.`);
@@ -1895,7 +1915,7 @@
         <div><span class="v">${p.tds.toFixed(2)}<small> %</small></span><span class="l">strength, TDS${meas && isNum(p.uTds) ? ` ± ${p.uTds.toFixed(2)}` : ''}</span></div>
         <div><span class="v">${p.ey.toFixed(1)}<small> %</small></span><span class="l">extraction in the cup${meas && isNum(p.uEy) ? ` ± ${p.uEy.toFixed(1)}` : ''}</span></div>
       </div>
-      ${whole ? `<p class="small whole-line"><span class="key k-whole" aria-hidden="true"></span><b>Whole brew ${whole.ey.toFixed(1)} %</b> — everything you collected, held-back coffee included.${whole.basis === 'taste' ? ' Expected taste reads the cup at this figure, as the published taste maps did.' : ''}</p>` : ''}
+      ${whole ? `<p class="small whole-line"><span class="key k-whole${whole.prov !== 'measured' ? ' model' : ''}" aria-hidden="true"></span><b>Whole brew ${whole.ey.toFixed(1)} %</b> ${wholeProv(whole).tag} — everything you collected, held-back coffee included.${wholeProv(whole).note}${whole.basis === 'taste' ? ' Expected taste reads the cup at this figure, as the published taste maps did.' : ''}</p>` : ''}
       <p class="small muted">${meas ? (p.source === 'cup' ? `R2 reading of the cup${p.readings > 1 ? `, mean of ${p.readings}` : ''}` : 'From your R2 readings of the fractions, blended by mass') : '<span class="tag model">model estimate, not measured</span>'} · ${g1(r.line.doseGrams)}&nbsp;g dose · ${g1(r.line.cupGrams)}&nbsp;g cup</p>
       ${measure}
       <p class="bcc-title">Classic Coffee Brewing Control Chart</p>
@@ -1989,14 +2009,15 @@
     const history = state.sessions.filter((x) => x.id !== s.id).flatMap((x) => x.tastings.filter((t) => t.cupId && !t.fractionId));
     const cmp = latest ? C.compareTasting(ex, latest, history) : [];
     const youWord = (d) => (d > 0 ? 'higher' : d < 0 ? 'lower' : 'middling');
-    return `<details class="sec"${latest ? ' open' : ''}><summary>Expected taste<span class="small muted hint">${latest ? '' : 'tap to reveal'}</span></summary><div class="body">
+    return `<details class="sec"${latest ? ' open' : ''}><summary>Expected taste <span class="tag model">drip-study hypothesis</span><span class="small muted hint">${latest ? '' : 'tap to reveal'}</span></summary><div class="body">
       ${latest ? '' : '<p class="small muted">Taste first, then reveal: knowing a prediction changes what you notice (expectation bias).</p>'}
       <p><b>${esc(ex.headline)}</b></p>
       <p class="small muted">Read at ${ex.tds.toFixed(2)} % strength and ${ex.pe.toFixed(1)} % extraction of the whole brew (everything collected ÷ dose), the measure the taste studies used.</p>
       ${ex.agreement ? `<p class="small muted">${esc(ex.agreement)}${ex.source === 'model' ? ' A refractometer reading would settle the strength and sharpen every line.' : ex.source === 'measured-cup' ? ' Reading the fractions too would pin down the extraction.' : ''}</p>` : ''}
       <ul class="tendencies">
-        ${ex.items.map((i) => `<li><span class="lbl">${esc(i.label)}</span><span class="tend"><span aria-hidden="true">${ARROW[i.dir]}</span> ${esc(i.word)}</span><span class="conf conf-${i.confidence}">${i.confidence}, ${i.agree} of ${i.total}</span></li>`).join('')}
+        ${ex.items.map((i) => `<li><span class="lbl">${esc(i.label)}</span><span class="tend"><span aria-hidden="true">${ARROW[i.dir]}</span> ${esc(i.word)}</span><span class="conf conf-${i.confidence}">${i.agree} of ${i.total} agree</span></li>`).join('')}
       </ul>
+      <p class="small muted">“N of M agree” counts how many ${ex.source === 'measured' ? 'corners of the reading accuracy' : 'model variants'} give the same direction. It is agreement inside the calculation, not a probability, and these are tendencies from drip-coffee studies, not a prediction of how your cup will taste.</p>
       ${ex.flags.map((f) => `<p class="small"><span class="tag warn">outside studied range</span> ${esc(f)}</p>`).join('')}
       ${ex.design ? `<p class="small"><b>Your blend design.</b> ${esc(ex.design)}</p>` : ''}
       ${vsPrev ? `<p class="small"><b>${esc(vsPrev.sentence)}</b> <span class="muted">${esc(vsPrev.note)}</span></p>` : ''}
@@ -2046,7 +2067,7 @@
         <div class="stat"><span class="lab">Cup strength (TDS)</span><span class="val">≈ ${r2(c.cupTdsPercent)} %</span><span class="rng">range ${r2(rg.cupTdsPercent[0])}–${r2(rg.cupTdsPercent[1])}</span></div>
         <div class="stat"><span class="lab">Extraction (served cup)</span><span class="val">≈ ${r1(c.servedYieldPercent)} %</span><span class="rng">range ${r1(rg.servedYieldPercent[0])}–${r1(rg.servedYieldPercent[1])}</span></div>
         <div class="stat"><span class="lab">Whole brew, all of E/M/L</span><span class="val">≈ ${r2(c.wholeBrewTdsPercent)} %</span><span class="rng">TDS at ${r1(c.recoveredYieldPercent)} % extraction</span></div>
-        <div class="stat"><span class="lab">From grounds incl. bed liquid</span><span class="val">≈ ${r1(c.groundsExtractionPercent)} %</span><span class="rng">range ${r1(rg.groundsExtractionPercent[0])}–${r1(rg.groundsExtractionPercent[1])}</span></div>
+        <div class="stat"><span class="lab">From the grounds, modelled (incl. liquid left in the bed)</span><span class="val">≈ ${r1(c.groundsExtractionPercent)} %</span><span class="rng">range ${r1(rg.groundsExtractionPercent[0])}–${r1(rg.groundsExtractionPercent[1])}</span></div>
       </div>` : `<p class="small">Theoretical position unavailable: ${esc((est.reasons || []).join('; ') || 'not enough logged data')}.</p>`}
       ${slope && !extras.compact ? `<p class="small">Exact from your scale: this cup lies on the line <b>TDS = extraction × ${slope.toFixed(4)}</b> (${r1(D)} g dose ÷ ${r1(M)} g cup). Only the position along it is estimated.</p>` : ''}
       ${extras.compact ? '' : check}
@@ -2626,6 +2647,7 @@
       if (lab) lab.textContent = `${el.value} %`;
     }
     if (el.dataset.field === 'taste') tasteActions.field({ ...el.dataset }, el);
+    if (el.id === 'mix-reading') el.dataset.edited = '1';
   });
   root.addEventListener('keydown', (e) => {
     if (e.key !== 'Enter') return;
