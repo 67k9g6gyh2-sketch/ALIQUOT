@@ -104,6 +104,12 @@ final class GoldenFixtureTests: XCTestCase {
         input.measuredFinalMass = 175
         XCTAssertNil(evaluateCup(input).strength)
         XCTAssertEqual(evaluateCup(input).masses.finalMassStatus, "discrepancy")
+        // within tolerance the weighed cup is kept (core 1.7.0)
+        input.measuredFinalMass = 180.1
+        let ok = evaluateCup(input)
+        XCTAssertEqual(ok.masses.finalMassStatus, "consistent")
+        near(ok.masses.finalMass, 180.1, 1e-12)
+        near(ok.strength?.cupTdsPercent, 100 * 1.819 / 180.1, 1e-9)
         input.measuredFinalMass = 170; input.reconciliation = "cup-loss"
         let spill = evaluateCup(input)
         near(spill.strength?.cupTdsPercent, tds)

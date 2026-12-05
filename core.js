@@ -19,7 +19,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const CORE_VERSION = '1.6.2';
+  const CORE_VERSION = '1.7.0';
   const SCHEMA_VERSION = 1;
   const EPS = 1e-9;
 
@@ -270,7 +270,9 @@
       discrepancyGrams = measured - modelMass;
       const tol = Math.max(DEFAULTS.finalMassToleranceGrams, modelMass * DEFAULTS.finalMassTolerancePercent / 100);
       if (Math.abs(discrepancyGrams) <= tol) {
-        finalMassStatus = 'consistent';
+        // Within scale tolerance: keep the weighed cup. It is one direct measurement of the liquid the
+        // refractometer sampled, where the logged parts add up several weighings; the gap stays visible.
+        finalMass = measured; finalMassStatus = 'consistent';
       } else {
         const rec = input.reconciliation && input.reconciliation.type;
         if (!rec) {
@@ -1454,7 +1456,7 @@
    *    the held-back fraction, which is measured, or the model's scaled to the cup reading, or the model's.
    *  - history: earlier measured cups of the same recipe.
    */
-  function brewResult(session, cupId, { history = [] } = {}) {
+  function brewResult(session, cupId, { history = [], targetTds = 1.25 } = {}) {
     const out = { ok: false, reason: null, point: null, model: null, zones: null, classicZone: null, line: null, levers: [], held: [], grounds: null, history: [], historySummary: null };
     const cup = (session.cups || []).find((c) => c.id === cupId);
     if (!cup) { out.reason = 'No such cup'; return out; }
@@ -1507,7 +1509,8 @@
     const bypass = ev.masses.bypassGrams || 0;
     if (bypass > 0.5) at('no-bypass', 'Leave out the bypass water', -bypass, 0, 'mass balance');
     at('more-bypass', 'Add 15 g more water', 15, 0, 'mass balance');
-    const target = 1.25, need = 100 * solids / target - M;
+    // dilution only: the water that would bring these solids to your target strength (default 1.25 %)
+    const target = isNum(targetTds) && targetTds > 0 ? targetTds : 1.25, need = 100 * solids / target - M;
     if (Math.abs(p.tds - target) >= R2.accuracyPercent && Math.abs(need) >= 2 && need >= -bypass - 1e-9) at('to-classic-strength', need >= 0 ? `Add ${Math.round(need)} g water` : `Use ${Math.round(-need)} g less bypass`, need, 0, 'mass balance', { targetTds: target });
     // what the brew yielded: the cup plus what was held back (samples and spills aside)
     const heldKnown = out.held.filter((h) => isNum(h.concentration));

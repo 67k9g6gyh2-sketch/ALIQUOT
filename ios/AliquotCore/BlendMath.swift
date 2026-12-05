@@ -332,7 +332,8 @@ public func evaluateCup(_ input: CupInput) -> CupEvaluation {
         discrepancy = diff
         let tol = max(Defaults.finalMassToleranceGrams, modelMass * Defaults.finalMassTolerancePercent / 100)
         if abs(diff) <= tol {
-            status = "consistent"
+            // Within scale tolerance: keep the weighed cup (one direct measurement); the gap stays visible.
+            finalMass = m; status = "consistent"
         } else if let rec = input.reconciliation {
             if rec == "unlogged-water" && diff > 0 { finalMass = m; status = "reconciled:unlogged-water" }
             else if rec == "cup-loss" && diff < 0 { finalMass = m; solidsFactor = modelMass > 0 ? m / modelMass : 0; status = "reconciled:cup-loss" }

@@ -30,7 +30,7 @@ struct ImportPreview {
 
 @MainActor
 final class AppModel: ObservableObject {
-    static let appVersion = "1.7.2"
+    static let appVersion = "1.8.0"
     enum Tab: Hashable { case brew, mix, taste, journal }
 
     @Published var sessions: [Session] = []

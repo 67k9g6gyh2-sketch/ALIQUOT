@@ -108,21 +108,29 @@ async function brewStage(page, grams, holdSec, label) {
     ok(await res.locator('[data-act="r2Open"][data-kind="cup"]').count() === 1, 'reading the cup with the R2 offered without any setting');
     const rt = (await res.textContent()).replace(/\s+/g, ' ');
     ok(/Strength .*classic 1\.15–1\.35 %/.test(rt) && /Extraction .*classic 18–22 %/.test(rt), 'verdict against the classic region');
-    ok(/held back [0-9]+ % of E/.test(rt) && /whole brew extracted [0-9.]+ %/.test(rt), 'held-back E explained with what the whole brew extracted');
+    ok(/held back [0-9]+ % of E/.test(rt) && /whole brew extracted about [0-9.]+ % \(model estimate\)/.test(rt), 'held-back E explained; the whole brew marked as a model estimate');
     {
       const cupEy = parseFloat((await res.locator('.result-nums > div').nth(1).textContent()).replace(/[^0-9.]/g, ''));
-      const whole = parseFloat(/Whole brew ([0-9.]+) %/.exec(await res.locator('.whole-line').textContent())[1]);
-      ok(whole > cupEy && await res.locator('svg.resultchart .rc-whole circle').count() === 1, `both extractions named and drawn: cup ${cupEy} %, whole brew ${whole} %`);
-      ok(/Expected taste reads the cup at this figure/.test(await res.locator('.whole-line').textContent()), 'the card says which extraction expected taste uses');
+      const wl = await res.locator('.whole-line').textContent();
+      const whole = parseFloat(/Whole brew ≈ ([0-9.]+) %/.exec(wl)[1]);
+      ok(whole > cupEy && await res.locator('svg.resultchart .rc-whole.model circle').count() === 1, `both extractions named and drawn: cup ${cupEy} %, whole brew ≈ ${whole} % as a dashed (model) ring`);
+      ok(/model/.test(wl) && /Read E with the R2 to measure it/.test(wl) && !/measured/.test(wl), 'unmeasured held-back strength: whole brew labelled model, with how to measure it (blueprint: never shown as measured)');
     }
     ok(/Return the rest of E/.test(rt) && /Leave out the bypass water/.test(rt) && await res.locator('ul.levers li').count() >= 3, 'levers to move the cup listed');
     ok(await res.locator('svg.resultchart g.rc-lever').count() === await res.locator('ul.levers li').count(), 'every lever drawn on the chart');
-    const expDetails = page.locator('details.sec', { has: page.locator('summary', { hasText: 'Expected taste' }) }).first();
+    const expDetails = page.locator('details.sec', { has: page.locator('summary', { hasText: 'Drip-study hypothesis' }) }).first();
     ok(await expDetails.count() === 1 && !(await expDetails.evaluate((d) => d.open)), 'expected taste present but hidden before tasting (expectation bias)');
     ok(/expectation bias/.test(await expDetails.textContent()), 'reason for hiding is stated');
     ok(/compared with a classic 1\.25 % \/ 20 % drip cup/.test(await expDetails.textContent()), 'expected-taste headline built');
     ok(await expDetails.locator('ul.tendencies li').count() === 8, 'eight attribute tendencies listed');
-    ok(/The model and expected taste/.test(summary), 'model details and expected taste follow the result');
+    {
+      const et = await expDetails.textContent();
+      ok(/hypothesis/.test(et) && /not a forecast/.test(et) && /drip/.test(et), 'taste maps presented as a drip-study hypothesis to test, not a forecast');
+      ok(/not a probability/.test(et) && /of 27 variants/.test(et) && !/likely, /.test(et), 'model agreement counted as variants, never as "likely"');
+      ok(/about [0-9.]+ % extraction of the whole brew/.test(et) && /model, since not every fraction was read/.test(et), 'hypothesis says its whole-brew extraction is a model figure');
+    }
+    ok(/The model and the drip-study hypothesis/.test(summary), 'model details and the hypothesis follow the result');
+    ok(/Model: total from the grounds/.test(summary) && /Model: whole brew/.test(summary), 'model-only figures say so in their labels');
     ok(/15\.0\s?g → 180\.0\s?g/.test(summary), 'cup-size line uses 15 g ÷ 180 g');
     const tdsTxt = (summary.match(/Cup strength \(TDS\)≈ ([0-9.]+) %/) || [])[1];
     ok(tdsTxt && +tdsTxt > 0.5 && +tdsTxt < 2.5, `model cup TDS plausible (${tdsTxt})`);
@@ -145,9 +153,9 @@ async function brewStage(page, grams, holdSec, label) {
     await page.screenshot({ path: path.join(SHOTS, '390-08-taste.png'), fullPage: true });
     await act(page, 'saveTaste');
     ok(await page.locator('main').textContent().then((t) => /liking 7/.test(t)), 'tasting saved');
-    ok(await page.locator('main').textContent().then((t) => /chart prediction/.test(t)), 'tasted-vs-expected line after saving');
+    ok(await page.locator('main').textContent().then((t) => /drip-study hypothesis/.test(t)), 'tasted-vs-hypothesis line after saving');
     await act(page, 'tab', '[data-v="mix"]');
-    const expOpen = page.locator('details.sec', { has: page.locator('summary', { hasText: 'Expected taste' }) }).first();
+    const expOpen = page.locator('details.sec', { has: page.locator('summary', { hasText: 'Drip-study hypothesis' }) }).first();
     ok(await expOpen.evaluate((d) => d.open), 'expected taste opens by default once tasted');
     ok(/You tasted vs expected/.test(await expOpen.textContent()), 'tasted-vs-expected table shown');
     await act(page, 'tab', '[data-v="taste"]');
@@ -323,18 +331,23 @@ async function brewStage(page, grams, holdSec, label) {
     ok(/measured E/.test(await res3.locator('ul.levers').textContent()), 'returning E computed from the measured E');
     ok(await res3.locator('svg.bcc text.bcc-cell').count() === 9 && /IDEAL\s*OPTIMUM\s*BALANCE/.test(await res3.locator('svg.bcc text.bcc-cell.ideal').textContent()), 'classic chart: the nine printed cells');
     ok(await res3.locator('svg.bcc line.bcc-ratio').count() === 7 && (await res3.locator('svg.bcc text.bcc-ratio-l').allTextContents()).join(' ') === '40g 45g 50g 55g 60g 65g 70g', 'classic chart: 40–70 g/L ratio lines, labelled');
-    ok(/UNDER-\s*DEVELOPED/.test(await res3.locator('svg.bcc text.bcc-cell.here').textContent()) && /Classic chart: UNDER-DEVELOPED/.test(await res3.locator('.verdict').textContent()), 'the cell of the cup named on the chart and in words');
+    ok(/UNDER-\s*DEVELOPED/.test(await res3.locator('svg.bcc text.bcc-cell.here').textContent()) && /Classic chart cell: UNDER-DEVELOPED/.test(await res3.locator('.verdict').textContent()) && /not a verdict on how your cup tastes/.test(await res3.locator('.verdict').textContent()), 'the cell named on the chart and in words, as a drip reference, not a verdict');
     ok(/18%/.test(await res3.locator('svg.bcc').textContent()) && /26%/.test(await res3.locator('svg.bcc').textContent()) && /1\.60%/.test(await res3.locator('svg.bcc').textContent()), 'printed axes: to 26 % and up to 1.60 % (labels next to the cup give way to its tag)');
     ok(await q.evaluate(() => window.__aliquot.state.settings.refractometer && window.__aliquot.state.settings.refractometer.device === 'DiFluid R2 Extract'), 'the R2 is remembered after the first reading');
     await res3.screenshot({ path: path.join(SHOTS, '390-21-result-measured.png') });
     ok(/From your refractometer readings/.test(mixed), 'expected taste switches to the readings');
     {
       const cupEy = parseFloat((await res3.locator('.result-nums > div').nth(1).textContent()).replace(/[^0-9.]/g, ''));
-      const whole = parseFloat(/Whole brew ([0-9.]+) %/.exec(await res3.locator('.whole-line').textContent())[1]);
+      const wl3 = await res3.locator('.whole-line').textContent();
+      const whole = parseFloat(/Whole brew ([0-9.]+) %/.exec(wl3)[1]);
+      ok(/measured/.test(wl3) && await res3.locator('svg.resultchart .rc-whole circle').count() === 1 && await res3.locator('svg.resultchart .rc-whole.model').count() === 0, 'E read with the R2: whole brew labelled measured, solid ring');
       const taste = /([0-9.]+) % extraction of the whole brew/.exec(mixed);
       ok(whole > cupEy && taste && Math.abs(parseFloat(taste[1]) - whole) < 0.05, `measured: whole brew ${whole} % above the cup's ${cupEy} %, and expected taste reads the same figure`);
       const px = await res3.evaluate((el) => { const svg = el.querySelector('svg.bcc'); const k = svg.getBoundingClientRect().width / 360; return Math.min(...[...svg.querySelectorAll('text')].map((t) => parseFloat(getComputedStyle(t).fontSize) * k)); });
       ok(px >= 9.9, `chart labels at least 10 px on a 390 px phone (${px.toFixed(1)} px)`);
+      await q.fill('input[data-field="targetTds"]', '1.30'); await q.locator('input[data-field="targetTds"]').blur(); await q.waitForTimeout(150);
+      const lv = (await res3.locator('ul.levers').textContent()).replace(/\s+/g, ' ');
+      ok(/To reach your 1\.30 %/.test(lv) && /dilution only: same coffee, same extraction/.test(lv) && await q.evaluate(() => window.__aliquot.state.settings.targetTds === 1.3), 'your own target strength: the bypass for it, as dilution only');
       await act(q, 'chartOpen', '.chart-full');
       ok(await q.locator('.sheet.chart-sheet svg.bcc').count() === 1 && await q.locator('.sheet .rc-whole').count() === 1, 'chart opens full screen with both points');
       const w1 = await q.locator('.chart-zoom svg').evaluate((e) => e.getBoundingClientRect().width);

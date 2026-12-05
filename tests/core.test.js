@@ -365,6 +365,14 @@ test('final-mass discrepancy blocks strength until reconciled', () => {
   const ok = C.evaluateCup({ ...base, measuredFinalMass: 180.1 });
   assert.equal(ok.masses.finalMassStatus, 'consistent');
   assert.ok(ok.strength);
+  // within tolerance the weighed cup is kept, never replaced by the sum of logged parts; the gap stays visible
+  near(ok.masses.finalMass, 180.1, 1e-12);
+  near(ok.masses.modelMass, 179.95);
+  near(ok.masses.discrepancyGrams, 0.15, 1e-9);
+  near(ok.solids.solidsDelivered, 1.819);                                   // solids come from the fractions, not the scale
+  near(ok.strength.cupTdsPercent, 100 * 1.819 / 180.1, 1e-9);
+  const read = C.evaluateCup({ ...base, measuredFinalMass: 180.1, measuredCupTds: 0.0111 });
+  near(read.measuredCup.solidsGrams, 180.1 * 0.0111, 1e-9);                   // the cup's solids from the weighed mass
   const spill = C.evaluateCup({ ...base, measuredFinalMass: 170, reconciliation: { type: 'cup-loss' } });
   near(spill.masses.finalMass, 170);
   near(spill.strength.cupTdsPercent, golden.expected.cupTdsPercent, 1e-9); // spilling mixed coffee keeps strength
