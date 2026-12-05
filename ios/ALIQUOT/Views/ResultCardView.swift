@@ -18,7 +18,7 @@ struct ResultCardView: View {
                 Text(measured ? "Your cup on the brewing chart" : "Where your cup should land").font(.system(.title2, design: .serif).weight(.semibold))
                 HStack(alignment: .top) {
                     number(String(format: "%.2f", p.tds), "strength, TDS" + (p.uTds.map { String(format: " ± %.2f", $0) } ?? ""))
-                    number(String(format: "%.1f", p.ey), "extraction in the cup" + (p.uEy.map { String(format: " ± %.1f", $0) } ?? ""))
+                    number(String(format: "%.1f", p.ey), "delivered yield" + (p.uEy.map { String(format: " ± %.1f", $0) } ?? ""))
                 }
                 Text(sourceText(p) + " · \(fmt1(line.doseGrams)) g dose · \(fmt1(line.cupGrams)) g cup").font(.footnote).foregroundStyle(Theme.muted)
                 if !measured {
@@ -104,13 +104,16 @@ struct ResultCardView: View {
     private func verdict(_ r: BrewResult.Result) -> [String] {
         guard let p = r.point, let tz = r.tdsZone, let ez = r.eyZone, let line = r.line else { return [] }
         var out: [String] = []
-        if let cz = r.classicZone { out.append("Classic chart: " + cz.name + ".") }
-        out.append(zoneText(tz, "Strength", 2)); out.append(zoneText(ez, "Extraction", 1))
+        if let cz = r.classicZone { out.append("Classic chart cell: " + cz.name + ". A reference drawn for drip brews, not a verdict on how your cup tastes: your blind scores are.") }
+        out.append(zoneText(tz, "Strength", 2)); out.append(zoneText(ez, "Delivered yield", 1))
         let held: [BrewResult.Held] = r.held.filter { ($0.share ?? 0) > 0.02 }
         if !held.isEmpty, let g = r.grounds {
             let parts: [String] = held.map { h in String(Int(((h.share ?? 0) * 100).rounded())) + " % of " + h.id }
             var t: String = "You held back " + parts.joined(separator: " and ")
-            t += ", so this counts only what is in the cup. With it, the brew yielded " + String(format: "%.1f %%", g.percent) + "."
+            // delivered = your cup; recovered = every fraction collected. Measured only when every held-back fraction was read.
+            let measured: Bool = held.allSatisfy { $0.basis == "measured" }
+            t += ", so delivered yield counts only what you serve. Recovered yield, adding it back: " + (measured ? "" : "about ") + String(format: "%.1f %%", g.percent)
+            t += measured ? " (measured)." : " (model: the held-back strength wasn't read)."
             out.append(t)
         }
         if line.reachesClassicRegion, let on = line.classicExtractionOnLine {

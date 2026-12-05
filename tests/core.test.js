@@ -1004,3 +1004,132 @@ test('Bluetooth: devices recognised by name first, services second', () => {
   assert.equal(k('R2-D2 speaker', []).kind, 'r2');                                                 // names can mislead: services confirm later
   assert.equal(k(undefined, undefined).kind, 'unknown');
 });
+
+// ------------------------------------------------------------ the three yields
+test('three yields: delivered, recovered and total extraction are never the same thing', () => {
+  const fx = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'fixtures', 'result.json'), 'utf8'));
+  const cupOnly = fx.sessions.cupOnly, fractions = fx.sessions.fractionsOnly, model = fx.sessions.modelOnly;
+  // cup read, E held back and unread: delivered measured; recovered and total from the model, with a range around them
+  const a = C.yieldLadder(cupOnly, cupOnly.cups[0].id);
+  assert.ok(a.ok);
+  assert.equal(a.delivered.basis, 'measured');
+  assert.ok(a.delivered.uncertainty > 0);
+  assert.equal(a.recovered.basis, 'model');
+  assert.ok(a.recovered.range[0] <= a.recovered.percent + 1e-9 && a.recovered.percent <= a.recovered.range[1] + 1e-9);
+  assert.ok(a.recovered.percent > a.delivered.percent, 'recovered adds what was held back');
+  assert.ok(a.total.percent > a.recovered.percent, 'total adds the liquid left in the wet bed');
+  assert.ok(a.total.range[0] <= a.total.percent + 1e-9 && a.total.percent <= a.total.range[1] + 1e-9);
+  assert.deepEqual(a.unreadHeld, ['E']);
+  // every fraction read: recovered is measured, with the reading accuracy as its uncertainty; total stays a model
+  const b = C.yieldLadder(fractions, fractions.cups[0].id);
+  assert.equal(b.recovered.basis, 'measured');
+  assert.equal(b.recovered.range, null);
+  assert.ok(b.recovered.uncertainty > 0 && b.recovered.uncertainty < 0.5);
+  assert.equal(b.total.basis, 'model');
+  assert.deepEqual(b.unreadHeld, []);
+  // the order delivered ≤ recovered ≤ total always holds: what was recovered came out of the grounds
+  for (const [name, x] of Object.entries(fx.sessions)) {
+    const y = C.yieldLadder(x, x.cups[0].id);
+    if (!y.ok || !y.recovered || !y.total) continue;
+    assert.ok(y.delivered.percent <= y.recovered.percent + 1e-9, `${name}: delivered ≤ recovered`);
+    assert.ok(y.recovered.percent <= y.total.percent + 1e-9, `${name}: recovered ≤ total (${y.recovered.percent} vs ${y.total.percent})`);
+  }
+  // nothing read: all three are the model's, each with its own range
+  const c = C.yieldLadder(model, model.cups[0].id);
+  for (const k of ['delivered', 'recovered', 'total']) assert.equal(c[k].basis, 'model', k);
+  assert.ok(c.delivered.range && c.recovered.range && c.total.range);
+  assert.ok(c.delivered.percent < c.recovered.percent && c.recovered.percent < c.total.percent);
+});
+
+// ------------------------------------------------------------ Blend Designer
+test('Blend Designer: equal mass, equal measured strength, water per cup — mass conserved, nothing used twice', () => {
+  const available = { E: 33, M: 69.9, L: 40 };              // the 5 December Mt. Apo fractions, nothing allocated yet
+  const conc = { E: 0.0285, M: 0.0124, L: 0.0063 };
+  const cups = [{ label: 'A', percent: { E: 100, M: 100, L: 100 } }, { label: 'B', percent: { E: 70, M: 100, L: 100 } }];
+  // equal mass: B's withheld E becomes water
+  const em = C.planBlends({ available, concentrations: conc, cups, mode: 'equal-mass', baseWater: 22.5, doseGrams: 15 });
+  assert.ok(em.ok, JSON.stringify(em.issues));
+  near(em.plan[0].finalMass, em.plan[1].finalMass, 1e-9);
+  near(em.plan[0].grams.E, 16.5, 1e-9); near(em.plan[1].grams.E, 11.55, 1e-9);
+  near(em.plan[1].water - em.plan[0].water, 16.5 - 11.55, 1e-9);
+  for (const id of Object.keys(available)) assert.ok(em.plan[0].grams[id] + em.plan[1].grams[id] <= available[id] + 1e-9, `${id} never over-allocated`);
+  assert.ok(em.plan[0].tdsPercent > em.plan[1].tdsPercent, 'less E at equal mass is weaker');
+  near(em.plan[0].solids, 16.5 * 0.0285 + 34.95 * 0.0124 + 20 * 0.0063, 1e-12);
+  // equal measured strength: water brings both to the same TDS; the target can't pass the weakest undiluted cup
+  const et = C.planBlends({ available, concentrations: conc, cups, mode: 'equal-tds', targetTds: 1.2, doseGrams: 15 });
+  assert.ok(et.ok, JSON.stringify(et.issues));
+  near(et.plan[0].tdsPercent, 1.2, 1e-9); near(et.plan[1].tdsPercent, 1.2, 1e-9);
+  assert.ok(et.plan[0].finalMass > et.plan[1].finalMass, 'the stronger blend takes more water');
+  const tooStrong = C.planBlends({ available, concentrations: conc, cups, mode: 'equal-tds', targetTds: 2.0 });
+  assert.equal(tooStrong.ok, false);
+  assert.ok(tooStrong.issues.some((i) => i.code === 'tds-unreachable' && /never concentrate/.test(i.message)));
+  const unread = C.planBlends({ available, concentrations: { E: 0.0285 }, cups, mode: 'equal-tds', targetTds: 1.2 });
+  assert.ok(unread.issues.some((i) => i.code === 'tds-needs-readings'), 'no equal strength without a reading of every fraction');
+  // water per cup: the bypass study — same coffee, different water; solids identical, strength differs
+  const w = C.planBlends({ available, concentrations: conc, cups: [{ label: '45 g', percent: { E: 70 } }, { label: '20 g', percent: { E: 70 } }], mode: 'water', waterGrams: [22.5, 10], doseGrams: 15 });
+  assert.ok(w.ok);
+  near(w.plan[0].solids, w.plan[1].solids, 1e-12);
+  near(w.plan[0].deliveredYieldPercent, w.plan[1].deliveredYieldPercent, 1e-12);
+  assert.ok(w.plan[1].tdsPercent > w.plan[0].tdsPercent);
+  near(w.plan[0].finalMass - w.plan[1].finalMass, 12.5, 1e-9);
+  // without readings: strength stays unknown, never guessed
+  const none = C.planBlends({ available, cups, mode: 'equal-mass' });
+  assert.ok(none.ok && none.plan.every((p) => p.tdsPercent === null && p.solids === null));
+  // a remainder already allocated elsewhere is not available again
+  const tight = C.planBlends({ available: { E: 10, M: 0, L: 0 }, cups: [{ label: 'A', percent: { E: 100 } }], mode: 'water' });
+  assert.ok(tight.ok); near(tight.plan[0].grams.E, 10);
+  assert.equal(C.planBlends({ available, cups: [{ label: 'A', percent: { E: 120 } }] }).ok, false, '120 % is refused');
+});
+
+// ------------------------------------------------------------ learning from your own brews
+test('Learning: comparable brews, what changed, single vs repeated, blind pairs, one next experiment', () => {
+  const fx = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'fixtures', 'result.json'), 'utf8'));
+  const base = fx.sessions.cupRead;
+  let t0 = Date.UTC(2026, 11, 1);
+  const brew = ({ grind = '4.2', liking = [6, 6], read = true, bean = 'Mt. Apo Adoin Espinosa' } = {}) => {
+    const s = JSON.parse(JSON.stringify(base));
+    s.id = `s${t0}`; s.createdAt = t0; s.cups[0].blendedAt = t0 + 60e3; t0 += 864e5;
+    s.bean = { name: bean }; s.equipment.grinder.setting = grind;
+    if (!read) { s.cups[0].measuredCupTds = null; s.fractions.forEach((f) => { f.concentration = { value: null, provenance: C.PROV.MISSING }; }); }
+    s.tastings = [60, 45].map((r, i) => ({ id: `${s.id}-${r}`, cupId: 'cup1', fractionId: null, at: t0, round: r, liking: liking[i], intensity: { sweetness: liking[i] - 3 }, descriptors: [] }));
+    return s;
+  };
+  const other = brew({ bean: 'Kenya', liking: [9, 9] });
+  const s1 = brew({ liking: [6, 6] }), s2 = brew({ grind: '4.0', liking: [8, 8] });
+  let L = C.learningSummary([other, s1, s2]);
+  assert.equal(L.bean, 'Mt. Apo Adoin Espinosa', 'defaults to the most recent coffee');
+  assert.equal(L.counts.brews, 2, 'only the same coffee is compared');
+  assert.deepEqual(L.changes.keys.map((k) => [k.key, k.from, k.to]), [['grind', '1Zpresso ZP6 Special 4.2', '1Zpresso ZP6 Special 4.0']], 'what changed: one setting');
+  assert.equal(L.findings.length, 1);
+  assert.equal(L.findings[0].level, 'single observation');
+  near(L.findings[0].dLiking, 2, 1e-12);
+  assert.equal(L.next.kind, 'repeat', 'best brew seen once: repeat it before trusting it');
+  assert.equal(L.next.sessionId, s2.id);
+  assert.ok(L.points.length === 4 && L.points.every((p) => Number.isFinite(p.tds)), 'chart points are measured cups only');
+  // repeated: both settings brewed twice, the difference larger than the spread
+  const s3 = brew({ liking: [6, 7] }), s4 = brew({ grind: '4.0', liking: [8, 9] });
+  L = C.learningSummary([other, s1, s2, s3, s4]);
+  assert.equal(L.findings[0].level, 'repeated');
+  assert.equal(L.groups.find((g) => g.settings.grind.endsWith('4.0')).brews, 2);
+  assert.ok(L.groups.every((g) => g.tds.n === g.n), 'strength from readings');
+  assert.equal(L.next.kind, 'strength', 'with a repeated best and 45 g of water: test strength on its own');
+  assert.equal(L.next.from, 45); assert.equal(L.next.to, 20);
+  // an unread cup is not plotted and asks for a reading; nothing is estimated for it
+  const s5 = brew({ grind: '4.0', liking: [8, 8], read: false });
+  L = C.learningSummary([other, s1, s2, s3, s4, s5]);
+  assert.equal(L.next.kind, 'measure');
+  assert.equal(L.records.at(-1).tds, null);
+  assert.equal(L.counts.unplotted, 1);
+  // a blind pair from one extraction answers the strength question
+  const pair = brew({ grind: '4.0' });
+  const a = pair.cups[0];
+  pair.cups = [{ ...a, id: 'cupA', label: 'Cup A', code: '123', condition: 'E 70 %, water 22.5 g' }, { ...a, id: 'cupB', label: 'Cup B', code: '456', condition: 'E 70 %, water 10.0 g' }];
+  pair.experiment = { type: 'blend-design', variable: 'water 22.5 vs 10.0 g' };
+  pair.tastings = [];
+  pair.preferences = [{ at: t0, round: 60, preferredCupId: 'cupB' }, { at: t0, round: 45, preferredCupId: 'cupB' }];
+  L = C.learningSummary([other, s1, s2, s3, s4, pair]);
+  assert.equal(L.blind.length, 2);
+  assert.ok(L.blind.every((b) => b.winner === 'E 70 %, water 10.0 g' && /water/.test(b.variable)));
+  assert.notEqual(L.next.kind, 'strength', 'already studied blind');
+  assert.equal(C.learningSummary([]).ok, false);
+});

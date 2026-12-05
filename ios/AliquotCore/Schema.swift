@@ -223,6 +223,8 @@ public struct Cup: Codable, Equatable {
     public var fixedTargets: [String: Double]?
     public var compensation: Compensation?
     public var condition: String?
+    /// Blend Designer settings of a cup (web 1.9): kept as-is so records survive web → native → web.
+    public var design: JSONValue? = nil
 }
 
 public struct ScenarioSettings: Codable, Equatable {
@@ -291,10 +293,12 @@ public struct Session: Codable, Equatable, Identifiable {
     public var experiment: JSONValue?
     /// Every scale reading taken while the brew ran (Bluetooth scale), for pour detection. Absent without a scale.
     public var scaleTrace: ScaleTrace? = nil
+    /// The brew this one repeats ("Repeat this brew", web 1.9).
+    public var repeatOf: String? = nil
 
     enum CodingKeys: String, CodingKey {
         case id, schemaVersion, edition, appVersion, coreVersion, createdAt, updatedAt, status, starred, recipe, bean, dose,
-             equipment, brewStartAt, stages, stageIndex, fractions, cups, scenario, tastings, preferences, temps, log, notes, experiment, scaleTrace
+             equipment, brewStartAt, stages, stageIndex, fractions, cups, scenario, tastings, preferences, temps, log, notes, experiment, scaleTrace, repeatOf
     }
 
     public init(id: String, schemaVersion: Int, edition: String?, appVersion: String?, coreVersion: String?, createdAt: Double,
@@ -340,6 +344,7 @@ public struct Session: Codable, Equatable, Identifiable {
         notes = try c.decodeIfPresent(String.self, forKey: .notes) ?? ""
         experiment = try c.decodeIfPresent(JSONValue.self, forKey: .experiment)
         scaleTrace = try c.decodeIfPresent(ScaleTrace.self, forKey: .scaleTrace)
+        repeatOf = try c.decodeIfPresent(String.self, forKey: .repeatOf)
     }
 }
 

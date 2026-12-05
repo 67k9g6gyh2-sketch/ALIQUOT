@@ -17,11 +17,11 @@ struct ExpectedTasteView: View {
         if let ex = (cupId.flatMap { ExpectedTaste.forSession(session, cupId: $0)?.result }) ?? ExpectedTaste.forEstimate(estimate, cupInput: input) {
             let mine = session.tastings.filter { $0.cupId != nil && $0.cupId == cupId && $0.fractionId == nil }.sorted { $0.at < $1.at }
             let latest = mine.last
-            DisclosureGroup(isExpanded: Binding(get: { expanded ?? (latest != nil) }, set: { expanded = $0 })) {
+            DisclosureGroup(isExpanded: Binding(get: { expanded ?? false }, set: { expanded = $0 })) {
                 content(ex, latest: latest)
             } label: {
                 HStack {
-                    Text("Expected taste").font(.headline)
+                    Text("Research comparison: drip-study taste maps").font(.headline)
                     if latest == nil && !(expanded ?? false) { Text("— tap to reveal").font(.caption).foregroundStyle(Theme.muted) }
                 }
             }
@@ -33,15 +33,16 @@ struct ExpectedTasteView: View {
             if latest == nil {
                 Text("Taste first, then reveal: knowing a prediction changes what you notice (expectation bias).").font(.caption).foregroundStyle(Theme.muted)
             }
+            Text("Hypothesis: what published taste maps of drip coffee would predict. They were not made with sequential immersion, withheld fractions or bypass, and have never been checked against your cups. Your blind scores are the evidence.").font(.caption)
             Text(ex.headline).font(.subheadline.weight(.semibold))
-            if let a = ex.agreement { Text(a + (ex.headline.hasPrefix("Central estimate") ? " A refractometer reading would settle the strength and sharpen every line." : "")).font(.caption).foregroundStyle(Theme.muted) }
+            if let a = ex.agreement { Text("Model-variant agreement: " + a + " Not statistical confidence, not a probability, not a tested accuracy." + (ex.headline.hasPrefix("Central estimate") ? " A refractometer reading would settle the strength and sharpen every line." : "")).font(.caption).foregroundStyle(Theme.muted) }
             ForEach(ex.items) { i in
                 HStack(alignment: .firstTextBaseline) {
                     Text(i.label).font(.subheadline)
                     Spacer()
                     VStack(alignment: .trailing, spacing: 2) {
                         Text("\(arrows[i.dir] ?? "") \(i.word)").font(.subheadline)
-                        Text("\(i.confidence), \(i.agree ?? 0) of \(i.total)").font(.caption.weight(.semibold))
+                        Text("\(i.agree ?? 0) of \(i.total) variants").font(.caption.weight(.semibold))
                             .foregroundStyle(i.confidence == "likely" ? Theme.accent : i.confidence == "leaning" ? Theme.model : Theme.muted)
                     }
                 }

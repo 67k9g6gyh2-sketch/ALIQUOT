@@ -19,7 +19,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const CORE_VERSION = '1.7.0';
+  const CORE_VERSION = '1.8.0';
   const SCHEMA_VERSION = 1;
   const EPS = 1e-9;
 
@@ -906,7 +906,7 @@
       if (v.length) fractionRange[f.id] = [Math.min(...v), Math.max(...v)];
     }
     return { ...out, ok: true, provenance: PROV.MODEL, mode: perc ? 'percolation' : 'immersion', central, range, fractionRange, runs: runs.length,
-      allRuns: runs.map((r) => ({ cupTdsPercent: r.cupTdsPercent, servedYieldPercent: r.servedYieldPercent, recoveredYieldPercent: r.recoveredYieldPercent })),
+      allRuns: runs.map((r) => ({ cupTdsPercent: r.cupTdsPercent, servedYieldPercent: r.servedYieldPercent, recoveredYieldPercent: r.recoveredYieldPercent, groundsExtractionPercent: r.groundsExtractionPercent })),
       cupMass: M, doseGrams: D, ratioSlope: D / M,   // cup TDS % = served yield % × D / M — exact from masses
       note: 'All model points for this cup lie on its ratio line: the cup mass and dose are measured, only the dissolved coffee is estimated.' };
   }
@@ -1434,6 +1434,65 @@
     return null;
   }
   /** Measured position of every blended cup in a session (for history). */
+  // ------------------------------------------------ the three yields, never interchangeable
+  /*
+   * delivered  — dissolved solids in the finished cup ÷ dose: what you drink. Measured with a cup reading
+   *              (or derived from fraction readings and the grams in the cup).
+   * recovered  — dissolved solids in every fraction collected (the cup, what you held back, R2 samples) ÷ dose.
+   *              Measured only when every fraction was read; with only the cup read, the held-back part is the
+   *              model's, so it comes with the spread of the model's variants, each scaled to your reading.
+   * total      — solids that left the grounds, including liquid still held in the wet bed. Not measurable in
+   *              this workflow: always the model, scaled to your reading when there is one.
+   * A reading's own uncertainty (±0.03 % TDS on the R2) is stated separately from the model's spread.
+   */
+  function yieldLadder(session, cupId, opts = {}) {
+    const input = cupInputFromSession(session, cupId);
+    if (!input) return { ok: false, reason: 'no such cup' };
+    const ev = evaluateCup(input);
+    const D = input.doseGrams;
+    const r = brewResult(session, cupId, opts);
+    const est = modelCupEstimate(session, input);
+    const out = { ok: false, delivered: null, recovered: null, total: null, notes: [] };
+    if (!(D > 0)) { out.reason = 'no dose'; return out; }
+    const acc = R2.accuracyPercent / 100;
+    const runs = est.ok ? est.allRuns || [] : [];
+    const span = (vals) => { const v = vals.filter(isNum); return v.length ? [Math.min(...v), Math.max(...v)] : null; };
+    // delivered: the point the chart draws
+    if (r.ok) {
+      out.delivered = { percent: r.point.ey, basis: r.point.source === 'model' ? 'model' : 'measured', from: r.point.source,
+        uncertainty: r.point.source === 'model' ? null : r.point.uEy, range: r.point.source === 'model' && est.ok ? est.range.servedYieldPercent : null };
+    }
+    // recovered and total: anchored to what was measured
+    const strength = ev.mode === MODE.MEASURED && ev.strength ? ev.strength : null;
+    const collected = sum(ev.masses.perFraction.map((f) => f.collected || 0));
+    if (strength) {
+      const pct = ev.measuredCup ? ev.measuredCup.servedYieldPercent + (strength.recoveredYieldPercent - strength.servedYieldPercent) : strength.recoveredYieldPercent;
+      out.recovered = { percent: pct, basis: 'measured', from: ev.measuredCup ? 'cup reading plus fraction readings' : 'fraction readings',
+        uncertainty: 100 * collected * acc / D, range: null };
+      if (est.ok && est.central.recoveredYieldPercent > 0) {
+        // anchored to the same recovered yield shown above, so the three always stand in order
+        const k = pct / est.central.recoveredYieldPercent;
+        out.total = { percent: est.central.groundsExtractionPercent * k, basis: 'model', from: 'model scaled to your readings',
+          range: span(runs.map((x) => (x.recoveredYieldPercent > 0 ? x.groundsExtractionPercent * pct / x.recoveredYieldPercent : null))), uncertainty: null };
+      }
+    } else if (ev.measuredCup && est.ok && est.central.cupTdsPercent > 0) {
+      const t = ev.measuredCup.cupTdsPercent;
+      const k = t / est.central.cupTdsPercent;
+      out.recovered = { percent: est.central.recoveredYieldPercent * k, basis: 'model', from: 'model scaled to your cup reading',
+        range: span(runs.map((x) => (x.cupTdsPercent > 0 ? x.recoveredYieldPercent * t / x.cupTdsPercent : null))), uncertainty: null };
+      out.total = { percent: est.central.groundsExtractionPercent * k, basis: 'model', from: 'model scaled to your cup reading',
+        range: span(runs.map((x) => (x.cupTdsPercent > 0 ? x.groundsExtractionPercent * t / x.cupTdsPercent : null))), uncertainty: null };
+    } else if (est.ok) {
+      out.recovered = { percent: est.central.recoveredYieldPercent, basis: 'model', from: 'model', range: est.range.recoveredYieldPercent, uncertainty: null };
+      out.total = { percent: est.central.groundsExtractionPercent, basis: 'model', from: 'model', range: est.range.groundsExtractionPercent, uncertainty: null };
+    }
+    // everything in the cup (nothing held back, no samples): recovered and delivered are the same solids
+    out.heldBackGrams = sum(r.ok ? r.held.map((h) => h.grams) : []);
+    out.unreadHeld = r.ok ? r.held.filter((h) => h.basis !== 'measured' && h.grams > 0.5).map((h) => h.id) : [];
+    out.ok = !!(out.delivered || out.recovered);
+    return out;
+  }
+
   function cupPositions(session) {
     const out = [];
     for (const cup of session.cups || []) {
@@ -1759,6 +1818,192 @@
       note: 'Withheld fraction mass is replaced by clean water so cups are compared at equal mass.' };
   }
 
+  /**
+   * Blend Designer: several tasting cups from ONE extraction, so the cups differ only in how they are blended.
+   * Each cup takes a percentage of its equal share of every fraction (100 % = what is left ÷ number of cups),
+   * then water by one rule:
+   *   'equal-mass' — every cup brought to the same final mass (withheld coffee replaced by water);
+   *   'equal-tds'  — every cup brought to the same strength, from measured fraction readings only. Water can
+   *                  dilute but never concentrate, so the target can't exceed the weakest cup's undiluted strength;
+   *   'water'      — the grams of water you set for each cup (a bypass study).
+   * Strength and delivered yield are predicted only from measured readings of every fraction a cup uses;
+   * otherwise they stay unknown. Water adds mass, never solids. No fraction is planned beyond what is left.
+   */
+  function planBlends({ available, concentrations = {}, cups, mode = 'equal-mass', targetTds = null, targetMass = null, baseWater = 0, waterGrams = [], doseGrams = null }) {
+    const issues = [];
+    const n = (cups || []).length;
+    if (n < 1 || n > 4) { issue(issues, 'error', 'cup-count', 'Plan 1 to 4 cups', null); return { ok: false, issues, plan: [] }; }
+    const ids = Object.keys(available || {});
+    const share = Object.fromEntries(ids.map((id) => [id, Math.max(0, available[id] || 0) / n]));
+    const plan = cups.map((c, k) => {
+      const grams = {};
+      for (const id of ids) {
+        const raw = c.percent && isNum(c.percent[id]) ? c.percent[id] : 100;
+        if (raw < 0 || raw > 100) issue(issues, 'error', 'invalid-percent', `${c.label}: ${id} must be 0–100 %`, id);
+        grams[id] = share[id] * Math.min(100, Math.max(0, raw)) / 100;
+      }
+      const fractionMass = sum(Object.values(grams));
+      const used = ids.filter((id) => grams[id] > EPS);
+      const measured = used.length > 0 && used.every((id) => isNum(concentrations[id]) && concentrations[id] > 0);
+      const solids = measured ? sum(used.map((id) => grams[id] * concentrations[id])) : null;
+      return { label: c.label, percent: Object.fromEntries(ids.map((id) => [id, c.percent && isNum(c.percent[id]) ? c.percent[id] : 100])),
+        grams, fractionMass, solids, measured, undilutedTdsPercent: measured && fractionMass > 0 ? 100 * solids / fractionMass : null, water: 0 };
+    });
+    if (plan.some((p) => !(p.fractionMass > 0))) issue(issues, 'error', 'empty-cup', 'A cup has no coffee in it', null);
+    let target = null;
+    if (mode === 'equal-mass') {
+      target = isNum(targetMass) ? targetMass : Math.max(...plan.map((p) => p.fractionMass)) + Math.max(0, baseWater || 0);
+      for (const p of plan) p.water = target - p.fractionMass;
+      if (plan.some((p) => p.water < -EPS)) issue(issues, 'error', 'mass-unreachable',
+        `${target.toFixed(1)} g is lighter than a cup's coffee alone (${Math.max(...plan.map((p) => p.fractionMass)).toFixed(1)} g); water can't be taken out`, 'targetMass');
+    } else if (mode === 'equal-tds') {
+      if (!plan.every((p) => p.measured)) {
+        issue(issues, 'error', 'tds-needs-readings', 'Equal strength needs an R2 reading of every fraction the cups use', 'concentrations');
+      } else {
+        const weakest = plan.reduce((a, b) => (b.undilutedTdsPercent < a.undilutedTdsPercent ? b : a));
+        const dflt = Math.min(...plan.map((p) => 100 * p.solids / (p.fractionMass + Math.max(0, baseWater || 0))));
+        target = isNum(targetTds) ? targetTds : dflt;
+        if (target > weakest.undilutedTdsPercent + 1e-9) {
+          issue(issues, 'error', 'tds-unreachable',
+            `${weakest.label} is ${weakest.undilutedTdsPercent.toFixed(2)} % with no water at all; water can dilute but never concentrate, so the cups can only meet at ${weakest.undilutedTdsPercent.toFixed(2)} % or below`, 'targetTds');
+        } else {
+          for (const p of plan) p.water = p.solids / (target / 100) - p.fractionMass;
+        }
+      }
+    } else if (mode === 'water') {
+      plan.forEach((p, k) => { const w = waterGrams[k]; p.water = isNum(w) ? w : 0; if (p.water < 0) issue(issues, 'error', 'negative-water', `${p.label}: water can't be negative`, 'water'); });
+    } else issue(issues, 'error', 'mode', `Unknown mode ${mode}`, 'mode');
+    for (const p of plan) {
+      p.water = Math.max(0, p.water);
+      p.finalMass = p.fractionMass + p.water;
+      p.tdsPercent = p.measured && p.finalMass > 0 ? 100 * p.solids / p.finalMass : null;
+      p.deliveredYieldPercent = p.measured && doseGrams > 0 ? 100 * p.solids / doseGrams : null;
+    }
+    const check = checkReservations(available, plan.map((p) => ({ grams: p.grams })));
+    return { ok: check.feasible && !hasErrors(issues), mode, target, plan, check, issues, perCupShare: share,
+      note: mode === 'equal-tds' ? 'Strength from your R2 readings of each fraction, blended by mass; the cups still need reading to confirm it.'
+        : mode === 'equal-mass' ? 'Withheld coffee is replaced by water so every cup weighs the same; strengths differ.'
+          : 'Each cup gets the water you set; water adds mass, never coffee.' };
+  }
+
+  // ------------------------------------------------ learning from your own brews
+  /*
+   * Organises measurements and blind scores; predicts nothing. Brews of the same coffee are compared by what
+   * was actually set and measured. A cup is an observation; the same settings brewed twice or more make a
+   * replicate group; a difference is "repeated" only when both sides were brewed at least twice, and
+   * "blind-confirmed" only when a blind pair from one extraction chose the same way. Strength and yields come
+   * from R2 readings only; model estimates are left out on purpose.
+   */
+  const LEARN_KEYS = Object.freeze([
+    ['recipe', 'Recipe'], ['dose', 'Dose (g)'], ['grind', 'Grind'], ['dripper', 'Dripper'], ['filter', 'Filter'],
+    ['water', 'Water'], ['kettle', 'Kettle (°C)'], ['stageWater', 'Stage water (g)'],
+    ['returnE', 'E returned (%)'], ['returnM', 'M returned (%)'], ['returnL', 'L returned (%)'], ['bypass', 'Water added (g)']
+  ]);
+  const LEARN_ATTRS = Object.freeze(['fruit', 'sweetness', 'juiciness', 'clarity', 'body', 'finish']);
+  const beanKey = (s) => String((s.bean && s.bean.name) || '').trim().toLowerCase();
+  const meanSd = (v) => {
+    const x = v.filter(isNum); if (!x.length) return { n: 0, mean: null, sd: null };
+    const m = sum(x) / x.length;
+    return { n: x.length, mean: m, sd: x.length > 1 ? Math.sqrt(sum(x.map((a) => (a - m) ** 2)) / (x.length - 1)) : null };
+  };
+  function cupRecord(session, cup) {
+    const ev = evaluateSessionCup(session, cup.id);
+    const pf = Object.fromEntries(ev.masses.perFraction.map((f) => [f.id, f]));
+    const ret = (id) => (pf[id] && pf[id].available > 0 ? Math.round(100 * pf[id].selected / pf[id].available) : null);
+    const logged = sum((cup.bypass || []).map((b) => b.grams || 0));
+    const planned = sum((cup.bypassPlan || []).map((b) => b.grams || 0));
+    const eq = session.equipment || {};
+    const settings = {
+      recipe: session.recipe && session.recipe.id, dose: isNum(gramsOf(session.dose)) ? Math.round(gramsOf(session.dose) * 10) / 10 : null,
+      grind: eq.grinder ? `${eq.grinder.name || ''} ${eq.grinder.setting || ''}`.trim() : null,
+      dripper: eq.dripper || null, filter: eq.filter || null, water: eq.water || null,
+      kettle: eq.kettleTempC && isNum(eq.kettleTempC.value) ? eq.kettleTempC.value : null,
+      stageWater: (session.stages || []).map((st) => (st.water && isNum(st.water.valueGrams) ? Math.round(st.water.valueGrams) : st.waterTarget)).join('/'),
+      returnE: ret('E'), returnM: ret('M'), returnL: ret('L'),
+      bypass: Math.round(2 * (logged > 0 ? logged : planned)) / 2
+    };
+    let tds = null, delivered = null, recovered = null, from = null;
+    if (ev.measuredCup) { tds = ev.measuredCup.cupTdsPercent; delivered = ev.measuredCup.servedYieldPercent; from = 'cup'; }
+    else if (ev.mode === MODE.MEASURED && ev.strength) { tds = ev.strength.cupTdsPercent; delivered = ev.strength.servedYieldPercent; from = 'fractions'; }
+    if (ev.mode === MODE.MEASURED && ev.strength) recovered = ev.measuredCup ? ev.measuredCup.servedYieldPercent + (ev.strength.recoveredYieldPercent - ev.strength.servedYieldPercent) : ev.strength.recoveredYieldPercent;
+    const blind = !!cup.code && session.cups.length > 1;
+    const tastings = (session.tastings || []).filter((t) => t.cupId === cup.id && !t.fractionId)
+      .map((t) => ({ round: t.round, liking: t.liking, intensity: { ...(t.intensity || {}) }, tempC: t.measuredTempC, blind }));
+    const byRound = {};
+    for (const t of tastings) (byRound[t.round] = byRound[t.round] || []).push(t);
+    const liking = meanSd(tastings.map((t) => t.liking)).mean;
+    return { sessionId: session.id, cupId: cup.id, at: cup.blendedAt || session.createdAt, bean: (session.bean && session.bean.name) || '',
+      condition: cup.condition || null, code: cup.code || null, blind, settings, tds, delivered, recovered, from, tastings, byRound, liking };
+  }
+  function learningSummary(sessions, { bean = null } = {}) {
+    const brewed = (sessions || []).filter((s) => (s.cups || []).some((c) => c.blendedAt));
+    const latestFirst = brewed.slice().sort((a, b) => b.createdAt - a.createdAt);
+    const beans = [];
+    for (const s of latestFirst) { const k = beanKey(s); if (k && !beans.some((b) => b.key === k)) beans.push({ key: k, name: s.bean.name.trim(), brews: 0 }); }
+    for (const b of beans) b.brews = brewed.filter((s) => beanKey(s) === b.key).length;
+    const key = bean ? String(bean).trim().toLowerCase() : (beans[0] && beans[0].key);
+    const mine = brewed.filter((s) => beanKey(s) === key).sort((a, b) => a.createdAt - b.createdAt);
+    const records = mine.flatMap((s) => s.cups.filter((c) => c.blendedAt).map((c) => cupRecord(s, c))).sort((a, b) => a.at - b.at);
+    const out = { ok: records.length > 0, beans, bean: (beans.find((b) => b.key === key) || {}).name || bean || '', keys: LEARN_KEYS, records,
+      groups: [], changes: null, findings: [], blind: [], points: [], next: null,
+      counts: { brews: mine.length, cups: records.length, measured: records.filter((r) => isNum(r.tds)).length, tasted: records.filter((r) => isNum(r.liking)).length } };
+    if (!out.ok) return out;
+    // replicate groups: identical settings
+    const sig = (r) => LEARN_KEYS.map(([k]) => String(r.settings[k])).join('|');
+    const map = new Map();
+    for (const r of records) { const k = sig(r); if (!map.has(k)) map.set(k, { sig: k, settings: r.settings, records: [] }); map.get(k).records.push(r); }
+    out.groups = [...map.values()].map((g) => ({ ...g, n: g.records.length, brews: new Set(g.records.map((r) => r.sessionId)).size,
+      tds: meanSd(g.records.map((r) => r.tds)), liking: meanSd(g.records.map((r) => r.liking)),
+      attrs: Object.fromEntries(LEARN_ATTRS.map((a) => [a, meanSd(g.records.flatMap((r) => r.tastings.map((t) => t.intensity[a])))])) }));
+    // what changed: the latest cup against the previous brew of this coffee
+    const last = records[records.length - 1];
+    const prev = records.slice(0, -1).reverse().find((r) => r.sessionId !== last.sessionId);
+    if (prev) out.changes = { latest: last, previous: prev, keys: LEARN_KEYS.filter(([k]) => String(last.settings[k]) !== String(prev.settings[k])).map(([k, l]) => ({ key: k, label: l, from: prev.settings[k], to: last.settings[k] })) };
+    // findings: two settings groups that differ in exactly one setting, both tasted
+    const gs = out.groups.filter((g) => g.liking.n > 0);
+    for (let i = 0; i < gs.length; i++) for (let j = i + 1; j < gs.length; j++) {
+      const diff = LEARN_KEYS.filter(([k]) => String(gs[i].settings[k]) !== String(gs[j].settings[k]));
+      if (diff.length !== 1) continue;
+      const [k, label] = diff[0];
+      const [a, b] = [gs[i], gs[j]].sort((x, y) => x.records[0].at - y.records[0].at);
+      const nBrews = Math.min(a.brews, b.brews);
+      const dLiking = b.liking.mean - a.liking.mean;
+      const spread = Math.max(a.liking.sd || 0, b.liking.sd || 0);
+      out.findings.push({ key: k, label, a: { value: a.settings[k], n: a.brews, liking: a.liking.mean, tds: a.tds.mean },
+        b: { value: b.settings[k], n: b.brews, liking: b.liking.mean, tds: b.tds.mean }, dLiking,
+        dTds: isNum(a.tds.mean) && isNum(b.tds.mean) ? b.tds.mean - a.tds.mean : null,
+        level: nBrews >= 2 ? (Math.abs(dLiking) > spread ? 'repeated' : 'within the spread') : 'single observation' });
+    }
+    // blind pairs from one extraction: which cup won, at which temperature
+    for (const s of mine) {
+      if (!(s.cups.length > 1 && s.cups.every((c) => c.code))) continue;
+      for (const p of s.preferences || []) {
+        const win = s.cups.find((c) => c.id === p.preferredCupId);
+        out.blind.push({ sessionId: s.id, at: p.at, round: p.round, variable: (s.experiment && s.experiment.variable) || 'blend',
+          winner: win ? win.condition || win.label : null, others: s.cups.filter((c) => c !== win).map((c) => c.condition || c.label) });
+      }
+    }
+    // the chart: liking against measured strength, one point per tasting
+    out.points = records.flatMap((r) => (isNum(r.tds) ? r.tastings.filter((t) => isNum(t.liking)).map((t) => ({ tds: r.tds, liking: t.liking, round: t.round, blind: r.blind, at: r.at, sessionId: r.sessionId })) : []));
+    out.counts.unplotted = records.filter((r) => !isNum(r.tds) && isNum(r.liking)).length;
+    // one next experiment, from rules
+    const best = gs.slice().sort((x, y) => y.liking.mean - x.liking.mean)[0];
+    const single = out.findings.find((f) => f.level === 'single observation' && Math.abs(f.dLiking) >= 1);
+    const bypassStudied = out.blind.some((b) => /water/.test(b.variable));
+    const name = out.bean || 'this coffee';
+    if (!isNum(last.tds)) out.next = { kind: 'measure', text: `Read your next ${name} cup with the R2. Without a reading, strength and yield are estimates and can't be compared between brews.` };
+    else if (!isNum(last.liking)) out.next = { kind: 'taste', text: `Taste the latest ${name} cup at 60 °C and 45 °C, blind if you can. Your scores are what this view learns from.` };
+    else if (best && best.brews < 2) out.next = { kind: 'repeat', sessionId: best.records[best.records.length - 1].sessionId,
+      text: `Repeat your best-liked ${name} brew exactly (liking ${best.liking.mean.toFixed(1)}). One brew is an observation; the same result twice is a finding.` };
+    else if (single) out.next = { kind: 'confirm', text: `Check the ${single.label.toLowerCase()} change again: ${single.a.value} → ${single.b.value} moved liking by ${single.dLiking > 0 ? '+' : ''}${single.dLiking.toFixed(1)} in a single brew. Brew it again, or make both versions from one extraction with the Blend Designer and taste them blind.` };
+    else if (!bypassStudied && last.settings.bypass >= 25) {
+      const lo = Math.max(0, last.settings.bypass - 25);
+      out.next = { kind: 'strength', from: last.settings.bypass, to: lo,
+        text: `Test strength on its own: from one extraction, make two cups with the Blend Designer with the same blend and ${last.settings.bypass} g against ${lo} g of water (full-cup equivalent), then taste them blind at 60 °C and 45 °C. Water changes strength, not extraction.` };
+    } else out.next = { kind: 'one-variable', text: `Change one setting at a time from your best ${name} brew, and repeat a change before trusting it.` };
+    return out;
+  }
+
   // ------------------------------------------------ randomness & blinding
   function mulberry32(seed) {
     let a = seed >>> 0;
@@ -2078,7 +2323,7 @@
     TUTORIAL_PROFILES, TUTORIAL_YIELDS, CSV_COLUMNS,
     isNum, fractionInventory, inventory, resolveSelection, scenarioConcentrations,
     evaluateCup, cupInputFromSession, evaluateSessionCup, massBalance, stageTiming, mixTemperature,
-    chartPoint, bypassPath, earlyReturnPath, sensitivityGrid, checkReservations, planEqualMassCups,
+    chartPoint, bypassPath, earlyReturnPath, sensitivityGrid, checkReservations, planEqualMassCups, planBlends, learningSummary, LEARN_KEYS,
     MODEL, modelInputFromSession, simulateStages, simulatePercolation, modelGrid, modelCupEstimate,
     SENSORY, sensoryIndex, expectedTaste, expectedTasteForEstimate, expectedTasteForSession, compareTasting, compareWithPrevious,
     mulberry32, shuffle, blindCodes, binomialTailAtLeast, preferenceSummary, triangleSummary,
@@ -2086,7 +2331,7 @@
     sessionsToCSV, csvDictionary,
     crc16Modbus, crc16Cms, timemoreParser, timemoreWeight,
     SCALE_DIVISORS, inferScaleDivisor, classifyBleDevice, BLE_KINDS, stableReading, POUR, pourAnalysis, pourVsPulses, pourByStage,
-    brewResult, cupPositions, CLASSIC_CHART, classicRatioSlope, classicRatioOf, classicZone,
+    brewResult, cupPositions, yieldLadder, CLASSIC_CHART, classicRatioSlope, classicRatioOf, classicZone,
     R2, R2_COMMANDS, r2Frame, r2Parser, r2Session, refractometerSummary, refractometerRecord, extractionUncertainty, refractometerCheck
   };
 });
