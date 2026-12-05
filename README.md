@@ -36,7 +36,7 @@ bibliography.json       sources with access status and what each does NOT establ
 
 ```bash
 node tools/make-fixtures.js          # regenerate shared fixtures from core.js
-node --test tests/core.test.js       # 65 tests incl. the end-of-brew result, pour detection on simulated scale traces, 2,000-case property checks and model validation
+node --test tests/core.test.js       # 67 tests incl. the end-of-brew result, pour detection on simulated scale traces, 2,000-case property checks and model validation
 python3 -m http.server 8765 &        # then:
 node tests/e2e.js http://127.0.0.1:8765/
 cd ios && swift test                 # on a Mac
