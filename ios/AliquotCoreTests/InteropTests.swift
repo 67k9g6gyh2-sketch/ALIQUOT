@@ -13,6 +13,22 @@ final class CanonicalJSONTests: XCTestCase {
         XCTAssertThrowsError(try CanonicalJSON.number(.nan))
     }
 
+    func testWeb19FieldsSurviveTheRoundTrip() throws {
+        // a brew repeated from another, with a cup made by the Blend Designer: nothing may be lost on the way through
+        let exp = try fixture("web-export-sample.json")
+        guard case .object(var s0) = Journal.validateImport(exp).sessions[0], case .array(var cups) = s0["cups"]!,
+              case .object(var c0) = cups[0] else { return XCTFail("sample export changed shape") }
+        s0["repeatOf"] = .string("earlier-brew")
+        c0["design"] = .object(["mode": .string("water"), "waterGrams": .number(22.5), "percent": .object(["E": .number(70)])])
+        cups[0] = .object(c0); s0["cups"] = .array(cups)
+        let raw = JSONValue.object(s0)
+        let s = try raw.decode(Session.self)
+        XCTAssertEqual(s.repeatOf, "earlier-brew")
+        XCTAssertNotNil(s.cups[0].design)
+        let back = try JSONValue.from(s)
+        XCTAssertEqual(try CanonicalJSON.string(back.strippingNulls()), try CanonicalJSON.string(raw.strippingNulls()))
+    }
+
     func testWebExportValidatesDecodesAndRoundTrips() throws {
         let exp = try fixture("web-export-sample.json")
         let check = Journal.validateImport(exp)

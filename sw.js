@@ -1,5 +1,5 @@
 /* ALIQUOT service worker: cache-first, same-origin only, versioned. */
-const VERSION = 'aliquot-web-1.8.0';
+const VERSION = 'aliquot-web-1.9.0';
 const ASSETS = ['./', 'index.html', 'styles.css', 'core.js', 'app.js', 'manifest.webmanifest', 'bibliography.json',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png', 'icons/apple-touch-icon.png',
   'fonts/Bitter-var.woff', 'fonts/FiraSans-Regular.woff', 'fonts/FiraSans-SemiBold.woff'];
@@ -12,8 +12,11 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== self.location.origin) return;
+  // Only a page navigation may fall back to the app shell. A missing script, style or data file must fail as
+  // itself: answering it with index.html would hand HTML to the JavaScript or CSS parser.
+  const page = e.request.mode === 'navigate';
   e.respondWith(caches.match(e.request, { ignoreSearch: true }).then((hit) => hit || fetch(e.request).then((res) => {
     if (res.ok) { const copy = res.clone(); caches.open(VERSION).then((c) => c.put(e.request, copy)); }
     return res;
-  }).catch(() => caches.match('index.html'))));
+  }).catch(() => (page ? caches.match('index.html') : Response.error()))));
 });

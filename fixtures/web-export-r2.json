@@ -3,7 +3,7 @@
   "export": {
     "format": "aliquot-journal",
     "schemaVersion": 1,
-    "coreVersion": "1.7.0",
+    "coreVersion": "1.8.0",
     "edition": "web",
     "appVersion": "fixture",
     "exportedAt": "2026-11-29T00:00:00.000Z",

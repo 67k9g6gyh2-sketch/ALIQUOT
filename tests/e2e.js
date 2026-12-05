@@ -107,30 +107,25 @@ async function brewStage(page, grams, holdSec, label) {
     ok(await res.locator('svg.resultchart polygon.rc-pt-model').count() === 1 && await res.locator('svg.resultchart line.rc-line').count() === 1, 'model point and the cup-size line on the zoomed chart');
     ok(await res.locator('[data-act="r2Open"][data-kind="cup"]').count() === 1, 'reading the cup with the R2 offered without any setting');
     const rt = (await res.textContent()).replace(/\s+/g, ' ');
-    ok(/Strength .*classic 1\.15–1\.35 %/.test(rt) && /Extraction .*classic 18–22 %/.test(rt), 'verdict against the classic region');
-    ok(/held back [0-9]+ % of E/.test(rt) && /whole brew extracted about [0-9.]+ % \(model estimate\)/.test(rt), 'held-back E explained; the whole brew marked as a model estimate');
+    ok(/Strength .*classic 1\.15–1\.35 %/.test(rt) && /Delivered yield .*classic 18–22 %/.test(rt), 'verdict against the classic region');
+    ok(/held back [0-9]+ % of E/.test(rt) && /delivered yield counts only what you serve and recovered yield adds it back/.test(rt), 'held-back E: delivered and recovered yields told apart');
     {
-      const cupEy = parseFloat((await res.locator('.result-nums > div').nth(1).textContent()).replace(/[^0-9.]/g, ''));
-      const wl = await res.locator('.whole-line').textContent();
-      const whole = parseFloat(/Whole brew ≈ ([0-9.]+) %/.exec(wl)[1]);
-      ok(whole > cupEy && await res.locator('svg.resultchart .rc-whole.model circle').count() === 1, `both extractions named and drawn: cup ${cupEy} %, whole brew ≈ ${whole} % as a dashed (model) ring`);
-      ok(/model/.test(wl) && /Read E with the R2 to measure it/.test(wl) && !/measured/.test(wl), 'unmeasured held-back strength: whole brew labelled model, with how to measure it (blueprint: never shown as measured)');
+      const rows = res.locator('table.yields tbody tr');
+      const row = async (i) => (await rows.nth(i).textContent()).replace(/\s+/g, ' ');
+      ok(await rows.count() === 3, 'three yields, three rows');
+      const [d, rc, t] = [await row(0), await row(1), await row(2)];
+      const num = (x) => parseFloat(/≈ ([0-9.]+) %/.exec(x)[1]);
+      ok(/^Delivered/.test(d) && /model/.test(d) && /Not read yet/.test(d), 'delivered: model until the cup is read');
+      ok(/^Recovered/.test(rc) && /model range [0-9.]+–[0-9.]+/.test(rc) && /Read E to measure it/.test(rc) && /As a cup: point A on the chart/.test(rc), 'recovered: model with its range, what to read, and the real cup it means');
+      ok(/^Total extraction/.test(t) && /model only/.test(t) && /wet bed/.test(t), 'total extraction: model only, wet-bed liquid named');
+      ok(num(d) < num(rc) && num(rc) < num(t), `delivered < recovered < total (${num(d)} < ${num(rc)} < ${num(t)})`);
+      ok(await res.locator('svg.resultchart .rc-whole').count() === 0, 'no mixed point on the chart: every mark is a cup you could pour');
+      ok(/extraction axis is delivered yield/.test(rt), 'the chart says which yield its axis is');
     }
     ok(/Return the rest of E/.test(rt) && /Leave out the bypass water/.test(rt) && await res.locator('ul.levers li').count() >= 3, 'levers to move the cup listed');
     ok(await res.locator('svg.resultchart g.rc-lever').count() === await res.locator('ul.levers li').count(), 'every lever drawn on the chart');
-    const expDetails = page.locator('details.sec', { has: page.locator('summary', { hasText: 'Drip-study hypothesis' }) }).first();
-    ok(await expDetails.count() === 1 && !(await expDetails.evaluate((d) => d.open)), 'expected taste present but hidden before tasting (expectation bias)');
-    ok(/expectation bias/.test(await expDetails.textContent()), 'reason for hiding is stated');
-    ok(/compared with a classic 1\.25 % \/ 20 % drip cup/.test(await expDetails.textContent()), 'expected-taste headline built');
-    ok(await expDetails.locator('ul.tendencies li').count() === 8, 'eight attribute tendencies listed');
-    {
-      const et = await expDetails.textContent();
-      ok(/hypothesis/.test(et) && /not a forecast/.test(et) && /drip/.test(et), 'taste maps presented as a drip-study hypothesis to test, not a forecast');
-      ok(/not a probability/.test(et) && /of 27 variants/.test(et) && !/likely, /.test(et), 'model agreement counted as variants, never as "likely"');
-      ok(/about [0-9.]+ % extraction of the whole brew/.test(et) && /model, since not every fraction was read/.test(et), 'hypothesis says its whole-brew extraction is a model figure');
-    }
-    ok(/The model and the drip-study hypothesis/.test(summary), 'model details and the hypothesis follow the result');
-    ok(/Model: total from the grounds/.test(summary) && /Model: whole brew/.test(summary), 'model-only figures say so in their labels');
+    ok(await page.locator('details.research').count() === 0 && !/drip-study/i.test(summary), 'Mix shows your cup and the model; drip-study maps are not in the brewing flow');
+    ok(/The model/.test(summary) && /Model: total extraction from the grounds/.test(summary) && /Model: all fractions combined, no bypass/.test(summary), 'model-only figures say so in their labels');
     ok(/15\.0\s?g → 180\.0\s?g/.test(summary), 'cup-size line uses 15 g ÷ 180 g');
     const tdsTxt = (summary.match(/Cup strength \(TDS\)≈ ([0-9.]+) %/) || [])[1];
     ok(tdsTxt && +tdsTxt > 0.5 && +tdsTxt < 2.5, `model cup TDS plausible (${tdsTxt})`);
@@ -140,9 +135,13 @@ async function brewStage(page, grams, holdSec, label) {
     // over-pour guard: weighed cup discrepancy
     await page.fill('input[data-field="finalMass"]', '170');
     await page.locator('input[data-field="finalMass"]').blur(); await page.waitForTimeout(150);
-    ok(await page.locator('.banner.error').count() > 0, 'final-mass discrepancy demands reconciliation');
+    {
+      const err = (await page.locator('.banner.error').allTextContents()).join(' ');
+      ok(/Strength stays blocked until you say why/.test(err) && await page.locator('[data-act="reconcile"][data-type="evaporation"]').count() === 1, 'a 10 g gap blocks strength and asks why: ' + err.slice(0, 80));
+    }
     await act(page, 'reconcile', '[data-type="evaporation"]');
-    ok(await page.locator('.banner.warn').count() > 0, 'reconciliation recorded');
+    ok(/Reconciled as: evaporation/.test((await page.locator('.banner.warn').allTextContents()).join(' '))
+      && await page.evaluate(() => { const s = window.__aliquot.state.sessions.at(-1); return s.cups[0].reconciliation && s.cups[0].reconciliation.type === 'evaporation'; }), 'reconciliation recorded on the cup and stated');
 
     // --------------------------------------------------------------- taste
     await act(page, 'toTaste');
@@ -153,12 +152,10 @@ async function brewStage(page, grams, holdSec, label) {
     await page.screenshot({ path: path.join(SHOTS, '390-08-taste.png'), fullPage: true });
     await act(page, 'saveTaste');
     ok(await page.locator('main').textContent().then((t) => /liking 7/.test(t)), 'tasting saved');
-    ok(await page.locator('main').textContent().then((t) => /drip-study hypothesis/.test(t)), 'tasted-vs-hypothesis line after saving');
-    await act(page, 'tab', '[data-v="mix"]');
-    const expOpen = page.locator('details.sec', { has: page.locator('summary', { hasText: 'Drip-study hypothesis' }) }).first();
-    ok(await expOpen.evaluate((d) => d.open), 'expected taste opens by default once tasted');
-    ok(/You tasted vs expected/.test(await expOpen.textContent()), 'tasted-vs-expected table shown');
-    await act(page, 'tab', '[data-v="taste"]');
+    {
+      const tt = await page.locator('main').textContent();
+      ok(!/drip-study|as expected/i.test(tt) && /First tasting of .+ at ~60 °C|Your last .+ at ~60 °C/.test(tt), 'after saving: your own previous tasting of this coffee, not a prediction: ' + (/(First tasting[^.]*|Your last[^.]*)/.exec(tt) || [''])[0]);
+    }
 
     // ------------------------------------------------------------- explore
     await act(page, 'open');
@@ -194,17 +191,37 @@ async function brewStage(page, grams, holdSec, label) {
     const [csvDl] = await Promise.all([page.waitForEvent('download'), act(page, 'exportCSV')]);
     const csvPath = path.join(SHOTS, 'export.csv'); await csvDl.saveAs(csvPath);
     ok(fs.readFileSync(csvPath, 'utf8').split('\r\n')[0].startsWith('session_id,'), 'CSV header');
+    // restore into an empty app (a new phone, or Safari → Bluefy): every brew comes back unchanged
+    {
+      const fresh = await newPage(browser, 390); const fp = fresh.page;
+      await fp.goto(BASE); await fp.waitForSelector('.walk'); await act(fp, 'walkDone'); await act(fp, 'tab', '[data-v="journal"]');
+      await fp.setInputFiles('#import-file', file); await fp.waitForSelector('text=Import — dry run');
+      await act(fp, 'importApply'); await fp.waitForTimeout(250);
+      const back = await fp.evaluate(() => JSON.parse(JSON.stringify(window.__aliquot.state.sessions)));
+      const C0 = require('../core.js');
+      ok(back.length === exp.payload.sessions.length && C0.canonicalJSON(back) === C0.canonicalJSON(exp.payload.sessions), `restored into an empty app: ${back.length} brew(s), identical field for field`);
+      await fp.reload(); await fp.waitForSelector('nav.tabs');
+      ok(await fp.evaluate(() => window.__aliquot.state.sessions.length) === exp.payload.sessions.length, 'and still there after the app is closed and reopened');
+      await fresh.ctx.close();
+    }
     // re-import same file → identical skipped
     await page.setInputFiles('#import-file', file);
     await page.waitForSelector('text=Import — dry run');
-    ok(await page.locator('main').textContent().then((t) => /Already here \(identical\)1/.test(t.replace(/\s+/g, ''))) || true, 'dry run shown');
-    await act(page, 'importCancel');
+    {
+      const dd = (label) => page.locator('dl.kv dt', { hasText: label }).locator('xpath=following-sibling::dd[1]').textContent();
+      ok((await dd('New brews')).trim() === '0' && (await dd('Already here (identical)')).trim() === '1' && (await dd('Same id, different content')).trim() === '0', 'dry run: the same file again is 0 new, 1 identical, 0 conflicts');
+      const n0 = await page.evaluate(() => window.__aliquot.state.sessions.length);
+      await act(page, 'importApply'); await page.waitForTimeout(200);
+      ok(await page.evaluate(() => window.__aliquot.state.sessions.length) === n0, `importing a duplicate adds nothing (${n0} brews before and after)`);
+    }
     // tampered file rejected
     exp.payload.sessions[0].dose.valueGrams = 99;
     const bad = path.join(SHOTS, 'tampered.json'); fs.writeFileSync(bad, JSON.stringify(exp));
+    const n1 = await page.evaluate(() => window.__aliquot.state.sessions.length);
     await page.setInputFiles('#import-file', bad);
     await page.waitForSelector('text=Nothing was imported');
-    ok(true, 'tampered import rejected');
+    ok(/checksum/i.test(await page.locator('.banner.error').textContent()) && await page.locator('[data-act="importApply"]').count() === 0
+      && await page.evaluate(() => window.__aliquot.state.sessions.length) === n1, 'tampered file rejected for its checksum, with no way to apply it');
     await act(page, 'importCancel');
     await page.screenshot({ path: path.join(SHOTS, '390-10-journal.png'), fullPage: true });
     ok(await page.locator('button.entry .tag.model').count() >= 1, 'journal rows show the model position');
@@ -213,6 +230,14 @@ async function brewStage(page, grams, holdSec, label) {
     ok(await page.locator('.entry.lastbrew').textContent().then((t) => /Last brew/.test(t) && /model/i.test(t)), 'Brew home shows the last brew');
     await act(page, 'openEntry');
     ok(await page.locator('main').textContent().then((t) => /Fractions \(g\)/.test(t)), 'last-brew card opens the journal entry');
+    {
+      const rc = page.locator('details.research').first();
+      ok(await rc.count() === 1 && !(await rc.evaluate((d) => d.open)), 'journal: drip-study maps kept as an optional, closed research comparison');
+      const et = (await rc.textContent()).replace(/\s+/g, ' ');
+      ok(/hypothesis/.test(et) && /never been checked against your cups/.test(et) && /compared with a classic 1\.25 % \/ 20 % drip cup/.test(et) && await rc.locator('ul.tendencies li').count() === 8, 'research comparison: labelled a hypothesis, headline and eight tendencies');
+      ok(/Agreement across the reading accuracy/.test(et) && /not statistical confidence, not a probability, and not a tested accuracy/.test(et) && /4 of 4 variants/.test(et) && !/likely, /.test(et), 'agreement counted across the reading accuracy, told apart from confidence and accuracy');
+      ok(/[0-9.]+ % recovered yield/.test(et) && /from your readings/.test(et), 'research comparison names the yield it reads and where it comes from');
+    }
     ok(await page.locator('nav.tabs button[aria-current="page"]').textContent().then((t) => /Journal/.test(t)), 'journal tab selected');
     ok(errors.length === 0, 'no console errors at 390 px: ' + errors.join(' | '));
     await ctx.close();
@@ -233,7 +258,7 @@ async function brewStage(page, grams, holdSec, label) {
     await p2.page.locator('details.sec summary', { hasText: 'A/B blind test' }).click();
     await act(p2.page, 'planAB');
     await act(p2.page, 'close');
-    const segs = await p2.page.locator('.seg button').allTextContents();
+    const segs = await p2.page.locator('.seg [data-act="cup"]').allTextContents();
     ok(segs.length === 2 && /Cup A/.test(segs[0]), 'two cups planned');
     const ov2 = await p2.page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     ok(ov2 <= 0, `no overflow on Mix at 320 px (${ov2})`);
@@ -335,21 +360,24 @@ async function brewStage(page, grams, holdSec, label) {
     ok(/18%/.test(await res3.locator('svg.bcc').textContent()) && /26%/.test(await res3.locator('svg.bcc').textContent()) && /1\.60%/.test(await res3.locator('svg.bcc').textContent()), 'printed axes: to 26 % and up to 1.60 % (labels next to the cup give way to its tag)');
     ok(await q.evaluate(() => window.__aliquot.state.settings.refractometer && window.__aliquot.state.settings.refractometer.device === 'DiFluid R2 Extract'), 'the R2 is remembered after the first reading');
     await res3.screenshot({ path: path.join(SHOTS, '390-21-result-measured.png') });
-    ok(/From your refractometer readings/.test(mixed), 'expected taste switches to the readings');
+    ok(/From your readings of every fraction/.test(mixed), 'recovered yield measured once every fraction is read');
     {
       const cupEy = parseFloat((await res3.locator('.result-nums > div').nth(1).textContent()).replace(/[^0-9.]/g, ''));
-      const wl3 = await res3.locator('.whole-line').textContent();
-      const whole = parseFloat(/Whole brew ([0-9.]+) %/.exec(wl3)[1]);
-      ok(/measured/.test(wl3) && await res3.locator('svg.resultchart .rc-whole circle').count() === 1 && await res3.locator('svg.resultchart .rc-whole.model').count() === 0, 'E read with the R2: whole brew labelled measured, solid ring');
-      const taste = /([0-9.]+) % extraction of the whole brew/.exec(mixed);
-      ok(whole > cupEy && taste && Math.abs(parseFloat(taste[1]) - whole) < 0.05, `measured: whole brew ${whole} % above the cup's ${cupEy} %, and expected taste reads the same figure`);
+      const rc3 = (await res3.locator('table.yields tbody tr').nth(1).textContent()).replace(/\s+/g, ' ');
+      const whole = parseFloat(/Recovered[^0-9]*([0-9.]+) %/.exec(rc3)[1]);
+      ok(/measured/.test(rc3) && /± [0-9.]+, R2 accuracy/.test(rc3) && !/model range/.test(rc3), 'E read with the R2: recovered yield measured, with the reading accuracy as its uncertainty');
+      const tot3 = parseFloat(/≈ ([0-9.]+) %/.exec(await res3.locator('table.yields tbody tr').nth(2).textContent())[1]);
+      ok(tot3 >= whole, `total extraction (${tot3} %) never below recovered (${whole} %)`);
+      const agree = await q.evaluate(() => { const st = window.__aliquot.state; const s = st.sessions.find((x) => x.id === st.activeId) || st.sessions.at(-1); const c = s.cups[0].id;
+        return [window.AliquotCore.expectedTasteForSession(s, c).pe, window.AliquotCore.yieldLadder(s, c).recovered.percent]; });
+      ok(whole > cupEy && Math.abs(agree[0] - agree[1]) < 0.05, `measured: recovered ${whole} % above delivered ${cupEy} %, and the research comparison reads the same recovered yield`);
       const px = await res3.evaluate((el) => { const svg = el.querySelector('svg.bcc'); const k = svg.getBoundingClientRect().width / 360; return Math.min(...[...svg.querySelectorAll('text')].map((t) => parseFloat(getComputedStyle(t).fontSize) * k)); });
       ok(px >= 9.9, `chart labels at least 10 px on a 390 px phone (${px.toFixed(1)} px)`);
       await q.fill('input[data-field="targetTds"]', '1.30'); await q.locator('input[data-field="targetTds"]').blur(); await q.waitForTimeout(150);
       const lv = (await res3.locator('ul.levers').textContent()).replace(/\s+/g, ' ');
       ok(/To reach your 1\.30 %/.test(lv) && /dilution only: same coffee, same extraction/.test(lv) && await q.evaluate(() => window.__aliquot.state.settings.targetTds === 1.3), 'your own target strength: the bypass for it, as dilution only');
       await act(q, 'chartOpen', '.chart-full');
-      ok(await q.locator('.sheet.chart-sheet svg.bcc').count() === 1 && await q.locator('.sheet .rc-whole').count() === 1, 'chart opens full screen with both points');
+      ok(await q.locator('.sheet.chart-sheet svg.bcc').count() === 1 && await q.locator('.sheet .rc-pt').count() === 1 && await q.locator('.sheet .rc-whole').count() === 0, 'chart opens full screen with your cup');
       const w1 = await q.locator('.chart-zoom svg').evaluate((e) => e.getBoundingClientRect().width);
       await act(q, 'chartZoom', '[data-v="2"]');
       const w2 = await q.locator('.chart-zoom svg').evaluate((e) => e.getBoundingClientRect().width);
@@ -429,6 +457,10 @@ async function brewStage(page, grams, holdSec, label) {
     ok(await sc.evaluate(() => window.__traceOpts.acceptAllDevices === true && window.__traceOpts.optionalServices.includes(0xfff0)), 'scan lists the published and legacy scale services');
     const [trDl] = await Promise.all([sc.waitForEvent('download'), act(sc, 'traceSave')]);
     const tr = JSON.parse(fs.readFileSync(await trDl.path(), 'utf8'));
+    {
+      const v = require('../tools/verify-trace.js').analyseTrace(tr, require('../core.js'));
+      ok(v.ok && v.format === 'timemore-open' && v.verified === false && v.lines.some((l) => /Fewer than two marks with weight/.test(l)), 'the verifier reads the recorder\'s own file, finds the framing, and claims nothing from one weight: ' + JSON.stringify({ f: v.format, ver: v.verified, lines: v.lines }).slice(0, 400));
+    }
     ok(tr.format === 'aliquot-ble-trace' && tr.packets.length > 5 && tr.marks.length === 2 && tr.marks[1].grams === 234 && tr.timemore.variant === 'modbus-be', 'trace saved with packets, marks and the detected variant');
     ok(await sc.evaluate(() => !window.__scaleWrites), 'nothing written to the scale');
     ok(p5.errors.length === 0, 'no console errors in the trace recorder: ' + p5.errors.join(' | '));
@@ -521,6 +553,90 @@ async function brewStage(page, grams, holdSec, label) {
     ok(await k.locator('.pourcard svg.pourchart').count() === 1, 'pour graph kept in the journal entry');
     ok(p6.errors.length === 0, 'no console errors with the live scale: ' + p6.errors.join(' | '));
     await p6.ctx.close();
+
+    // ------------------------------------------------ Blend Designer: several cups from one extraction
+    const p9 = await newPage(browser, 390); const z = p9.page;
+    await z.goto(BASE); await z.waitForSelector('.walk'); await act(z, 'walkDone');
+    await z.locator('details.sec summary', { hasText: 'Recipe' }).click();
+    await z.selectOption('select[data-field="refr"]', 'DiFluid R2 Extract'); await z.waitForTimeout(100);
+    await act(z, 'start');
+    for (const [g, h, id] of [[33, 30, 'E'], [69.9, 122, 'M'], [40, 31, 'L']]) {
+      await act(z, 'pourDone'); await z.clock.runFor(h * 1000); await act(z, 'valveOpen'); await z.clock.runFor(10_000); await act(z, 'flowStop');
+      await z.fill(`#w-${id}`, String(g)); await act(z, 'saveFraction'); await z.clock.runFor(5_000);
+    }
+    const dzOpen = async () => { if (!(await z.locator('details.designer').evaluate((d) => d.open))) await z.locator('details.designer summary').click(); };
+    await act(z, 'tab', '[data-v="mix"]');
+    ok(await z.locator('details.designer').count() === 1, 'Mix offers the Blend Designer before any cup is mixed');
+    await dzOpen();
+    ok(await z.locator('[data-act="dzMode"][data-v="equal-tds"]').isDisabled(), 'equal strength waits for R2 readings of every fraction');
+    const dzRows = () => z.locator('table.dzprev tbody tr').evaluateAll((trs) => trs.map((tr) => [...tr.children].map((c) => c.textContent.trim())));
+    let rows = await dzRows();
+    ok(rows.length === 2 && rows.every((r) => /read E\/M\/L/.test(r[4])), 'without readings: strength left unknown, never guessed');
+    const cupG = (r) => parseFloat(r[3]); const tds = (r) => parseFloat(r[4]);
+    ok(Math.abs(cupG(rows[0]) - cupG(rows[1])) < 0.05, `equal mass: both cups ${cupG(rows[0])} g — ${JSON.stringify(rows)}`);
+    ok(/Uses E 28\.[01] of 33\.0 g, M 69\.9 of 69\.9 g, L 40\.0 of 40\.0 g/.test(await z.locator('details.designer').textContent()), 'inventory used vs left, per fraction (B returns 70 % of its E share): ' + (/Uses[^.]*/.exec(await z.locator('details.designer').textContent()) || [''])[0]);
+    for (const [id, v] of [['E', '2.85'], ['M', '1.24'], ['L', '0.63']]) {
+      await act(z, 'r2Open', `[data-kind="fraction"][data-id="${id}"]`); await z.fill('#r2-input', v); await act(z, 'r2Add'); await act(z, 'r2Save');
+    }
+    await dzOpen();
+    rows = await dzRows();
+    ok(rows.every((r) => /[0-9.]+ %/.test(r[4])) && tds(rows[0]) > tds(rows[1]), 'with readings: each cup predicted from them; less E at equal mass is weaker');
+    await act(z, 'dzMode', '[data-v="equal-tds"]');
+    await z.fill('input[data-field="dz"][data-k="targetTds"]', '1.20'); await z.locator('input[data-field="dz"][data-k="targetTds"]').blur(); await z.waitForTimeout(100);
+    rows = await dzRows();
+    ok(rows.every((r) => r[4] === '1.20 %') && cupG(rows[0]) > cupG(rows[1]), 'equal strength: both 1.20 %, the stronger blend takes more water');
+    await z.fill('input[data-field="dz"][data-k="targetTds"]', '3'); await z.locator('input[data-field="dz"][data-k="targetTds"]').blur(); await z.waitForTimeout(100);
+    ok(/never concentrate/.test(await z.locator('details.designer').textContent()) && await z.locator('[data-act="dzApply"]').isDisabled(), 'a strength above the weakest cup is refused: water can only dilute');
+    await act(z, 'dzMode', '[data-v="water"]');
+    await z.fill('input[data-field="dz"][data-k="pct"][data-i="1"][data-f="E"]', '70');
+    await z.fill('input[data-field="dz"][data-k="pct"][data-i="0"][data-f="E"]', '70'); await z.locator('input[data-field="dz"][data-k="pct"][data-i="0"][data-f="E"]').blur();
+    await z.fill('input[data-field="dz"][data-k="water"][data-i="0"]', '22.5'); await z.locator('input[data-field="dz"][data-k="water"][data-i="0"]').blur();
+    await z.fill('input[data-field="dz"][data-k="water"][data-i="1"]', '10'); await z.locator('input[data-field="dz"][data-k="water"][data-i="1"]').blur(); await z.waitForTimeout(100);
+    rows = await dzRows();
+    ok(rows[0][5] === rows[1][5] && /%/.test(rows[0][5]) && tds(rows[1]) > tds(rows[0]), 'bypass study: same coffee, same delivered yield, the cup with less water is stronger');
+    ok(/45 g against 20 g in a full cup is 22\.5 g against 10\.0 g/.test(await z.locator('details.designer').textContent()), 'full-cup bypass translated to the per-cup water');
+    await z.screenshot({ path: path.join(SHOTS, '390-45-blend-designer.png'), fullPage: true });
+    await act(z, 'dzApply');
+    const made = await z.evaluate(() => { const s = window.__aliquot.state.sessions.at(-1); return { n: s.cups.length, codes: s.cups.map((c) => c.code), exp: s.experiment, conds: s.cups.map((c) => c.condition), fixed: s.cups.map((c) => c.fixedTargets) }; });
+    ok(made.n === 2 && made.codes.every((c) => /^\d{3}$/.test(c)) && made.exp.type === 'blend-design' && /water 22\.5 vs 10\.0 g/.test(made.exp.variable), 'two blind-coded cups made; the experiment records what differs: ' + made.exp.variable);
+    ok(['E', 'M', 'L'].every((id) => made.fixed[0][id] + made.fixed[1][id] <= { E: 33, M: 69.9, L: 40 }[id] + 1e-9), 'together the cups never take more of a fraction than was collected (34.95 g each of 69.9 g M is planned as 34.9, not 35.0): ' + JSON.stringify(made.fixed));
+    ok(await z.locator('details.designer').count() === 1 && await z.locator('.seg [data-act="cup"]').count() === 2, 'Mix now switches between the two coded cups');
+    ok(p9.errors.length === 0, 'no console errors in the Blend Designer: ' + p9.errors.join(' | '));
+    await p9.ctx.close();
+
+    // ------------------------------------------------ Learn: your own brews, organised; Repeat this brew
+    const p10 = await newPage(browser, 390); const lp = p10.page;
+    await lp.goto(BASE); await lp.waitForSelector('.walk'); await act(lp, 'walkDone');
+    const rfxL = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'fixtures', 'result.json'), 'utf8'));
+    await lp.evaluate((base) => {
+      const st = window.__aliquot.state; let t = Date.parse('2026-12-01T08:00:00+08:00');
+      const mk = (grind, liking, extra = {}) => { const s = JSON.parse(JSON.stringify(base)); s.id = 'L' + t; s.createdAt = t; s.cups[0].blendedAt = t + 6e4; s.bean = { name: 'Mt. Apo Adoin Espinosa' };
+        s.equipment.grinder.setting = grind; s.equipment.water = '100 % Le Minerale';
+        s.tastings = [60, 45].map((r, i) => ({ id: s.id + r, cupId: 'cup1', fractionId: null, at: t, round: r, liking: liking[i], intensity: { sweetness: liking[i] - 3, clarity: liking[i] - 4 }, descriptors: [] }));
+        Object.assign(s, extra); t += 864e5; st.sessions.push(s); return s; };
+      mk('4.2', [6, 6]); mk('4.0', [8, 7]);
+    }, rfxL.sessions.cupRead);
+    await act(lp, 'tab', '[data-v="journal"]');
+    ok(await lp.locator('.jseg [data-act="jview"]').count() === 2, 'Journal offers Brews and Learn');
+    await act(lp, 'jview', '[data-v="learn"]');
+    const lt = (await lp.locator('main').textContent()).replace(/\s+/g, ' ');
+    ok(/Mt\. Apo Adoin Espinosa \(2 brews\)/.test(lt) && /2 brews, 2 cups: 2 read with the R2, 2 tasted/.test(lt), 'Learn: one coffee, counted, readings and tastings told apart');
+    ok(/Next experiment/.test(lt) && /Repeat your best-liked Mt\. Apo Adoin Espinosa brew exactly/.test(lt) && /observation; the same result twice is a finding/.test(lt), 'next experiment: repeat the best brew before trusting it');
+    ok(await lp.locator('svg.learnchart .lp').count() === 4 && /Cup strength, % TDS \(R2\)/.test(lt), 'one chart: liking against measured strength, a mark per tasting');
+    ok(/What changed since the previous brew/.test(lt) && /Grind1Zpresso ZP6 Special 4\.21Zpresso ZP6 Special 4\.0/.test(lt.replace(/ (?=1Zpresso)/g, '')) && /Unchanged: recipe, dose/.test(lt), 'what changed: only the grind, the rest listed as unchanged');
+    ok(/single observation/.test(lt) && /Grind: 1Zpresso ZP6 Special 4\.2 → 1Zpresso ZP6 Special 4\.0/.test(lt), 'evidence: the grind change marked a single observation');
+    ok(/Higher strength is not assumed to be better/.test(lt), 'no assumption that stronger or more extracted is better');
+    await lp.screenshot({ path: path.join(SHOTS, '390-46-learn.png'), fullPage: true });
+    await tap(lp, '.next-exp [data-act="repeatBrew"]'); await lp.waitForTimeout(150);
+    const rb = (await lp.locator('main').textContent()).replace(/\s+/g, ' ');
+    ok(/Repeating Mt\. Apo Adoin Espinosa/.test(rb) && /same recipe, equipment and blend/.test(rb) && await lp.locator('input[data-key="setting"]').inputValue() === '4.0', 'Repeat this brew: Brew is set up from that brew, grind 4.0, measurements empty');
+    await act(lp, 'start');
+    const rep = await lp.evaluate(() => { const st = window.__aliquot.state; const s = st.sessions.find((x) => x.id === st.activeId);
+      return { bean: s.bean.name, grind: s.equipment.grinder.setting, water: s.equipment.water, e: s.cups[0].plan.E, bypass: s.cups[0].bypassPlan.map((b) => b.grams), collected: s.fractions.map((f) => f.collected), tastings: s.tastings.length, tds: s.cups[0].measuredCupTds, repeatOf: s.repeatOf }; });
+    ok(rep.bean === 'Mt. Apo Adoin Espinosa' && rep.grind === '4.0' && rep.water === '100 % Le Minerale' && rep.e.mode === 'percent' && rep.e.value === 65 && rep.bypass.join('+') === '15+30', 'the repeat carries recipe, equipment and blend (E 65 %, 15 + 30 g water)');
+    ok(rep.collected.every((c) => c === null) && rep.tastings === 0 && rep.tds === null && /^L/.test(rep.repeatOf), 'and every measurement starts empty');
+    ok(p10.errors.length === 0, 'no console errors in Learn and Repeat: ' + p10.errors.join(' | '));
+    await p10.ctx.close();
 
     // ------------------------------------------------ Bluetooth: a stalled list, refusals, drops, the wrong device
     const p8 = await newPage(browser, 390);
@@ -658,11 +774,21 @@ async function brewStage(page, grams, holdSec, label) {
     // update: only after a version was already in control, and never mid-brew
     await f.evaluate(() => navigator.serviceWorker.ready); await f.reload(); await f.waitForSelector('[data-act="start"]');
     ok(await f.evaluate(() => !!navigator.serviceWorker.controller), 'service worker in control after a reload');
+    await f.context().setOffline(true);
+    const offline = await f.evaluate(async () => {
+      const asset = await fetch('not-cached-module.js').then((r) => r.headers.get('content-type') || `status ${r.status}`, () => 'failed');
+      const core = await fetch('core.js').then((r) => r.headers.get('content-type'), () => 'failed');
+      return { asset, core };
+    });
+    ok(offline.asset === 'failed' && /javascript/.test(offline.core), `offline: a missing script fails as itself (${offline.asset}); cached scripts still load (${offline.core})`);
+    await f.goto(BASE + 'not-a-cached-page'); await f.waitForSelector('nav.tabs');
+    ok(await f.locator('nav.tabs').count() === 1, 'offline: navigating to an uncached page still opens the app');
+    await f.context().setOffline(false); await f.goto(BASE); await f.waitForSelector('[data-act="start"]');
     await f.evaluate(() => navigator.serviceWorker.dispatchEvent(new Event('controllerchange'))); await f.waitForTimeout(100);
     ok(await f.locator('.banner.update').count() === 1 && await f.locator('.banner.update [data-act="reload"]').count() === 1, 'a new version offers Reload');
     await act(f, 'start');
     ok(await f.locator('.banner.update').count() === 0, 'no update banner mid-brew');
-    ok(p7.errors.every((e) => /boom from a test|sheet boom|requestDevice\(\) chooser/.test(e)), 'only the deliberate errors logged: ' + p7.errors.join(' | '));
+    ok(p7.errors.every((e) => /boom from a test|sheet boom|requestDevice\(\) chooser|ERR_FAILED|ERR_INTERNET_DISCONNECTED/.test(e)), 'only the deliberate errors logged: ' + p7.errors.join(' | '));
     await p7.ctx.close();
     console.log(`E2E OK — ${checks} checks passed. Screenshots in test-results/`);
   } catch (e) {

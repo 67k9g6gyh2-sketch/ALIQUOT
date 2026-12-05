@@ -24,9 +24,9 @@ struct BrewPositionView: View {
             if let c = est.central {
                 LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
                     tile("Cup strength", "≈ \(fmt2(c.cupTdsPercent)) %", est.cupTds.map { "TDS · range \(fmt2($0.lowerBound))–\(fmt2($0.upperBound))" } ?? "")
-                    tile("Extraction (served cup)", "≈ \(fmt1(c.servedYieldPercent)) %", est.servedYield.map { "range \(fmt1($0.lowerBound))–\(fmt1($0.upperBound))" } ?? "")
-                    tile("Whole brew, all of E/M/L", "≈ \(fmt2(c.wholeBrewTdsPercent)) %", "TDS at \(fmt1(c.recoveredYieldPercent)) % extraction")
-                    tile("From grounds incl. bed liquid", "≈ \(fmt1(c.groundsExtractionPercent)) %", est.groundsExtraction.map { "range \(fmt1($0.lowerBound))–\(fmt1($0.upperBound))" } ?? "")
+                    tile("Delivered yield", "≈ \(fmt1(c.servedYieldPercent)) %", est.servedYield.map { "range \(fmt1($0.lowerBound))–\(fmt1($0.upperBound))" } ?? "")
+                    tile("Model: all fractions combined, no bypass", "≈ \(fmt2(c.wholeBrewTdsPercent)) %", "TDS at \(fmt1(c.recoveredYieldPercent)) % extraction")
+                    tile("Model: total extraction from the grounds, incl. bed liquid", "≈ \(fmt1(c.groundsExtractionPercent)) %", est.groundsExtraction.map { "range \(fmt1($0.lowerBound))–\(fmt1($0.upperBound))" } ?? "")
                 }
             } else {
                 Text("Theoretical position unavailable: \(est.reasons.joined(separator: "; "))").font(.footnote)
