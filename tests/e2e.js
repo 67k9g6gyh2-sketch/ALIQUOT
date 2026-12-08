@@ -778,7 +778,8 @@ async function brewStage(page, grams, holdSec, label) {
     const offline = await f.evaluate(async () => {
       const asset = await fetch('not-cached-module.js').then((r) => r.headers.get('content-type') || `status ${r.status}`, () => 'failed');
       const core = await fetch('core.js').then((r) => r.headers.get('content-type'), () => 'failed');
-      return { asset, core };
+      const lab = await fetch('lab.js').then((r) => r.headers.get('content-type'), () => 'failed');
+      return { asset, core: /javascript/.test(core) && /javascript/.test(lab) ? core : `core ${core}, lab ${lab}` };
     });
     ok(offline.asset === 'failed' && /javascript/.test(offline.core), `offline: a missing script fails as itself (${offline.asset}); cached scripts still load (${offline.core})`);
     await f.goto(BASE + 'not-a-cached-page'); await f.waitForSelector('nav.tabs');
