@@ -592,3 +592,80 @@ svg.learnchart .lp.blind { fill: var(--ink); }
 table.evid td { font-size: 0.85rem; }
 tr.changed td { font-weight: 600; }
 .btn.repeat { margin: -4px 0 10px; }
+
+/* ---- 1.10 lab notebook: editing, cup changes, dilution, ledger, next steps ---- */
+.tag.derived { color: var(--ink); border-style: solid; background: var(--sunk); }
+.jhead { display: flex; align-items: center; gap: 10px; }
+.jhead h1 { flex: 1; }
+.jsearch { margin: 8px 0 4px; }
+.jsearch input[type="search"] { width: 100%; }
+.edtools { margin: 6px 0 10px; gap: 8px; }
+.edsec > .body { display: grid; gap: 4px; }
+.edblock { border-top: 1px solid var(--rule); padding: 10px 0 6px; }
+.edblock:first-child { border-top: 0; padding-top: 0; }
+.edblock h4 { margin: 0 0 6px; font-size: 1rem; display: flex; align-items: center; gap: 8px; }
+.edblock h4 .sw { width: 12px; height: 12px; border-radius: 3px; background: var(--frac, var(--edge)); }
+.ef.changed > span { color: var(--ink); }
+.ef .was { font-size: .8rem; color: var(--pencil); font-style: italic; margin-left: 4px; }
+label.field.check { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+label.field.check > span { margin: 0; }
+label.field.check input { width: 24px; height: 24px; }
+.txnrow { gap: 6px; margin: 4px 0; flex-wrap: wrap; }
+.txnrow select { max-width: 150px; }
+.tastrow { gap: 6px; padding: 6px 0; border-bottom: 1px solid var(--rule); }
+.checks p { margin: 4px 0; }
+ol.revs { list-style: none; padding: 0; margin: 0; }
+ol.revs li { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; padding: 8px 0; border-bottom: 1px solid var(--rule); }
+ol.revs li > span:first-child { grid-column: 1; }
+ol.revs li > .small { grid-column: 1; }
+ol.revs li > .btn { grid-column: 2; grid-row: 1 / span 2; align-self: center; }
+.cupstates table.states td, .cupstates table.states th { padding: 6px 4px; vertical-align: top; }
+.cupstates tr.cur td { font-weight: 600; }
+.cupstates sup { font-size: .65rem; color: var(--pencil); margin-left: 1px; }
+.ccbtns { gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+.ccform { border-top: 1px solid var(--rule); margin-top: 8px; padding-top: 8px; }
+.dillab table.dil tr.mine td { font-weight: 600; }
+.dillab table.dil tr.mine td:first-child::after { content: " ·"; color: var(--pencil); }
+.body.nopad { padding: 0; }
+.body.nopad > .card { margin: 0; border: 0; box-shadow: none; }
+svg.dilchart { width: 100%; height: auto; display: block; margin: 6px 0 2px; }
+.dl-grid { stroke: var(--rule); stroke-width: 1; }
+.dl-tick, .dl-ax { fill: var(--pencil); font: 10px var(--sans); }
+.dl-band { fill: var(--sunk); stroke: var(--edge); stroke-dasharray: 3 3; }
+.dl-line { fill: none; stroke: var(--m); stroke-width: 2.5; }
+.dl-pt { fill: var(--sheet); stroke: var(--m); stroke-width: 1.5; }
+.dl-now { fill: var(--e); }
+svg.massdiag { width: 100%; height: auto; display: block; margin: 4px 0; }
+.md-h { fill: var(--pencil); font: 600 10px var(--sans); }
+.md-l { fill: var(--ink); font: 600 11px var(--sans); }
+.md { stroke: var(--sheet); stroke-width: .8; }
+.md.cup0, .key.cup0 { fill: var(--e); background: var(--e); }
+.md.cup1, .key.cup1 { fill: var(--m); background: var(--m); }
+.md.cup2, .key.cup2 { fill: var(--l); background: var(--l); }
+.md.cup3, .key.cup3 { fill: var(--scn); background: var(--scn); }
+.md.res, .key.res { fill: var(--sunk); background: var(--sunk); stroke: var(--edge); }
+.md.smp, .key.smp { fill: var(--pencil); background: var(--pencil); }
+.md.lost, .key.lost { fill: var(--danger); background: var(--danger); }
+.md.water, .key.water { fill: var(--water); background: var(--water); }
+.md-cup { fill: var(--ink); }
+.legend .key { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin: 0 3px 0 8px; vertical-align: -1px; border: 1px solid var(--rule); }
+.legend .key:first-child { margin-left: 0; }
+.ledger td .inferred { font-style: italic; }
+.recs details.rec > summary { font-weight: 600; }
+.recs dl.rec { grid-template-columns: 84px 1fr; }
+.recs dl.rec dd { margin-bottom: 6px; }
+.smode { align-items: center; gap: 8px; margin-bottom: 4px; }
+.scale5.q button { min-width: 44px; }
+.dgroup { margin: 10px 0 4px; }
+.rounds { gap: 6px; flex-wrap: wrap; align-items: center; margin: 14px 0 4px; }
+.labtoggle[aria-pressed="true"] { background: var(--ink); color: var(--on-ink); }
+.recs dl.rec dd { text-align: left; }
+.legend { line-height: 1.9; }
+.cstates { margin: 4px 0 6px; }
+.cstate { padding: 8px 0; border-bottom: 1px solid var(--rule); }
+.cstate.cur .lbl, .cstate.cur .cs2 b { font-weight: 700; }
+.cs1, .cs2 { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.cs1 .lbl { flex: 1; }
+.cs2 { margin-top: 2px; }
+.cs2 > span:first-child { flex: 1; }
+.cs2 .btn { margin-left: auto; }

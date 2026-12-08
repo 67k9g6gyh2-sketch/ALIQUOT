@@ -1,6 +1,6 @@
-# Verification and limitations report — ALIQUOT 1.9.0
+# Verification and limitations report — ALIQUOT 1.10.0
 
-**Date:** 5 December 2026 · **App:** 1.9.0 · **Core:** 1.8.0 (native core 1.7.0) · **Schema:** 1 (unchanged; earlier journals open as-is)
+**Date:** 8 December 2026 · **App:** 1.10.0 · **Core:** 1.10.0, lab layer 1.10.0 (native core 1.7.0) · **Schema:** 1 (unchanged; earlier journals open as-is)
 
 This report separates what was actually checked from what was only written. Nothing below claims an iPhone or a scale was tested.
 
@@ -16,6 +16,35 @@ This report separates what was actually checked from what was only written. Noth
 | TIMEMORE protocol layout | Official repository document, read 28 Nov 2026 | Service FFF0, notify FFF1, write FFF2, A5 5A framing, Int32 big-endian weight every 100 ms |
 | Swift core (`swift test`, GitHub Actions macOS 15, Xcode 16.4, Swift 6.1) | Same fixtures as the JS tests | 53/53: golden fixture, classic chart geometry and cell names, end-of-brew result parity (cup read, fractions only, cup only, unread, with history), pour-detection parity with JS (simulated TIMEMORE traces), scale trace kept through a journal round trip, model, percolation-model and HyTrac-recipe parity with JS (Lee & Chang benchmark included), expected-taste and R2-reading parity with JS, scenario grid parity with JS, properties, a real web-edition export decoded and re-encoded losslessly with matching checksum, recipe parity, 12 reference BLE frames, fragmentation/corruption, calibration, stable-weight logic |
 | Native app compiles | `xcodebuild` for iOS Simulator and for device (unsigned) | Both `BUILD SUCCEEDED`; unsigned `.ipa` published as the `ios-build` artifact |
+
+## New in 1.10.0 — a laboratory notebook that follows how you actually brewed (8 December 2026)
+
+Validated against a real brew: 15.0 g; E 34.2 g (22.2 g used, 12.0 g reserved), M 67.6 g, L 39.0 g; 8 g room + 13 g hot water; 149.8 g weighed at 1.80 % (two readings, SD 0.01, 27.2 °C).
+
+| What | How | Result |
+|---|---|---|
+| Delivered yield of the real brew | `tests/lab.test.js` | 2.6964 g of solids, 17.976 % delivered; the model's ~1.2 % stays labelled model |
+| Dilution table | `tests/lab.test.js` | 1.60 → 18.7 g / 168.5 g … 1.25 → 65.9 g / 215.7 g, every row as calculated by hand; a higher target is refused as "needs more coffee" |
+| Water added to the finished cup | lab tests + browser | +36.2 g → 186.0 g at 1.450 % (derived from the reading); delivered yield unchanged at 17.976 %; a later reading is measured and shown beside the derived value |
+| Editing after brewing | lab tests + browser | Dose, weighed cup, a fraction mass, a fraction reading added after tasting and then replaced: each recorded with the value it replaced, restorable, every result recalculated |
+| Unplanned and accidental pours, extra fraction, skipped stage | lab tests + browser | 80 g + 12 g = 92 g; deleting the pour returns 80 g; the model sees the real water |
+| Ledger | lab tests | Collected = cups + left + sampled + discarded + lost, to the gram; one unread fraction is inferred from the cup reading and labelled inferred |
+| Temperature plan | lab tests | Energy balance lands on the target; impossible targets are clamped and say so; an unknown temperature is reported, never assumed |
+| Calibration | lab tests | The real brew read ~52 % above the model's central value; tracked, the model itself unchanged |
+| Recommendations | lab tests | Order: measurement, strength, dilution, composition, matched strength, extraction, water, bean. Grind waits while strength is out of range |
+| Aliquot strength test | browser | Three coded 30 g aliquots made from one cup, tasted blind |
+| Export and restore | browser | History, cup changes and lab settings survive an empty-app restore field for field; schema still 1 |
+| Old records | lab tests + browser | Reading a record never writes defaults into it; core still evaluates the cup as first mixed, so 1.9 and 1.8 read a 1.10 record safely |
+| Totals | — | 93 unit tests and 261 browser checks (the new screens at 390 px and 320 px), no console errors |
+
+**Not done or not validated**
+
+- No iPhone, scale or refractometer was used. The browser tests simulate a phone-sized Chrome.
+- The native app keeps 1.10 records losslessly but has none of the 1.10 screens.
+- Split and merge of fractions are not built; add a fraction and edit the masses instead.
+- The 2023 sensory chart is not drawn: its fitted surfaces are not available here, and none are invented.
+- Temperature planning ignores cooling over time unless you enter it; a thermometer reading replaces the estimate.
+- Preference analysis is descriptive (counts, ranges, rank correlation). It names no optimum below eight tastings per variable.
 
 ## New in 1.9.0 — experiments you can trust (audit response, 5 December 2026)
 

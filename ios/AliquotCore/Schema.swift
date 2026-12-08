@@ -40,6 +40,9 @@ public struct WeightRecord: Codable, Equatable {
     public var stabilityQuality: String?
     public var confirmationStatus: String?
     public var correctedFrom: CorrectedFrom?
+    /// web 1.10: a stage total built from a planned amount plus unplanned pours
+    public var baseNominal: Bool? = nil
+    public var note: String? = nil
 
     public init(valueGrams: Double, provenance: String, recordedAt: Double? = nil, origin: String? = nil,
                 deviceIdentifier: String? = nil, sensorChannel: String? = nil, streamSequence: Double? = nil,
@@ -51,7 +54,17 @@ public struct WeightRecord: Codable, Equatable {
 }
 
 public struct RecipeRef: Codable, Equatable { public var id: String; public var name: String; public var version: String; public var note: String? }
-public struct Bean: Codable, Equatable { public var name: String }
+public struct Bean: Codable, Equatable {
+    public var name: String
+    // web 1.10: the bean record (all optional, kept as entered)
+    public var origin: String? = nil
+    public var species: String? = nil
+    public var variety: String? = nil
+    public var process: String? = nil
+    public var roastLevel: String? = nil
+    public var roastDate: String? = nil
+    public init(name: String) { self.name = name }
+}
 public struct Grinder: Codable, Equatable { public var name: String?; public var setting: String? }
 public struct TempSetting: Codable, Equatable { public var value: Double?; public var provenance: String }
 public struct Equipment: Codable, Equatable {
@@ -60,6 +73,8 @@ public struct Equipment: Codable, Equatable {
     public var filter: String?
     public var kettleTempC: TempSetting
     public var water: String?
+    /// Conductivity-meter ppm of the brew water (web 1.10). Not comparable to refractometric coffee TDS.
+    public var waterTdsPpm: Double? = nil
 }
 
 public struct StageEvents: Codable, Equatable {
@@ -86,6 +101,9 @@ public struct Stage: Codable, Equatable {
     public var fractionIds: [String]
     public var pulses: [Pulse]? = nil          // percolation: pour schedule (cumulative grams by time)
     public var switchAtSec: [Double]? = nil    // percolation: suggested vessel-switch times
+    /// web 1.10: unplanned pours and a skipped stage, kept as recorded
+    public var extraPours: JSONValue? = nil
+    public var skipped: Bool? = nil
 }
 
 /// One pour in a percolation schedule: by `atSec` on the brew clock, pour until `toGrams` in total.
@@ -103,6 +121,8 @@ public struct LedgerTransaction: Codable, Equatable {
     public var grams: Double
     public var at: Double?
     public var note: String?
+    /// web 1.10: tasting | refractometer | spill | transfer | discard | other
+    public var reason: String? = nil
 }
 
 /// Refractometer details behind a measured TDS (DiFluid R2 Extract). Absent fields are omitted, never null.
@@ -176,6 +196,7 @@ public struct Allocation: Codable, Equatable {
     public var grams: Double
     public var spec: SelectionSpec?
     public var at: Double?
+    public var edited: Bool? = nil
 }
 
 public struct BypassStream: Codable, Equatable {
@@ -193,6 +214,11 @@ public struct OtherAddition: Codable, Equatable {
     public var label: String?
     public var grams: Double
     public var solidsGrams: Double?
+    /// web 1.10: an aliquot taken from another cup
+    public var solidsBasis: String? = nil
+    public var beverageYieldPercent: Double? = nil
+    public var sourceCupId: String? = nil
+    public var sourceStateId: String? = nil
 }
 
 public struct Reconciliation: Codable, Equatable { public var type: String; public var at: Double? }
@@ -225,6 +251,9 @@ public struct Cup: Codable, Equatable {
     public var condition: String?
     /// Blend Designer settings of a cup (web 1.9): kept as-is so records survive web → native → web.
     public var design: JSONValue? = nil
+    /// Changes after mixing (web 1.10): water added, coffee returned or removed, each with its own readings.
+    public var mods: JSONValue? = nil
+    public var measuredTempC: Double? = nil
 }
 
 public struct ScenarioSettings: Codable, Equatable {
@@ -248,6 +277,11 @@ public struct Tasting: Codable, Equatable {
     public var liking: Double?
     public var descriptors: [String]
     public var note: String?
+    // web 1.10: pleasantness kept apart from intensity; the cup state tasted; "room" rounds
+    public var quality: [String: Double]? = nil
+    public var stateId: String? = nil
+    public var roundLabel: String? = nil
+    public var mode: String? = nil
 }
 
 public struct PreferenceCode: Codable, Equatable { public var cupId: String; public var code: String? }
@@ -257,6 +291,7 @@ public struct Preference: Codable, Equatable {
     public var round: Double?
     public var preferredCupId: String?
     public var codes: [PreferenceCode]?
+    public var roundLabel: String? = nil
 }
 
 public struct LogEntry: Codable, Equatable {
@@ -295,10 +330,16 @@ public struct Session: Codable, Equatable, Identifiable {
     public var scaleTrace: ScaleTrace? = nil
     /// The brew this one repeats ("Repeat this brew", web 1.9).
     public var repeatOf: String? = nil
+    /// web 1.10 lab notebook: edit history (each change with the value it replaced), tags, conclusion, copy origin.
+    public var revisions: JSONValue? = nil
+    public var tags: [String]? = nil
+    public var conclusion: String? = nil
+    public var duplicateOf: String? = nil
 
     enum CodingKeys: String, CodingKey {
         case id, schemaVersion, edition, appVersion, coreVersion, createdAt, updatedAt, status, starred, recipe, bean, dose,
-             equipment, brewStartAt, stages, stageIndex, fractions, cups, scenario, tastings, preferences, temps, log, notes, experiment, scaleTrace, repeatOf
+             equipment, brewStartAt, stages, stageIndex, fractions, cups, scenario, tastings, preferences, temps, log, notes, experiment, scaleTrace, repeatOf,
+             revisions, tags, conclusion, duplicateOf
     }
 
     public init(id: String, schemaVersion: Int, edition: String?, appVersion: String?, coreVersion: String?, createdAt: Double,
@@ -345,6 +386,10 @@ public struct Session: Codable, Equatable, Identifiable {
         experiment = try c.decodeIfPresent(JSONValue.self, forKey: .experiment)
         scaleTrace = try c.decodeIfPresent(ScaleTrace.self, forKey: .scaleTrace)
         repeatOf = try c.decodeIfPresent(String.self, forKey: .repeatOf)
+        revisions = try c.decodeIfPresent(JSONValue.self, forKey: .revisions)
+        tags = try c.decodeIfPresent([String].self, forKey: .tags)
+        conclusion = try c.decodeIfPresent(String.self, forKey: .conclusion)
+        duplicateOf = try c.decodeIfPresent(String.self, forKey: .duplicateOf)
     }
 }
 

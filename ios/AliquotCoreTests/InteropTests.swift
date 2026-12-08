@@ -29,6 +29,50 @@ final class CanonicalJSONTests: XCTestCase {
         XCTAssertEqual(try CanonicalJSON.string(back.strippingNulls()), try CanonicalJSON.string(raw.strippingNulls()))
     }
 
+    func testWeb110FieldsSurviveTheRoundTrip() throws {
+        // web 1.10 lab notebook: edit history, bean record, unplanned pours, reasons, cup changes, aliquots,
+        // pleasantness scores and room-temperature rounds must all survive web → native → web
+        let exp = try fixture("web-export-sample.json")
+        guard case .object(var s0) = Journal.validateImport(exp).sessions[0],
+              case .array(var cups) = s0["cups"]!, case .object(var c0) = cups[0],
+              case .array(var stages) = s0["stages"]!, case .object(var st0) = stages[0],
+              case .array(var fracs) = s0["fractions"]!, case .object(var f0) = fracs[0],
+              case .array(var tastings) = s0["tastings"]!, case .object(var t0) = tastings[0],
+              case .object(var bean) = s0["bean"]!, case .object(var eq) = s0["equipment"]!,
+              case .array(var allocs) = c0["allocations"]!, case .object(var a0) = allocs[0] else { return XCTFail("sample export changed shape") }
+        let rev: JSONValue = .object(["id": .string("rev-1"), "at": .number(1795824300000), "op": .string("set"),
+            "path": .array([.string("dose"), .string("valueGrams")]), "from": .number(15), "to": .number(15.2), "index": .null, "reason": .string("reweighed"), "label": .string("Dose")])
+        s0["revisions"] = .array([rev]); s0["tags"] = .array([.string("dilution")]); s0["conclusion"] = .string("Dilute first."); s0["duplicateOf"] = .string("orig")
+        bean["origin"] = .string("Mt. Apo, Philippines"); bean["variety"] = .string("Catimor"); bean["process"] = .string("honey"); bean["roastLevel"] = .string("light"); bean["roastDate"] = .string("2026-11-20")
+        s0["bean"] = .object(bean); eq["waterTdsPpm"] = .number(52); s0["equipment"] = .object(eq)
+        st0["extraPours"] = .array([.object(["id": .string("pour-1"), "grams": .number(10), "at": .number(1795824001000), "note": .string("")])])
+        st0["skipped"] = .bool(false)
+        st0["water"] = .object(["valueGrams": .number(70), "provenance": .string("scenario"), "origin": .string("pours"), "baseNominal": .bool(true), "recordedAt": .number(1795824001000), "note": .string("planned 60 g + 10 g extra")])
+        stages[0] = .object(st0); s0["stages"] = .array(stages)
+        f0["transactions"] = .array([.object(["id": .string("x1"), "type": .string("loss"), "reason": .string("discard"), "grams": .number(2), "at": .number(1795824290000), "note": .string("Discarded")])])
+        fracs[0] = .object(f0); s0["fractions"] = .array(fracs)
+        a0["edited"] = .bool(true); allocs[0] = .object(a0); c0["allocations"] = .array(allocs)
+        c0["measuredTempC"] = .number(68)
+        c0["mods"] = .array([.object(["id": .string("mod-1"), "at": .number(1795824400000), "label": .string("+36.2 g water"), "water": .array([.object(["grams": .number(36.2), "tempC": .number(92), "label": .string("Hot water")])]),
+            "fractions": .array([]), "removeGrams": .null, "note": .string(""), "reading": .object(["value": .number(0.0146), "provenance": .string("measured_tds"), "instrument": .string("DiFluid R2 Extract"), "recordedAt": .number(1795824500000)])])])
+        c0["other"] = .array([.object(["id": .string("src"), "label": .string("From Cup"), "grams": .number(30), "solidsGrams": .number(0.54), "solidsBasis": .string("derived"),
+            "beverageYieldPercent": .number(17.976), "sourceCupId": .string("cup1"), "sourceStateId": .string("base")])])
+        cups[0] = .object(c0); s0["cups"] = .array(cups)
+        t0["quality"] = .object(["bitterness": .number(4)]); t0["stateId"] = .string("mod-1"); t0["roundLabel"] = .string("room"); t0["mode"] = .string("advanced")
+        tastings[0] = .object(t0); s0["tastings"] = .array(tastings)
+        s0["preferences"] = .array([.object(["id": .string("p1"), "at": .number(1795824600000), "round": .null, "roundLabel": .string("room"), "preferredCupId": .string("cup1"), "codes": .array([])])])
+        let raw = JSONValue.object(s0)
+        let s = try raw.decode(Session.self)
+        XCTAssertEqual(s.tags, ["dilution"])
+        XCTAssertEqual(s.bean.variety, "Catimor")
+        XCTAssertEqual(s.equipment.waterTdsPpm, 52)
+        XCTAssertEqual(s.fractions[0].transactions[0].reason, "discard")
+        XCTAssertEqual(s.tastings[0].quality?["bitterness"], 4)
+        XCTAssertNotNil(s.cups[0].mods)
+        let back = try JSONValue.from(s)
+        XCTAssertEqual(try CanonicalJSON.string(back.strippingNulls()), try CanonicalJSON.string(raw.strippingNulls()))
+    }
+
     func testWebExportValidatesDecodesAndRoundTrips() throws {
         let exp = try fixture("web-export-sample.json")
         let check = Journal.validateImport(exp)

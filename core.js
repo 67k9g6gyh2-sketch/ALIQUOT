@@ -19,7 +19,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const CORE_VERSION = '1.8.0';
+  const CORE_VERSION = '1.10.0';
   const SCHEMA_VERSION = 1;
   const EPS = 1e-9;
 
@@ -111,6 +111,14 @@
         if (a.fractionId !== id) continue;
         const g = mass(a.grams, `${cup.id}.${id}`, issues);
         if (g !== null) allocations.push({ cupId: cup.id, grams: g });
+      }
+      // fraction returned to a cup after it was mixed (web 1.10 cup changes)
+      for (const m of cup.mods || []) {
+        for (const a of m.fractions || []) {
+          if (a.fractionId !== id) continue;
+          const g = mass(a.grams, `${cup.id}.${m.id || 'change'}.${id}`, issues);
+          if (g !== null) allocations.push({ cupId: cup.id, grams: g, later: true });
+        }
       }
     }
     const allocated = sum(allocations.map((a) => a.grams));

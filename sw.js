@@ -1,6 +1,6 @@
 /* ALIQUOT service worker: cache-first, same-origin only, versioned. */
-const VERSION = 'aliquot-web-1.9.0';
-const ASSETS = ['./', 'index.html', 'styles.css', 'core.js', 'app.js', 'manifest.webmanifest', 'bibliography.json',
+const VERSION = 'aliquot-web-1.10.0';
+const ASSETS = ['./', 'index.html', 'styles.css', 'core.js', 'lab.js', 'app.js', 'manifest.webmanifest', 'bibliography.json',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png', 'icons/apple-touch-icon.png',
   'fonts/Bitter-var.woff', 'fonts/FiraSans-Regular.woff', 'fonts/FiraSans-SemiBold.woff'];
 self.addEventListener('install', (e) => {

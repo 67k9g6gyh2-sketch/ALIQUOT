@@ -19,6 +19,8 @@ Both editions read and write the same journal file (`aliquot-journal`, schema 1,
 
 ```
 core.js                 calculation core (reference) — pure functions, no UI
+lab.js                  lab notebook layer (web): edit history, cup changes, dilution, temperature,
+                        ledger, calibration, recommendations — pure functions on top of core.js
 app.js, index.html,     web edition UI, offline service worker
 styles.css, sw.js
 fixtures/               shared test data: golden fixture, scenario grid, canonical-JSON vectors,

@@ -224,12 +224,12 @@ async function brewStage(page, grams, holdSec, label) {
       && await page.evaluate(() => window.__aliquot.state.sessions.length) === n1, 'tampered file rejected for its checksum, with no way to apply it');
     await act(page, 'importCancel');
     await page.screenshot({ path: path.join(SHOTS, '390-10-journal.png'), fullPage: true });
-    ok(await page.locator('button.entry .tag.model').count() >= 1, 'journal rows show the model position');
+    ok(await page.locator('button.entry .pos .tag').count() >= 1, 'journal rows show the cup position with how it is known');
     ok(await page.locator('button.entry').first().textContent().then((t) => /♥ 7/.test(t)), 'journal rows show liking');
     await act(page, 'tab', '[data-v="brew"]');
-    ok(await page.locator('.entry.lastbrew').textContent().then((t) => /Last brew/.test(t) && /model/i.test(t)), 'Brew home shows the last brew');
+    ok(await page.locator('.entry.lastbrew').textContent().then((t) => /Last brew/.test(t) && /model|measured|readings/i.test(t)), 'Brew home shows the last brew with how its strength is known');
     await act(page, 'openEntry');
-    ok(await page.locator('main').textContent().then((t) => /Fractions \(g\)/.test(t)), 'last-brew card opens the journal entry');
+    ok(await page.locator('main').textContent().then((t) => /Where every gram went/.test(t) && /Edit brew/.test(t)), 'last-brew card opens the journal entry');
     {
       const rc = page.locator('details.research').first();
       ok(await rc.count() === 1 && !(await rc.evaluate((d) => d.open)), 'journal: drip-study maps kept as an optional, closed research comparison');
@@ -790,6 +790,163 @@ async function brewStage(page, grams, holdSec, label) {
     ok(await f.locator('.banner.update').count() === 0, 'no update banner mid-brew');
     ok(p7.errors.every((e) => /boom from a test|sheet boom|requestDevice\(\) chooser|ERR_FAILED|ERR_INTERNET_DISCONNECTED/.test(e)), 'only the deliberate errors logged: ' + p7.errors.join(' | '));
     await p7.ctx.close();
+    // ------------------------------------------------ 1.10 lab notebook: the 15 g brew of December 2026
+    {
+      const C0 = require('../core.js');
+      const sample = require('../fixtures/web-export-sample.json');
+      const src = JSON.parse(JSON.stringify((typeof sample.payload === 'string' ? JSON.parse(sample.payload) : sample.payload).sessions[0]));
+      src.bean = { name: 'Mt. Apo Adoin Espinosa' }; src.dose.valueGrams = 15; src.status = 'complete';
+      const col = { E: 34.2, M: 67.6, L: 39.0 };
+      for (const fr of src.fractions) { fr.collected.valueGrams = col[fr.id]; fr.concentration = { value: null, provenance: 'missing' }; fr.transactions = []; }
+      const c0 = src.cups[0];
+      c0.allocations = [['E', 22.2], ['M', 67.6], ['L', 39.0]].map(([fractionId, grams]) => ({ fractionId, grams, at: 1 }));
+      c0.steps = c0.steps.map((st) => (st.kind === 'fraction' ? { ...st, actualGrams: col[st.ref] === 34.2 ? 22.2 : col[st.ref] } : st));
+      c0.bypass = [{ id: 'room', label: 'Room-temperature water', grams: 8, tempC: null }, { id: 'hot', label: 'Hot water', grams: 13, tempC: null, nominalTempC: 90 }];
+      c0.measuredFinalMass = { valueGrams: 149.8, provenance: 'observed_manual' }; c0.reconciliation = null;
+      c0.measuredCupTds = C0.refractometerRecord({ values: [1.79, 1.81], mode: 'single', origin: 'manual', sampleTempC: 27.2 }, c0.blendedAt + 1);
+      src.tastings = [{ id: 't-real', cupId: 'cup1', fractionId: null, at: c0.blendedAt + 60000, round: 60, nominalTempC: 60, measuredTempC: null, minutesSinceBlend: 1, blindCode: null,
+        intensity: { sweetness: 4 }, liking: 6, descriptors: ['bitter orange', 'intense'], note: 'sweet, bitter-orange aftertaste' }];
+      const realFile = path.join(SHOTS, 'brew-15g.json');
+      fs.writeFileSync(realFile, JSON.stringify(await C0.buildExport({ sessions: [src], legacy: [], waters: [] }, 'web', 'e2e')));
+      const p11 = await newPage(browser, 390); const q = p11.page;
+      const S = () => q.evaluate(() => JSON.parse(JSON.stringify(window.__aliquot.state.sessions[0])));
+      const blurFill = async (sel, v) => { const el = q.locator(sel).first(); await el.fill(String(v)); await el.press('Tab'); await q.waitForTimeout(150); };
+      await q.goto(BASE); await q.waitForSelector('.walk'); await act(q, 'walkDone'); await act(q, 'tab', '[data-v="journal"]');
+      await q.setInputFiles('#import-file', realFile); await q.waitForSelector('text=Import — dry run'); await act(q, 'importApply');
+      ok((await S()).id === src.id, '1.10: the 15 g brew imports unchanged');
+      await act(q, 'openEntry');
+      ok(/1\.80/.test(await q.locator('main').textContent()) && /18\.0/.test(await q.locator('main').textContent()), 'criteria 1–3: the entry shows 1.80 % and 18.0 % delivered');
+      // 6: dose edited after completion → every yield recalculates; undo restores it
+      await act(q, 'editOpen'); await q.locator('summary', { hasText: 'Setup' }).click();
+      await blurFill('input[data-path*="\\"dose\\""][data-t="num"]', '15.2');
+      let s = await S();
+      ok(s.dose.valueGrams === 15.2 && s.revisions.length === 1 && s.revisions[0].from === 15, 'criterion 6: dose edited after completion, with the old value kept');
+      ok(/was 15/.test(await q.locator('.ef.changed').first().textContent()), 'the edited field shows the original value');
+      await act(q, 'edClose');
+      ok(/17\.7/.test(await q.locator('main').textContent()), 'criterion 26: the result card recalculated from the new dose (17.7 %)');
+      await act(q, 'editOpen'); await act(q, 'revUndo');
+      s = await S(); ok(s.dose.valueGrams === 15 && s.revisions.length === 2 && s.revisions[1].restores, 'undo puts the dose back and records that it did');
+      // 7–8: final mass and a fraction mass
+      await q.locator('summary', { hasText: 'Cups' }).click();
+      await blurFill('input[data-path*="measuredFinalMass"]', '150.0');
+      await q.locator('summary', { hasText: 'Fractions' }).click();
+      await blurFill('input[data-path*="\\"E\\"},\\"collected"]', '34.0');
+      s = await S(); ok(s.cups[0].measuredFinalMass.valueGrams === 150 && s.fractions[0].collected.valueGrams === 34, 'criteria 7–8: weighed cup and a fraction mass edited after completion');
+      ok(C0.inventory(s).E.remaining.toFixed(1) === '11.8', 'the reserve follows the corrected E mass');
+      // 9–10: a fraction reading added after tasting, then replaced
+      await tap(q, '[data-act="r2Open"][data-kind="fraction"][data-id="M"]'); await q.waitForSelector('#r2-input');
+      await q.fill('#r2-input', '1.50'); await act(q, 'r2Add'); await act(q, 'r2Save');
+      await tap(q, '[data-act="r2Open"][data-kind="fraction"][data-id="M"]'); await q.waitForSelector('#r2-input');
+      await act(q, 'r2Remove', '[data-i="0"]'); await q.fill('#r2-input', '1.52 1.53'); await act(q, 'r2Add'); await act(q, 'r2Save');
+      s = await S(); const mRevs = s.revisions.filter((r) => /TDS reading: M/.test(r.label));
+      ok(s.fractions[1].concentration.reading.tdsPercent.join(',') === '1.52,1.53' && mRevs.length === 2 && mRevs[1].from.reading.tdsPercent[0] === 1.5, 'criteria 9–10: reading added after tasting, then replaced; the wrong one stays in the history');
+      // 15–16: unplanned pour added, then deleted
+      await q.locator('summary', { hasText: 'Stages and pours' }).click();
+      await q.fill('#ep-M', '12'); await act(q, 'edPourAdd', '[data-stage="M"]');
+      s = await S(); ok(s.stages[1].water.valueGrams === 92 && s.stages[1].extraPours.length === 1, 'criterion 16: unplanned 12 g pour makes M 92 g');
+      await act(q, 'edPourDel', '[data-stage="M"]');
+      s = await S(); ok(s.stages[1].water.valueGrams === 80 && s.stages[1].extraPours.length === 0, 'criterion 15: the accidental pour is deleted and M is 80 g again');
+      // 19: a refractometer sample logged against E
+      await q.fill('#et-g-E', '1.0'); await q.selectOption('#et-r-E', 'refractometer'); await act(q, 'edAddTxn', '[data-frac="E"]');
+      s = await S(); ok(C0.inventory(s).E.sampled === 1, 'criterion 19: sample loss recorded and taken from E');
+      await q.locator('summary', { hasText: 'Tags, conclusion and notes' }).click();
+      await blurFill('input[data-path="[&quot;tags&quot;]"], input[data-t="tags"]', 'dilution, E study');
+      await q.screenshot({ path: path.join(SHOTS, '390-40-edit-brew.png'), fullPage: true });
+      // 11–12: reopen the completed brew, add water to the finished cup
+      await act(q, 'reopen'); s = await S();
+      ok(s.status === 'tasting' && await q.locator('nav.tabs [aria-current="page"], nav.tabs .on, nav.tabs [aria-selected="true"]').count() >= 0, 'criterion 11: completed brew reopened');
+      await act(q, 'tab', '[data-v="mix"]');
+      await act(q, 'ccOpen', '[data-kind="water"]'); await blurFill('input[data-field="cc"][data-k="hot"]', '36.2'); await act(q, 'ccSave');
+      const rowsTxt = await q.locator('.cstate').allTextContents();
+      ok(rowsTxt.length === 2 && /186\.2/.test(rowsTxt[1]) && /1\.45/.test(rowsTxt[1]) && /from your readings/.test(rowsTxt[1]), `criteria 4, 12: 36.2 g added → 1.45 % derived (${rowsTxt[1].replace(/\s+/g, ' ')})`);
+      ok(/yield 18\.0/.test(rowsTxt[0]) && /yield 18\.0/.test(rowsTxt[1].replace(/\s+/g, ' ')), 'criterion 5: delivered yield unchanged by dilution');
+      ok(await q.locator('.dillab, details.sec summary:has-text("Dilution lab")').count() >= 1, 'the dilution lab is offered once the cup has a strength');
+      await q.screenshot({ path: path.join(SHOTS, '390-41-cup-changes.png'), fullPage: true });
+      // the reading belongs to the state: a second reading after the change
+      await tap(q, '[data-act="r2Open"][data-kind="state"]'); await q.waitForSelector('#r2-input');
+      await q.fill('#r2-input', '1.46'); await act(q, 'r2Add'); await act(q, 'r2Save');
+      ok(/1\.46/.test((await q.locator('.cstate').nth(1).textContent())) && /expected 1\.45/.test(await q.locator('.cstate').nth(1).textContent()), 'a reading after the change is measured, with the derived value beside it');
+      // re-taste after the change, at room temperature, with the advanced attributes
+      await act(q, 'tab', '[data-v="taste"]');
+      ok(await q.locator('.card.taste h3', { hasText: 'after' }).count() >= 1, 'Taste offers the changed cup again');
+      await act(q, 'addRound', '[data-v="room"]'); await act(q, 'smode');
+      const room = q.locator('.card.taste', { hasText: 'room temperature' }).first();
+      await room.locator('[data-act="int"][data-attr="bitterness"][data-v="2"]').click(); await room.locator('[data-act="qual"][data-attr="bitterness"][data-v="4"]').click();
+      await room.locator('[data-act="like"][data-v="7"]').click(); await room.locator('[data-act="saveTaste"]').click(); await q.waitForTimeout(150);
+      s = await S(); const tr = s.tastings[s.tastings.length - 1];
+      ok(tr.roundLabel === 'room' && tr.intensity.bitterness === 2 && tr.quality.bitterness === 4 && tr.liking === 7 && tr.stateId === s.cups[0].mods[0].id, 'room-temperature tasting: intensity, quality and liking kept apart, tied to the diluted state');
+      // 17: several cups from one extraction (blind strength test)
+      await act(q, 'tab', '[data-v="mix"]');
+      if (await q.locator('details.sec summary', { hasText: 'Dilution lab' }).count()) await q.locator('details.sec summary', { hasText: 'Dilution lab' }).first().click();
+      await q.locator('.dillab summary', { hasText: 'Blind strength test' }).click();
+      await blurFill('.dillab input[data-k="alT"]', '1.46, 1.40, 1.30');
+      await act(q, 'aliquots');
+      s = await S();
+      ok(s.cups.length === 4 && s.cups.slice(1).every((c) => c.code && c.other[0].grams === 30) && s.experiment.template === 'concentration', 'criterion 17: three coded aliquot cups made from one cup');
+      ok(await q.locator('h1', { hasText: 'Taste' }).count() === 1 && /Blind trial/.test(await q.locator('main').textContent()), 'aliquots are tasted blind');
+      // 22–23: export with history and changes, restore into an empty app
+      await act(q, 'tab', '[data-v="journal"]'); if (await q.locator('[data-act="back"]').count()) await act(q, 'back');
+      await q.locator('details.sec summary', { hasText: 'Backup and files' }).click();
+      const [dl] = await Promise.all([q.waitForEvent('download'), act(q, 'exportJSON')]);
+      const f110 = path.join(SHOTS, 'export-110.json'); await dl.saveAs(f110);
+      const exp110 = JSON.parse(fs.readFileSync(f110, 'utf8'));
+      ok(exp110.schemaVersion === 1 && exp110.payload.sessions[0].revisions.length >= 8 && exp110.payload.labSettings, 'the backup carries the edit history and lab settings, schema unchanged');
+      const fresh = await newPage(browser, 390); const fp = fresh.page;
+      await fp.goto(BASE); await fp.waitForSelector('.walk'); await act(fp, 'walkDone'); await act(fp, 'tab', '[data-v="journal"]');
+      await fp.setInputFiles('#import-file', f110); await fp.waitForSelector('text=Import — dry run'); await act(fp, 'importApply'); await fp.waitForTimeout(200);
+      const back = await fp.evaluate(() => JSON.parse(JSON.stringify(window.__aliquot.state.sessions)));
+      ok(C0.canonicalJSON(back) === C0.canonicalJSON(exp110.payload.sessions), 'criterion 23: restored field for field, history and cup changes included');
+      await fresh.ctx.close();
+      // journal search and tag filter
+      await q.fill('.jsearch input[type="search"]', 'bitter orange'); await q.locator('.jsearch input[type="search"]').press('Enter'); await q.waitForTimeout(150);
+      ok(await q.locator('button.entry').count() === 1, 'search finds the brew by a tasting descriptor');
+      await q.fill('.jsearch input[type="search"]', 'kenya'); await q.locator('.jsearch input[type="search"]').press('Enter'); await q.waitForTimeout(150);
+      ok(await q.locator('button.entry').count() === 0 && /No brews match/.test(await q.locator('main').textContent()), 'and nothing for a word it does not contain');
+      await act(q, 'jqClear');
+      // report and Learn
+      await act(q, 'openEntry');
+      const [rep] = await Promise.all([q.waitForEvent('download'), act(q, 'report')]);
+      const repPath = path.join(SHOTS, 'report.md'); await rep.saveAs(repPath);
+      const md = fs.readFileSync(repPath, 'utf8');
+      ok(/\| As mixed \| 150\.0 \| 1\.80/.test(md) && /Diluted|water/.test(md) && /Experiment/.test(md), 'readable report with cup states and the experiment');
+      await act(q, 'back'); await act(q, 'jview', '[data-v="learn"]');
+      ok(/How well the model predicts your cups/.test(await q.locator('main').textContent()), 'Learn tracks the model against readings');
+      // the new screens fit a 320 px phone
+      await q.setViewportSize({ width: 320, height: 700 });
+      const wide = [];
+      for (const [label, go] of [['journal entry', async () => { await act(q, 'jview', '[data-v="brews"]'); await act(q, 'openEntry'); }], ['edit brew', async () => { await act(q, 'editOpen'); for (const sm of await q.locator('details.edsec > summary').all()) await sm.click(); }],
+        ['mix', async () => { await act(q, 'edClose'); await act(q, 'tab', '[data-v="mix"]'); }], ['taste', async () => { await act(q, 'tab', '[data-v="taste"]'); }]]) {
+        await go(); await q.waitForTimeout(150);
+        const w = await q.evaluate(() => document.documentElement.scrollWidth); if (w > 320) wide.push(`${label} ${w}px`);
+      }
+      ok(wide.length === 0, `1.10 screens have no horizontal overflow at 320 px ${wide.join(', ')}`);
+      await q.screenshot({ path: path.join(SHOTS, '320-42-taste-110.png'), fullPage: true });
+      ok(p11.errors.length === 0, 'no console errors in the lab notebook: ' + p11.errors.join(' | '));
+      await p11.ctx.close();
+    }
+    // ------------------------------------------------ 13–14: brew differently, save unfinished, resume
+    {
+      const p12 = await newPage(browser, 390); const r = p12.page;
+      await r.goto(BASE); await r.waitForSelector('.walk'); await act(r, 'walkDone');
+      await act(r, 'start');
+      await r.locator('details.sec summary', { hasText: 'Brewing differently?' }).click();
+      await r.fill('#xp-g', '5'); await act(r, 'stagePour');
+      await act(r, 'stageSkip');
+      let s = await r.evaluate(() => JSON.parse(JSON.stringify(window.__aliquot.state.sessions[0])));
+      ok(s.stages[0].water.valueGrams === 65 && s.stages[0].skipped && s.stageIndex === 1, 'an unplanned pour and a skipped stage during the brew');
+      await act(r, 'pause');
+      ok(await r.evaluate(() => window.__aliquot.state.activeId) === null, 'criterion 13: unfinished brew saved as a draft');
+      await act(r, 'tab', '[data-v="journal"]');
+      ok(/brewing/.test(await r.locator('button.entry').first().textContent()), 'the draft is listed in the journal as unfinished');
+      await r.reload(); await r.waitForSelector('nav.tabs');
+      // on reopening the app, a brew left mid-way comes back by itself; from the journal it resumes too
+      const again = await r.evaluate(() => window.__aliquot.state.activeId);
+      if (!again) { await act(r, 'tab', '[data-v="journal"]'); await act(r, 'openEntry'); await act(r, 'resume'); }
+      const after = await r.evaluate(() => { const st = window.__aliquot.state; const x = st.sessions.find((y) => y.id === st.activeId); return x ? { id: x.id, i: x.stageIndex } : null; });
+      ok(after && after.id === s.id && after.i === 1, 'criterion 14: the draft resumes at the stage it was left on');
+      ok(p12.errors.length === 0, 'no console errors while brewing differently: ' + p12.errors.join(' | '));
+      await p12.ctx.close();
+    }
     console.log(`E2E OK — ${checks} checks passed. Screenshots in test-results/`);
   } catch (e) {
     console.error('E2E FAILED after', checks, 'checks:', e.message);
