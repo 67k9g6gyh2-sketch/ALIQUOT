@@ -1261,9 +1261,13 @@
       const steps = mixSteps(s, cup);
       const total = Math.max(1, steps.length ? steps[steps.length - 1].cumulative : 0);
       const layers = steps.filter((x) => x.done).map((x) => ({ frac: x.logged.actualGrams / total, color: x.kind === 'fraction' ? fracColor(s, x.ref) : null, water: x.kind !== 'fraction' }));
-      const inCup = steps.filter((x) => x.done).reduce((a, x) => a + x.logged.actualGrams, 0);
-      said.push(`cup ${g1(inCup)} of ${g1(total)} grams`);
-      items.push(`<figure class="vessel cup">${beaker(layers, { wide: true })}<figcaption><b>Cup</b><span>${g1(inCup)}<small> of ${g1(total)} g</small></span></figcaption></figure>`);
+      let inCup = steps.filter((x) => x.done).reduce((a, x) => a + x.logged.actualGrams, 0);
+      let goal = total;
+      // after mixing, the cup is what it holds now (changes included), and a fixed-output cup aims at its target
+      if (cup.blendedAt && ((cup.mods || []).length || outputCup(cup))) { try { const m = LB.cupStates(s, cup.id, { model: false }).current.massGrams; if (isNum(m)) inCup = m; } catch (e) { /* keep logged */ } }
+      if (outputCup(cup)) goal = cup.output.targetGrams;
+      said.push(`cup ${g1(inCup)} of ${g1(goal)} grams`);
+      items.push(`<figure class="vessel cup">${beaker(layers, { wide: true })}<figcaption><b>Cup</b><span>${g1(inCup)}<small> of ${g1(goal)} g</small></span></figcaption></figure>`);
     }
     return `<div class="rack ${mode}" role="img" aria-label="${esc(said.join(', '))}">${items.join('')}</div>`;
   }
@@ -1859,7 +1863,7 @@
         <div class="grid2"><label class="field"><span>Water</span><input data-field="jq" data-k="water" value="${esc(q.water || '')}"></label><label class="field check"><span>Starred only</span><input type="checkbox" data-field="jq" data-k="starred" ${q.starred ? 'checked' : ''}></label></div>
         </div></details>${filtering ? `<p class="small">${list.length} of ${all.length} brews shown <button class="btn small ghost" data-act="jqClear">Clear search and filters</button></p>` : ''}</div>` : '';
     const stale = !state.settings.lastBackupAt || (now() - state.settings.lastBackupAt > 7 * 864e5 && list.some((s) => s.updatedAt > state.settings.lastBackupAt));
-    return `<div class="jhead"><h1>Journal</h1><button class="btn small ${labMode() ? 'primary' : 'ghost'} labtoggle" data-act="labToggle" aria-pressed="${labMode()}">Lab mode</button></div>${all.length ? journalSeg() : ''}${search}
+    return `<div class="jhead"><h1>Journal</h1><span class="jtoggles"><button class="btn small ${state.settings.compete ? 'primary' : 'ghost'} labtoggle" data-act="competeToggle" aria-pressed="${!!state.settings.compete}">Compete</button><button class="btn small ${labMode() ? 'primary' : 'ghost'} labtoggle" data-act="labToggle" aria-pressed="${labMode()}">Lab mode</button></span></div>${all.length ? journalSeg() : ''}${search}
       ${state.saveError ? `<div class="banner error">Saving failed: ${esc(state.saveError)}. Export a backup now.</div>` : ''}
       ${list.length && stale ? `<div class="banner warn"><span>Your journal lives only on this phone.</span> <button class="btn small" data-act="exportJSON">Export backup</button></div>` : ''}
       ${all.length >= 2 && !filtering ? '<div class="row listtools"><button class="btn small ghost" data-act="compare">Compare the last two</button></div>' : ''}
@@ -1907,7 +1911,7 @@
       ${(s.revisions || []).length ? `<p class="small muted">Edited ${s.revisions.length} time${s.revisions.length > 1 ? 's' : ''} after brewing. <button class="btn small ghost" data-act="editOpen" data-id="${s.id}" data-sec="history">History</button></p>` : ''}
       <div class="card"><h3 style="margin-top:0">Setup</h3><dl class="kv">${[['Origin', s.bean.origin], ['Variety', [s.bean.species, s.bean.variety].filter(Boolean).join(', ')], ['Process', s.bean.process], ['Roast', [s.bean.roastLevel, s.bean.roastDate ? `roasted ${s.bean.roastDate}` : ''].filter(Boolean).join(', ')]].filter(([, v]) => v).map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('')}<dt>Dose</dt><dd>${g2(s.dose.valueGrams)} g ${provTag(s.dose.provenance)}</dd>
         <dt>Grinder</dt><dd>${esc(s.equipment.grinder.name)} ${esc(s.equipment.grinder.setting)}</dd><dt>Dripper / filter</dt><dd>${esc(s.equipment.dripper)} / ${esc(s.equipment.filter)}</dd>
-        <dt>Kettle</dt><dd>${isNum(s.equipment.kettleTempC.value) ? s.equipment.kettleTempC.value + ' °C' : '—'} ${provTag('nominal')}</dd><dt>Water</dt><dd>${esc(s.equipment.water || '—')}${isNum(s.equipment.waterTdsPpm) ? `, ${s.equipment.waterTdsPpm} ppm` : ''}</dd>
+        <dt>Kettle</dt><dd>${isNum(s.equipment.kettleTempC.value) ? s.equipment.kettleTempC.value + ' °C' : '—'} ${provTag('nominal')}</dd><dt>Water</dt><dd>${esc([s.equipment.water, isNum(s.equipment.waterTdsPpm) ? `${s.equipment.waterTdsPpm} ppm` : ''].filter(Boolean).join(', ') || '—')}</dd>
         ${isNum(LB.daysOffRoast(s)) ? `<dt>Days off roast</dt><dd>${LB.daysOffRoast(s)}</dd>` : ''}</dl></div>
       <div class="card"><h3 style="margin-top:0">Stages</h3>${stageSummary(s)}<p class="small muted">* Recipe target; the actual water wasn't entered.</p>
         ${s.stages.every((x) => x.kind !== 'percolation') && s.fractions.some((f) => f.collected) ? `<details class="sec mini"${s.cups.some(outputCup) ? ' open' : ''}><summary>Where the liquid went</summary><div class="body">${flowSVG(s, s.cups.find(outputCup) || s.cups.find((c) => !isAliquotCup(c)) || s.cups[0])}</div></details>` : ''}</div>
@@ -3054,7 +3058,7 @@
         <button class="btn ghost" data-act="bloomAdd" data-sid="${s.id}" data-cup="${cup.id}" data-g="all">All ${g1(left)} g</button></div>` : coll > 0 ? '<p class="small">All of the bloom is in the cup.</p>' : '<p class="small muted">No bloom was weighed, so there is none to return.</p>'}
       <p class="small muted">Each addition is saved on its own, with the running total. Wrong one? Delete or correct it under <b>The cup over time</b> or in Edit brew.</p>
       <details class="sec mini"><summary>Water needed for each bloom return</summary><div class="body"><table class="cmp"><thead><tr><th>Bloom in cup</th><th>Total water</th><th>Still to add</th></tr></thead><tbody>
-        ${tbl.map((r) => `<tr${Math.abs(r.bloomGrams - os.bloomReturnedGrams) < 0.05 ? ' class="changed"' : ''}><td>${g1(r.bloomGrams)} g</td><td>${g1(r.totalBypassGrams)} g</td><td>${g1(r.totalBypassGrams - os.bypassAddedGrams)} g</td></tr>`).join('')}</tbody></table>
+        ${tbl.map((r) => `<tr${Math.abs(r.bloomGrams - os.bloomReturnedGrams) < 0.05 ? ' class="changed"' : ''}><td>${g1(r.bloomGrams)} g</td><td>${g1(r.totalBypassGrams)} g</td><td>${(() => { const v = r.totalBypassGrams - os.bypassAddedGrams; return v < -0.05 ? `${g1(-v)} g too much` : `${g1(Math.max(0, v))} g`; })()}</td></tr>`).join('')}</tbody></table>
         <p class="small muted">Total water = target − server − bloom returned${os.removedGrams > 0 ? ' + samples taken' : ''}. Water already in the cup is counted once.</p></div></details>
       <div class="finalw"><h3>Final water to ${g1(os.targetGrams)} g</h3>
         <div class="grid3"><label class="field"><span>Cup now °C</span><input inputmode="decimal" data-field="titr" data-sid="${s.id}" data-cup="${cup.id}" data-k="cupT" value="${esc(tz.cupT || '')}" placeholder="${temp ? `${temp.basis === 'estimate' ? '≈' : ''}${r1(temp.value)}` : 'measure'}"></label>

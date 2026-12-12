@@ -1073,6 +1073,7 @@ async function brewStage(page, grams, holdSec, label) {
         const w = await t.evaluate(() => document.documentElement.scrollWidth); if (w > 320) wide.push(`${label} ${w}px`);
       }
       ok(wide.length === 0, `1.11 screens have no horizontal overflow at 320 px ${wide.join(', ')}`);
+      ok(await t.evaluate(() => { const b = [...document.querySelectorAll('nav.tabs button')].map((x) => x.getBoundingClientRect().top); return b.length === 5 && b.every((y) => Math.abs(y - b[0]) < 1); }), 'five tabs fit one row at 320 px');
       await t.screenshot({ path: path.join(SHOTS, '320-51-titration-entry.png'), fullPage: true });
       ok(p13.errors.length === 0, 'no console errors in the bloom titration or Compete: ' + p13.errors.join(' | '));
       await p13.ctx.close();
