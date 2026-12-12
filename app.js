@@ -3113,7 +3113,8 @@
     const tks = []; for (let v = lo; v <= hi + 1e-9; v += (hi - lo > 0.4 ? 0.1 : 0.05)) tks.push(Math.round(v * 100) / 100);
     const attrs = [['liking', 'Overall liking (1–9)'], ...TITR_ATTRS.map(([k, l]) => [k, `${l} (0–5)`])];
     const bT = (() => { const f = s.fractions.find((x) => x.id === ((cup.output && cup.output.bloomFractionId) || 'B')); const c = f && f.concentration; return c && isNum(c.value) && c.provenance === PROV.MEASURED_TDS ? c.value * 100 : null; })();
-    const base = ser[0] && isNum(ser[0].tdsPercent) ? ser[0] : null;
+    // portions come out of the cup as it is now
+    const last = ser[ser.length - 1]; const base = last && isNum(last.tdsPercent) ? last : null;
     const plan = LB.bloomComparisonPlan({ baseGrams: parseNum(tz.portion) || 40, baseTdsPercent: base ? base.tdsPercent : null, bloomTdsPercent: bT,
       bloomGrams: (tz.levels || '0, 2, 4').split(/[,;\s]+/).map(parseNum).filter(isNum), targetTdsPercent: parseNum(tz.matchT) });
     return `<div class="card"><h3 style="margin-top:0">Titration lab</h3>
@@ -3128,7 +3129,8 @@
         <div class="grid3"><label class="field"><span>Portion of the cup (g)</span><input inputmode="decimal" data-field="titr" data-sid="${s.id}" data-cup="${cup.id}" data-k="portion" value="${esc(tz.portion || '40')}"></label>
           <label class="field"><span>Bloom in each (g)</span><input data-field="titr" data-sid="${s.id}" data-cup="${cup.id}" data-k="levels" value="${esc(tz.levels || '0, 2, 4')}"></label>
           <label class="field"><span>Match at TDS %</span><input inputmode="decimal" data-field="titr" data-sid="${s.id}" data-cup="${cup.id}" data-k="matchT" value="${esc(tz.matchT || '')}"></label></div>
-        ${plan.reason === 'needs-readings' ? `<p class="small">Needs R2 readings of the bloom${bT === null ? ' (not read yet)' : ''} and of the cup as first mixed${base ? '' : ' (not read yet)'}. Nothing is calculated without them.</p>`
+        ${last && last.bloomReturnedGrams > 0 ? `<p class="small"><span class="tag warn">check</span> The cup already holds ${g1(last.bloomReturnedGrams)} g of bloom; each portion carries its share. For a clean test, plan this before returning any.</p>` : ''}
+        ${plan.reason === 'needs-readings' ? `<p class="small">Needs R2 readings of the bloom${bT === null ? ' (not read yet)' : ''} and of the cup${base ? '' : ' (not read yet, or the server and bloom)'}. Nothing is calculated without them.</p>`
           : `<table class="cmp"><thead><tr><th>Bloom</th><th>Before water</th><th>Water</th><th>Final</th></tr></thead><tbody>${plan.rows.map((r) => `<tr><td>${g1(r.bloomGrams)} g</td><td>${r2(r.undilutedTdsPercent)} %</td><td>${isNum(r.waterGrams) ? g1(r.waterGrams) + ' g' : '—'}</td><td>${isNum(r.finalGrams) ? g1(r.finalGrams) + ' g' : '—'}</td></tr>`).join('')}</tbody></table>
           ${plan.reason === 'target-above-a-cup' ? '<p class="small">One portion is already weaker than that target; choose a lower TDS.</p>' : isNum(parseNum(tz.matchT)) ? `<button class="btn" data-act="bloomCompare" data-sid="${s.id}" data-cup="${cup.id}">Make these ${plan.rows.length} coded cups</button><p class="small muted">Portions come out of ${esc(cup.label.toLowerCase())}; pour the bloom and water for each on Mix, bring them to the same temperature, then taste blind.</p>` : '<p class="small muted">Enter the strength to match.</p>'}`}
       </div></details></div>`;
@@ -3284,13 +3286,14 @@
       const ser = LB.titrationSeries(s, cup.id); const f = s.fractions.find((x) => x.id === bid);
       const bT = f && f.concentration && f.concentration.provenance === PROV.MEASURED_TDS ? f.concentration.value * 100 : null;
       const portion = parseNum(tz.portion) || 40; const levels = (tz.levels || '0, 2, 4').split(/[,;\s]+/).map(parseNum).filter(isNum);
-      const plan = LB.bloomComparisonPlan({ baseGrams: portion, baseTdsPercent: ser[0] && ser[0].tdsPercent, bloomTdsPercent: bT, bloomGrams: levels, targetTdsPercent: parseNum(tz.matchT) });
+      const base = ser[ser.length - 1];
+      const plan = LB.bloomComparisonPlan({ baseGrams: portion, baseTdsPercent: base && base.tdsPercent, bloomTdsPercent: bT, bloomGrams: levels, targetTdsPercent: parseNum(tz.matchT) });
       if (!plan.ok) { toast('That plan is not possible'); return; }
       const inv = C.inventory(s)[bid]; const need = sum(levels);
       if (inv && isNum(inv.remaining) && need > inv.remaining + 1e-9) { toast(`Only ${g1(inv.remaining)} g of bloom is left`); return; }
       const cur = LB.cupStates(s, cup.id).current;
       if (isNum(cur.massGrams) && portion * levels.length > cur.massGrams + 1e-9) { toast(`The cup holds ${g1(cur.massGrams)} g`); return; }
-      const base = ser[0]; const r = recipeById(s.recipe.id) || ALL_RECIPES[0];
+      const r = recipeById(s.recipe.id) || ALL_RECIPES[0];
       const codes = C.blindCodes(plan.rows.length, Math.random); const letters = 'ABCDEFGH'; const at = now();
       await mutate(s, () => {
         const ids = [];

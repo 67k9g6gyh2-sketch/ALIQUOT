@@ -1034,6 +1034,17 @@ async function brewStage(page, grams, holdSec, label) {
       ok(s.revisions.length >= 6, 'every change kept in the history');
       await act(t, 'edClose');
       ok(/Days off roast|Target/.test(await t.locator('main').textContent()) && /As served/.test(await t.locator('main').textContent()), 'journal entry shows the cup as served and its target');
+      // controlled comparison: read the server and the bloom, then equal portions diluted to one strength
+      await act(t, 'tab', '[data-v="mix"]');
+      const r2 = async (sel, v) => { await t.locator(sel).first().click(); await t.waitForSelector('#r2-input'); await t.fill('#r2-input', v); await act(t, 'r2Add'); await act(t, 'r2Save'); };
+      await r2('.titr-r2 [data-act="r2Open"][data-id="S"]', '2.30'); await r2('.titr-r2 [data-act="r2Open"][data-id="B"]', '3.00');
+      ok(/Strength now\s*1\.5\d %/.test(await t.locator('.titr dl.kv').innerText()), 'with the server and bloom read, the cup strength is derived from the grams');
+      await t.locator('summary', { hasText: 'Plan a controlled comparison' }).click();
+      await t.fill('input[data-field="titr"][data-k="matchT"]', '1.40'); await t.locator('input[data-field="titr"][data-k="matchT"]').blur(); await t.waitForTimeout(150);
+      await act(t, 'bloomCompare');
+      s = await S();
+      ok(s.cups.length === 4 && s.cups.slice(1).every((c) => c.code && c.other[0].grams === 40 && c.design.mode === 'bloom-compare') && s.experiment.type === 'bloom-compare', 'controlled comparison: three coded 40 g portions with 0, 2 and 4 g of bloom');
+      ok(/40\.0 g portion on the scale/.test(await t.locator('main').textContent()), 'each portion is poured on Mix from its own tared cup');
       // Compete
       await act(t, 'open'); await t.locator('.sheet details.sec summary', { hasText: 'Diagnostics' }).click(); await act(t, 'competeToggle'); await act(t, 'close');
       ok(await t.locator('nav.tabs [data-v="compete"]').count() === 1, 'Compete tab appears when turned on');
