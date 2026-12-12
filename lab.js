@@ -16,7 +16,7 @@
 })(typeof self !== 'undefined' ? self : this, function (C) {
   'use strict';
 
-  const LAB_VERSION = '1.10.0';
+  const LAB_VERSION = '1.11.0';
   const isNum = (x) => typeof x === 'number' && Number.isFinite(x);
   const sum = (a) => a.reduce((x, y) => x + y, 0);
   const clone = (x) => (x === undefined ? undefined : JSON.parse(JSON.stringify(x)));
@@ -267,7 +267,17 @@
       const ys = cup.other.map((o) => o.beverageYieldPercent).filter(isNum);
       if (ys.length === cup.other.length && Math.max(...ys) - Math.min(...ys) < 1e-9) bevYield = ys[0];
     }
-    if (!predicted && model && mass > 0) {
+    const isAliquot = (cup.other || []).some((o) => o.sourceCupId);
+    if (!predicted && mass > 0) {
+      // only the fractions in THIS cup need readings (core asks for every collected fraction)
+      const used = Object.entries(comp.fractions);
+      const parts = used.map(([id, g]) => { const f = session.fractions.find((x) => x.id === id); const c = f && concOf(f); return c ? g * c.value : null; });
+      if (used.length && parts.every(isNum) && (cup.other || []).every((o) => isNum(o.solidsGrams))) {
+        const sol = sum(parts) + sum((cup.other || []).map((o) => o.solidsGrams));
+        predicted = { tdsPercent: 100 * sol / mass, basis: 'derived', range: null };
+      }
+    }
+    if (!predicted && model && mass > 0 && !isAliquot) {
       try {
         const est = C.modelCupEstimate(session, C.cupInputFromSession(session, cupId));
         if (est && est.ok && est.central && isNum(est.central.cupTdsPercent)) {
@@ -281,7 +291,7 @@
     else if (predicted && mass > 0) { solids = predicted.tdsPercent * mass / 100; basis = predicted.basis; range = predicted.range; }
     if (blocked) warnings.push('The weighed cup and the logged pours disagree; reconcile them before strength is known.');
     let kept = 1;
-    if (bevYield === null && isNum(solids) && D > 0) bevYield = 100 * solids / D;
+    if (bevYield === null && isNum(solids) && D > 0 && !isAliquot) bevYield = 100 * solids / D;
     const temp0 = isNum(cup.measuredTempC) ? { value: cup.measuredTempC, basis: 'measured' } : null;
     const mk = (o) => ({ ...o, tdsPercent: isNum(o.solidsGrams) && o.massGrams > 0 ? 100 * o.solidsGrams / o.massGrams : null,
       deliveredYieldPercent: isNum(o.solidsGrams) && D > 0 ? 100 * o.solidsGrams / D : null });
@@ -405,20 +415,23 @@
    * capacity is optional (J/K); lossC is your own estimate of cooling during pouring and waiting.
    */
   function thermalPlan({ concentrateGrams, concentrateTempC, waterGrams, hotTempC, coolTempC, targetTempC,
-    vesselJK = 0, vesselTempC = null, lossC = 0, cpJPerGK = C.DEFAULTS.waterCpJPerGK }) {
+    vesselJK = 0, vesselTempC = null, lossC = 0, cpJPerGK = C.DEFAULTS.waterCpJPerGK, extras = [] }) {
+    const ex = (extras || []).filter((x) => isNum(x.grams) && x.grams > 0);
+    if (ex.some((x) => !isNum(x.tempC))) return { ok: false, reason: 'missing', missing: ['temperature of the planned addition'] };
+    const exG = sum(ex.map((x) => x.grams)), exH = sum(ex.map((x) => x.grams * x.tempC));
     const need = [['concentrate mass', concentrateGrams], ['concentrate temperature', concentrateTempC], ['water', waterGrams],
       ['hot water temperature', hotTempC], ['cool water temperature', coolTempC], ['target', targetTempC]].filter(([, v]) => !isNum(v)).map(([k]) => k);
     if (need.length) return { ok: false, reason: 'missing', missing: need };
     if (vesselJK > 0 && !isNum(vesselTempC)) return { ok: false, reason: 'missing', missing: ['vessel temperature'] };
     const V = vesselJK > 0 ? vesselJK / cpJPerGK : 0; // grams of water with the same heat capacity
     const Tv = V > 0 ? vesselTempC : 0;
-    const mix = (h) => (concentrateGrams * concentrateTempC + h * hotTempC + (waterGrams - h) * coolTempC + V * Tv) / (concentrateGrams + waterGrams + V) - (lossC || 0);
+    const mix = (h) => (concentrateGrams * concentrateTempC + exH + h * hotTempC + (waterGrams - h) * coolTempC + V * Tv) / (concentrateGrams + exG + waterGrams + V) - (lossC || 0);
     const lo = Math.min(mix(0), mix(waterGrams)); const hi = Math.max(mix(0), mix(waterGrams));
     const assumptions = [`One specific heat (${cpJPerGK} J/g·K) for coffee and water`,
       vesselJK > 0 ? `Vessel ${vesselJK} J/K at ${vesselTempC} °C` : 'Vessel heat capacity ignored: a real cup or carafe takes heat',
       lossC ? `${lossC} °C of cooling you estimated` : 'No heat lost while pouring or waiting: real cups end cooler'];
     if (hotTempC === coolTempC) return { ok: false, reason: 'same-temperatures', range: [lo, hi], assumptions };
-    let h = (((targetTempC + (lossC || 0)) * (concentrateGrams + waterGrams + V)) - concentrateGrams * concentrateTempC - waterGrams * coolTempC - V * Tv) / (hotTempC - coolTempC);
+    let h = (((targetTempC + (lossC || 0)) * (concentrateGrams + exG + waterGrams + V)) - concentrateGrams * concentrateTempC - exH - waterGrams * coolTempC - V * Tv) / (hotTempC - coolTempC);
     let clamped = null;
     if (h < 0) { clamped = 'all-cool'; h = 0; } else if (h > waterGrams) { clamped = 'all-hot'; h = waterGrams; }
     return { ok: clamped === null, hotGrams: h, coolGrams: waterGrams - h, predictedTempC: mix(h), range: [lo, hi], clamped, assumptions,
@@ -797,6 +810,238 @@
     return L.join('\n') + '\n';
   }
 
+  // ======================================================== 1.11: phases, target yield, bloom titration
+  /**
+   * Triple Immersion Bloom Titration. Three closed-Switch immersions; only the bloom is kept apart.
+   * Main immersion and late wash drain into the same server (fraction S, shared by two phases).
+   * Fixed-output mode: bypass is worked out from what was actually recovered so the cup lands on the target.
+   */
+  const RECIPES_EXTRA = Object.freeze([
+    {
+      id: 'tibt', name: 'Triple Immersion Bloom Titration', version: '1', primary: false,
+      doseGrams: 15.0, grinder: { name: '1Zpresso ZP6 Special', setting: '4.2' },
+      dripper: 'UFO V3 01 on Hario Switch', filter: 'UFO Type A', kettleTempC: 93, waterTdsPpm: 51,
+      stages: [
+        { id: 'BL', label: 'Bloom immersion', kind: 'closed', waterGrams: 45, holdSec: 45, stir: 'none', fractions: [{ id: 'B', label: 'B — Bloom (reserved)' }] },
+        { id: 'MN', label: 'Main immersion', kind: 'closed', waterGrams: 75, holdSec: 90, stir: 'none', fractions: [{ id: 'S', label: 'S — Server (main + late wash)', shared: true, directToCup: true }] },
+        { id: 'LW', label: 'Late-wash immersion', kind: 'closed', waterGrams: 45, holdSec: 30, stir: 'none', fractions: [{ id: 'S', label: 'S — Server (main + late wash)', shared: true, directToCup: true }] }
+      ],
+      blend: { S: { mode: 'percent', value: 100 } },
+      blendOrder: ['S'],
+      bypass: [{ id: 'room', label: 'Room-temperature water', grams: 15, nominalTempC: null }, { id: 'hot', label: 'Hot water (~90 °C)', grams: 30, nominalTempC: 90 }],
+      output: { mode: 'output', targetGrams: 185, bloomFractionId: 'B', bloomRoomGrams: 15, bloomFirstGrams: 5, bloomSteps: [1, 2.5, 5], serveTempC: 58 },
+      tasteAtC: [58],
+      targets: { tdsPercent: [1.35, 1.50], tasteTempC: [55, 60] },
+      note: 'Bloom isolated and returned to taste; main immersion and late wash share one server; bypass brings the cup to a fixed 185 g. A working recipe, not a published optimum.'
+    }
+  ]);
+
+  /** Remaining = target − current − planned additions + planned removals. Never counts past bypass twice: it starts from the cup as it is now. */
+  function yieldPlan({ targetGrams, currentGrams, plannedBloomGrams = 0, plannedRemovalGrams = 0 }) {
+    if (!isNum(targetGrams) || !isNum(currentGrams)) return { ok: false, reason: 'missing' };
+    const remaining = targetGrams - currentGrams - (plannedBloomGrams || 0) + (plannedRemovalGrams || 0);
+    return { ok: true, remainingGrams: remaining, over: remaining < -1e-9 };
+  }
+  /** Total bypass for each possible bloom return when the cup must end at the target. */
+  function bypassTable({ serverGrams, bloomAvailableGrams = null, targetGrams, bloomSteps = [0, 5, 10, 15, 20], otherGrams = 0 }) {
+    return bloomSteps.map((b) => {
+      const total = targetGrams - serverGrams - b - otherGrams;
+      return { bloomGrams: b, totalBypassGrams: total, finalGrams: targetGrams, feasible: total >= -1e-9 && (!isNum(bloomAvailableGrams) || b <= bloomAvailableGrams + 1e-9) };
+    });
+  }
+  /** Delivered yield at each strength for a fixed beverage mass: EY = mass × TDS ÷ dose. */
+  function yieldTargets(doseGrams, targetGrams, tdsList = [1.25, 1.30, 1.35, 1.40, 1.45, 1.50, 1.55]) {
+    return tdsList.map((t) => ({ tdsPercent: t, solidsGrams: targetGrams * t / 100, deliveredYieldPercent: doseGrams > 0 ? targetGrams * t / doseGrams : null }));
+  }
+  /** Scale the planned first bypass so there is room left for the bloom you intend to return. */
+  function initialBypassSuggestion({ plan = [], serverGrams, targetGrams, bloomRoomGrams = 15 }) {
+    const total = sum(plan.map((b) => b.grams || 0));
+    const allowance = targetGrams - serverGrams - bloomRoomGrams;
+    const k = total > 0 ? Math.max(0, Math.min(1, allowance / total)) : 0;
+    return { allowanceGrams: allowance, scaled: k < 1, rows: plan.map((b) => ({ ...b, grams: (b.grams || 0) * k })), totalGrams: total * k,
+      note: k < 1 ? `Reduced so ${bloomRoomGrams} g of room stays for the bloom.` : `Leaves ${(allowance - total).toFixed(1)} g beyond the ${bloomRoomGrams} g kept for the bloom.` };
+  }
+  /** Where a fixed-output cup stands now: what is in it, how much bloom is left, and how much water is still needed. */
+  function outputStatus(session, cupId, { plannedBloomGrams = 0 } = {}) {
+    const cup = (session.cups || []).find((c) => c.id === cupId);
+    const out = cup && cup.output;
+    if (!out || out.mode !== 'output') return { ok: false, mode: out ? out.mode : 'input' };
+    const bid = out.bloomFractionId || 'B';
+    const bf = session.fractions.find((f) => f.id === bid);
+    const inv = C.inventory(session);
+    const sr = cupStates(session, cupId, { model: false });
+    const cur = sr.current;
+    const allocOf = (id) => sum(cup.allocations.filter((a) => a.fractionId === id).map((a) => a.grams));
+    const modsOf = (id) => sum((cup.mods || []).flatMap((m) => (m.fractions || []).filter((x) => x.fractionId === id)).map((x) => x.grams));
+    const bloomReturned = allocOf(bid) + modsOf(bid);
+    const extractIds = [...new Set(cup.allocations.map((a) => a.fractionId))].filter((id) => id !== bid);
+    const serverGrams = sum(extractIds.map((id) => allocOf(id) + modsOf(id)));
+    const bypassAdded = sum(cup.bypass.map((b) => b.grams || 0)) + sum((cup.mods || []).flatMap((m) => (m.water || []).map((w) => w.grams || 0)));
+    const removed = sum((cup.mods || []).map((m) => m.removeGrams || 0));
+    const target = out.targetGrams;
+    const plan = yieldPlan({ targetGrams: target, currentGrams: cur.massGrams, plannedBloomGrams });
+    return {
+      ok: true, mode: 'output', targetGrams: target, bloomId: bid,
+      bloomCollectedGrams: bf ? gramsOf(bf.collected) : null, bloomReturnedGrams: bloomReturned, bloomLeftGrams: inv[bid] ? inv[bid].remaining : null,
+      serverGrams, bypassAddedGrams: bypassAdded, removedGrams: removed,
+      currentGrams: cur.massGrams, currentBasis: cur.massBasis, currentTdsPercent: cur.tdsPercent, currentTdsBasis: cur.basis,
+      totalBypassRequiredGrams: target - serverGrams - bloomReturned - plannedBloomGrams + removed,
+      additionalBypassGrams: plan.ok ? plan.remainingGrams : null, over: plan.ok ? plan.over : false,
+      state: cur
+    };
+  }
+  /** Each step of the titration: bloom returned so far against the cup's strength and the tastings at that step. */
+  function titrationSeries(session, cupId) {
+    const cup = (session.cups || []).find((c) => c.id === cupId);
+    if (!cup) return [];
+    const bid = (cup.output && cup.output.bloomFractionId) || 'B';
+    const sr = cupStates(session, cupId, { model: false });
+    let returned = sum(cup.allocations.filter((a) => a.fractionId === bid).map((a) => a.grams));
+    return sr.states.map((st) => {
+      if (st.change) returned += sum((st.change.fractions || []).filter((x) => x.fractionId === bid).map((x) => x.grams));
+      const known = st.basis === 'measured' || st.basis === 'derived';
+      const tastings = (session.tastings || []).filter((t) => t.cupId === cupId && stateForTasting(sr, t).id === st.id);
+      return { stateId: st.id, label: st.label, bloomReturnedGrams: returned, massGrams: st.massGrams, tdsPercent: known ? st.tdsPercent : null, basis: known ? st.basis : null,
+        measured: !!st.measured, tastings };
+    });
+  }
+  /**
+   * Controlled comparison: equal portions of the server, different bloom returns, each diluted to the same strength.
+   * Needs measured TDS for the server and the bloom; without them nothing is calculated.
+   */
+  function bloomComparisonPlan({ baseGrams, baseTdsPercent, bloomTdsPercent, bloomGrams = [0, 5, 10], targetTdsPercent }) {
+    if (!isNum(baseTdsPercent) || !isNum(bloomTdsPercent)) return { ok: false, reason: 'needs-readings', rows: [] };
+    const rows = bloomGrams.map((x) => {
+      const solids = baseGrams * baseTdsPercent / 100 + x * bloomTdsPercent / 100;
+      const undiluted = 100 * solids / (baseGrams + x);
+      const need = isNum(targetTdsPercent) && targetTdsPercent > 0 ? 100 * solids / targetTdsPercent : null;
+      const water = need === null ? null : need - baseGrams - x;
+      return { bloomGrams: x, solidsGrams: solids, undilutedTdsPercent: undiluted, waterGrams: water, finalGrams: need, feasible: water !== null && water >= -1e-9 };
+    });
+    return { ok: rows.every((r) => r.feasible), rows, reason: rows.some((r) => !r.feasible) ? 'target-above-a-cup' : null };
+  }
+
+  // ---- phases: add, delete, reorder, merge, split; a fraction can be shared by several phases
+  function syncFractionStages(stages, fractions) {
+    return fractions.map((f) => {
+      const ids = stages.filter((st) => (st.fractionIds || []).includes(f.id)).map((st) => st.id);
+      const g = { ...f, stageId: ids[0] || f.stageId };
+      if (ids.length > 1) { g.stageIds = ids; g.shared = true; } else { delete g.stageIds; if (g.shared) g.shared = false; }
+      return g;
+    });
+  }
+  function commitStages(session, stages, label, at) {
+    const r = applyEdit(session, ['stages'], stages, { at, label });
+    const fr = syncFractionStages(stages, session.fractions);
+    if (!same(fr, session.fractions)) applyEdit(session, ['fractions'], fr, { at, label: `${label}: fraction assignments` });
+    if (isNum(session.stageIndex) && session.stageIndex > stages.length) session.stageIndex = stages.length;
+    return r;
+  }
+  function addStage(session, { afterId = null, label = '', kind = 'closed', waterGrams = 0, holdSec = null, drainsInto = null, at = Date.now() } = {}) {
+    const stages = clone(session.stages);
+    const used = new Set(stages.map((x) => x.id)); let n = 1; while (used.has(`P${n}`)) n++;
+    const id = `P${n}`;
+    const st = { id, label: label || `Extra phase ${n}`, kind, waterTarget: waterGrams, holdSec, holdUntilBrewClockSec: null, stir: 'none', water: null, events: {}, vesselSwitches: [],
+      fractionIds: drainsInto ? [drainsInto] : [], added: true };
+    const i = afterId ? stages.findIndex((x) => x.id === afterId) : stages.length - 1;
+    stages.splice(i + 1, 0, st);
+    commitStages(session, stages, `Phase "${st.label}" added`, at);
+    return id;
+  }
+  function deleteStage(session, id, { at = Date.now() } = {}) {
+    const i = session.stages.findIndex((x) => x.id === id);
+    if (i < 0 || session.stages.length < 2) return null;
+    const stages = clone(session.stages);
+    const [gone] = stages.splice(i, 1);
+    // its fractions still exist as liquid: hand them to the phase before (or after) so no gram disappears
+    const heir = stages[Math.max(0, i - 1)];
+    for (const fid of gone.fractionIds || []) if (!heir.fractionIds.includes(fid)) heir.fractionIds.push(fid);
+    return commitStages(session, stages, `Phase "${gone.label}" deleted`, at);
+  }
+  function moveStage(session, id, dir, { at = Date.now() } = {}) {
+    const i = session.stages.findIndex((x) => x.id === id); const j = i + (dir < 0 ? -1 : 1);
+    if (i < 0 || j < 0 || j >= session.stages.length) return null;
+    const stages = clone(session.stages); [stages[i], stages[j]] = [stages[j], stages[i]];
+    return commitStages(session, stages, `Phase "${session.stages[i].label}" moved ${dir < 0 ? 'up' : 'down'}`, at);
+  }
+  function mergeStages(session, id, { at = Date.now() } = {}) {
+    const i = session.stages.findIndex((x) => x.id === id);
+    if (i < 0 || i + 1 >= session.stages.length) return null;
+    const stages = clone(session.stages); const a = stages[i], b = stages[i + 1];
+    const wa = stageWaterGrams(a), wb = stageWaterGrams(b);
+    const m = { ...a, label: `${a.label} + ${b.label}`, waterTarget: (a.waterTarget || 0) + (b.waterTarget || 0),
+      water: a.water || b.water ? { valueGrams: wa.grams + wb.grams, provenance: wa.nominal || wb.nominal ? C.PROV.SCENARIO : C.PROV.OBSERVED_MANUAL, origin: 'merge', baseNominal: wa.nominal || wb.nominal, recordedAt: at } : null,
+      extraPours: [...(a.extraPours || []), ...(b.extraPours || [])],
+      events: { ...a.events, pourEndAt: b.events.pourEndAt ?? a.events.pourEndAt, valveOpenAt: b.events.valveOpenAt ?? a.events.valveOpenAt, flowStopAt: b.events.flowStopAt ?? a.events.flowStopAt },
+      fractionIds: [...new Set([...(a.fractionIds || []), ...(b.fractionIds || [])])], mergedFrom: [a.id, b.id] };
+    stages.splice(i, 2, m);
+    return commitStages(session, stages, `Phases "${a.label}" and "${b.label}" merged`, at);
+  }
+  function splitStage(session, id, grams, { at = Date.now() } = {}) {
+    const i = session.stages.findIndex((x) => x.id === id);
+    if (i < 0 || !isNum(grams) || grams <= 0) return null;
+    const stages = clone(session.stages); const a = stages[i]; const w = stageWaterGrams(a);
+    if (grams >= w.grams) return null;
+    const used = new Set(stages.map((x) => x.id)); let n = 1; while (used.has(`${a.id}${n}`)) n++;
+    const b = { ...clone(a), id: `${a.id}${n}`, label: `${a.label} (part 2)`, waterTarget: Math.max(0, (a.waterTarget || 0) - grams), events: {}, extraPours: [], fractionIds: [], splitFrom: a.id,
+      water: a.water ? { valueGrams: w.grams - grams, provenance: a.water.provenance, origin: 'split', recordedAt: at } : null };
+    a.waterTarget = Math.min(a.waterTarget || grams, grams);
+    if (a.water) a.water = { ...a.water, valueGrams: grams, origin: 'split', recordedAt: at };
+    stages.splice(i + 1, 0, b);
+    return commitStages(session, stages, `Phase "${a.label}" split at ${grams} g`, at);
+  }
+  /** Which fraction(s) a phase drains into. */
+  function setStageDrain(session, id, fractionIds, { at = Date.now() } = {}) {
+    const stages = clone(session.stages); const st = stages.find((x) => x.id === id); if (!st) return null;
+    st.fractionIds = fractionIds.filter(Boolean);
+    return commitStages(session, stages, `${st.label}: drains into ${st.fractionIds.join(', ') || 'nothing kept'}`, at);
+  }
+
+  // ---- discrimination: can three cups be told apart?
+  function comb(n, k) { let r = 1; for (let i = 1; i <= k; i++) r = r * (n - k + i) / i; return r; }
+  function binomTail(k, n, p) { let t = 0; for (let i = k; i <= n; i++) t += comb(n, i) * p ** i * (1 - p) ** (n - i); return t; }
+  /** Triangle test (ISO 4120 logic): chance of picking the odd cup is 1/3. */
+  function triangleResult(correct, trials, alpha = 0.05) {
+    if (!(trials > 0) || !isNum(correct)) return { ok: false };
+    let critical = null; for (let k = 0; k <= trials; k++) if (binomTail(k, trials, 1 / 3) <= alpha) { critical = k; break; }
+    const p = binomTail(correct, trials, 1 / 3);
+    return { ok: true, correct, trials, pValue: p, critical, significant: p <= alpha,
+      message: critical === null ? `${trials} trials can never reach significance; do at least 5.` : p <= alpha ? 'You can tell these cups apart (p ≤ 0.05).' : `Not distinguishable yet: ${critical} of ${trials} correct are needed.` };
+  }
+
+  // ---- competition practice: rules as data, every number editable
+  const COMPETE_PRESETS = Object.freeze([
+    { id: 'pcbl', name: 'PCBL leg (fill in from your rulebook)', verified: false, setupSec: null, runSec: null, warningsSec: [60, 30], penaltyPerSec: null, maxPenalty: null, dqOverSec: null,
+      cups: null, minMl: null, maxTdsPercent: null, judging: '', note: 'PCBL rules are not published online. Enter the organiser’s numbers; until then the timer uses yours.' },
+    { id: 'wbrc-open', name: 'World Brewers Cup 2026 · Open Service', verified: true, setupSec: 480, runSec: 600, warningsSec: [300, 180, 60, 30], penaltyPerSec: 0.5, maxPenalty: 30, dqOverSec: 60,
+      cups: 3, minMl: 120, maxTdsPercent: 2.0, judging: 'Three sensory judges, scoresheet out of 411', note: 'One separate brew per judge. Sponsored grinder (Option-O Lagom 01).' },
+    { id: 'wbrc-comp', name: 'World Brewers Cup 2026 · Compulsory', verified: true, setupSec: 480, runSec: 420, warningsSec: [300, 180, 60, 30], penaltyPerSec: 0.5, maxPenalty: 30, dqOverSec: 60,
+      cups: 3, minMl: 180, maxTdsPercent: 2.0, judging: 'Three sensory judges plus sensory uniformity, out of 213', note: 'Provided coffee, water and grinder.' },
+    { id: 'blind-heat', name: 'Heat with a blind vote (Hario V60 Brewers Cup 2025)', verified: true, setupSec: 600, runSec: 360, warningsSec: [60, 30], penaltyPerSec: null, maxPenalty: null, dqOverSec: 0,
+      cups: 1, minMl: 250, maxTdsPercent: null, judging: 'Three judges taste blind and vote', note: 'An example of a heat format, not the PCBL rules.' }
+  ]);
+  /** Penalties and problems for one rehearsal under a rule set. */
+  function rehearsalResult(rules, { elapsedSec, cups = [] }) {
+    const over = isNum(rules.runSec) && isNum(elapsedSec) ? Math.max(0, elapsedSec - rules.runSec) : 0;
+    const penalty = isNum(rules.penaltyPerSec) ? Math.min(rules.maxPenalty ?? Infinity, over * rules.penaltyPerSec) : 0;
+    const dq = isNum(rules.dqOverSec) && over > rules.dqOverSec + 1e-9;
+    const issues = [];
+    if (isNum(rules.cups) && cups.length < rules.cups) issues.push(`${rules.cups - cups.length} cup${rules.cups - cups.length > 1 ? 's' : ''} not served`);
+    cups.forEach((c, i) => {
+      if (isNum(rules.minMl) && isNum(c.grams) && c.grams < rules.minMl) issues.push(`Cup ${i + 1}: ${c.grams.toFixed(0)} g is under ${rules.minMl} ml (about ${rules.minMl} g)`);
+      if (isNum(rules.maxTdsPercent) && isNum(c.tdsPercent) && c.tdsPercent > rules.maxTdsPercent) issues.push(`Cup ${i + 1}: ${c.tdsPercent.toFixed(2)} % is over the ${rules.maxTdsPercent.toFixed(2)} % limit`);
+      else if (isNum(rules.maxTdsPercent) && isNum(c.tdsPercent) && c.tdsPercent > rules.maxTdsPercent - 0.03) issues.push(`Cup ${i + 1}: ${c.tdsPercent.toFixed(2)} % is within the R2's ±0.03 % of the limit`);
+    });
+    const masses = cups.map((c) => c.grams).filter(isNum); const tds = cups.map((c) => c.tdsPercent).filter(isNum);
+    return { overSec: over, penalty, dq, issues, spread: { grams: masses.length > 1 ? Math.max(...masses) - Math.min(...masses) : null, tdsPercent: tds.length > 1 ? Math.max(...tds) - Math.min(...tds) : null } };
+  }
+  /** Days between roast and brew, from the bean record. */
+  function daysOffRoast(session) {
+    const d = session.bean && session.bean.roastDate; if (!d || !isNum(session.createdAt)) return null;
+    const t = Date.parse(d); if (!isNum(t)) return null;
+    return Math.floor((session.createdAt - t) / 86400000);
+  }
+
   /**
    * Non-blocking notices: unusual but physically possible values. Nothing here stops saving.
    */
@@ -843,6 +1088,8 @@
     fractionLedger, inferMissingFraction, cupStates, stateForTasting, describeMod,
     dilution, dilutionTable, dilutionCurve, thermalPlan, aliquotPlan, blendPreview,
     calibration, tastingPoints, preferenceSummary, spearman, recommend,
-    cupSummary, journalFilter, journalFacets, cupsToCSV, brewReport, migrateLab, softChecks
+    cupSummary, journalFilter, journalFacets, cupsToCSV, brewReport, migrateLab, softChecks,
+    RECIPES_EXTRA, yieldPlan, bypassTable, yieldTargets, initialBypassSuggestion, outputStatus, titrationSeries, bloomComparisonPlan,
+    syncFractionStages, addStage, deleteStage, moveStage, mergeStages, splitStage, setStageDrain, triangleResult, COMPETE_PRESETS, rehearsalResult, daysOffRoast
   };
 });
