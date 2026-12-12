@@ -19,7 +19,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const CORE_VERSION = '1.10.0';
+  const CORE_VERSION = '1.11.0';
   const SCHEMA_VERSION = 1;
   const EPS = 1e-9;
 
@@ -1914,7 +1914,7 @@
     const m = sum(x) / x.length;
     return { n: x.length, mean: m, sd: x.length > 1 ? Math.sqrt(sum(x.map((a) => (a - m) ** 2)) / (x.length - 1)) : null };
   };
-  function cupRecord(session, cup) {
+  function cupRecord(session, cup, override = null) {
     const ev = evaluateSessionCup(session, cup.id);
     const pf = Object.fromEntries(ev.masses.perFraction.map((f) => [f.id, f]));
     const ret = (id) => (pf[id] && pf[id].available > 0 ? Math.round(100 * pf[id].selected / pf[id].available) : null);
@@ -1935,15 +1935,20 @@
     else if (ev.mode === MODE.MEASURED && ev.strength) { tds = ev.strength.cupTdsPercent; delivered = ev.strength.servedYieldPercent; from = 'fractions'; }
     if (ev.mode === MODE.MEASURED && ev.strength) recovered = ev.measuredCup ? ev.measuredCup.servedYieldPercent + (ev.strength.recoveredYieldPercent - ev.strength.servedYieldPercent) : ev.strength.recoveredYieldPercent;
     const blind = !!cup.code && session.cups.length > 1;
+    // a caller that tracks the cup after mixing (water added, bloom returned) can supply the strength of the cup as served
+    // and of each tasting; aliquot cups (portions of another cup) are charted but kept out of the settings comparisons
+    const o = typeof override === 'function' ? override(session, cup) : null;
+    if (o && (isNum(o.tds) || o.changed || o.aliquot)) { tds = isNum(o.tds) ? o.tds : null; delivered = isNum(o.delivered) ? o.delivered : null; from = o.from || 'cup-after-changes'; if (o.aliquot) recovered = null; }
     const tastings = (session.tastings || []).filter((t) => t.cupId === cup.id && !t.fractionId)
-      .map((t) => ({ round: t.round, liking: t.liking, intensity: { ...(t.intensity || {}) }, tempC: t.measuredTempC, blind }));
+      .map((t) => ({ id: t.id, round: t.round, liking: t.liking, intensity: { ...(t.intensity || {}) }, tempC: t.measuredTempC, blind,
+        tds: o && o.tastingTds && t.id in o.tastingTds ? o.tastingTds[t.id] : tds }));
     const byRound = {};
     for (const t of tastings) (byRound[t.round] = byRound[t.round] || []).push(t);
     const liking = meanSd(tastings.map((t) => t.liking)).mean;
     return { sessionId: session.id, cupId: cup.id, at: cup.blendedAt || session.createdAt, bean: (session.bean && session.bean.name) || '',
-      condition: cup.condition || null, code: cup.code || null, blind, settings, tds, delivered, recovered, from, tastings, byRound, liking };
+      condition: cup.condition || null, code: cup.code || null, blind, settings, tds, delivered, recovered, from, tastings, byRound, liking, aliquot: !!(o && o.aliquot) };
   }
-  function learningSummary(sessions, { bean = null } = {}) {
+  function learningSummary(sessions, { bean = null, cupOverride = null } = {}) {
     const brewed = (sessions || []).filter((s) => (s.cups || []).some((c) => c.blendedAt));
     const latestFirst = brewed.slice().sort((a, b) => b.createdAt - a.createdAt);
     const beans = [];
@@ -1951,7 +1956,8 @@
     for (const b of beans) b.brews = brewed.filter((s) => beanKey(s) === b.key).length;
     const key = bean ? String(bean).trim().toLowerCase() : (beans[0] && beans[0].key);
     const mine = brewed.filter((s) => beanKey(s) === key).sort((a, b) => a.createdAt - b.createdAt);
-    const records = mine.flatMap((s) => s.cups.filter((c) => c.blendedAt).map((c) => cupRecord(s, c))).sort((a, b) => a.at - b.at);
+    const all = mine.flatMap((s) => s.cups.filter((c) => c.blendedAt).map((c) => cupRecord(s, c, cupOverride))).sort((a, b) => a.at - b.at);
+    const records = all.filter((r) => !r.aliquot);
     const out = { ok: records.length > 0, beans, bean: (beans.find((b) => b.key === key) || {}).name || bean || '', keys: LEARN_KEYS, records,
       groups: [], changes: null, findings: [], blind: [], points: [], next: null,
       counts: { brews: mine.length, cups: records.length, measured: records.filter((r) => isNum(r.tds)).length, tasted: records.filter((r) => isNum(r.liking)).length } };
@@ -1992,8 +1998,9 @@
       }
     }
     // the chart: liking against measured strength, one point per tasting
-    out.points = records.flatMap((r) => (isNum(r.tds) ? r.tastings.filter((t) => isNum(t.liking)).map((t) => ({ tds: r.tds, liking: t.liking, round: t.round, blind: r.blind, at: r.at, sessionId: r.sessionId })) : []));
-    out.counts.unplotted = records.filter((r) => !isNum(r.tds) && isNum(r.liking)).length;
+    out.points = all.flatMap((r) => r.tastings.filter((t) => isNum(t.liking) && isNum(t.tds)).map((t) => ({ tds: t.tds, liking: t.liking, round: t.round, blind: r.blind || r.aliquot, at: r.at, sessionId: r.sessionId, aliquot: r.aliquot })));
+    out.counts.unplotted = all.filter((r) => isNum(r.liking) && !r.tastings.some((t) => isNum(t.liking) && isNum(t.tds))).length;
+    out.counts.aliquots = all.length - records.length;
     // one next experiment, from rules
     const best = gs.slice().sort((x, y) => y.liking.mean - x.liking.mean)[0];
     const single = out.findings.find((f) => f.level === 'single observation' && Math.abs(f.dLiking) >= 1);

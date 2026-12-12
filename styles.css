@@ -669,3 +669,42 @@ svg.massdiag { width: 100%; height: auto; display: block; margin: 4px 0; }
 .cs2 { margin-top: 2px; }
 .cs2 > span:first-child { flex: 1; }
 .cs2 .btn { margin-left: auto; }
+
+/* 1.11: brew status, bloom titration, flow diagram, compete */
+.dash { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin: 0 0 10px; }
+.dash > div { background: var(--sunk); border-radius: 8px; padding: 6px 8px; min-width: 0; }
+.dash span { display: block; font-size: .75rem; color: var(--pencil); line-height: 1.3; }
+.dash b { display: block; font-size: .9375rem; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; line-height: 1.3; }
+.dash small { font-weight: 400; color: var(--pencil); font-size: .7rem; }
+input.mini { max-width: 78px; min-width: 56px; }
+.kv dd input.mini { display: inline-block; text-align: right; padding: 6px 8px; min-height: 40px; }
+.bloomadd { flex-wrap: wrap; gap: 8px; align-items: center; }
+.bloomadd .btn { min-width: 64px; }
+.titr .finalw { border-top: 1px solid var(--rule); margin-top: 12px; padding-top: 4px; }
+.titr .finalw h3 { margin: 8px 0; }
+b.warn { color: var(--warn); }
+.addphase { flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.addphase input, .addphase select { min-width: 0; }
+.phaseops { flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.modedit { border-left: 2px solid var(--rule); padding-left: 8px; margin: 6px 0; }
+svg.flow { width: 100%; height: auto; display: block; margin: 4px 0; }
+svg.flow text { font-family: var(--sans); }
+svg.flow .fbox { fill: var(--sheet); stroke: var(--c); stroke-width: 2; }
+svg.flow .fbox.reserve { stroke-dasharray: 5 3; }
+svg.flow .fbox.water, svg.flow .fbox.phase { stroke-dasharray: 2 3; }
+svg.flow .fbox.cup { stroke-width: 2.6; }
+svg.flow .fedge { fill: none; stroke: var(--c); stroke-width: 2.4; }
+svg.flow .fedge.returned { stroke-dasharray: 7 4; }
+svg.flow .fedge.bypass { stroke-dasharray: 2 3; }
+svg.flow .ft { fill: var(--ink); font-size: 11px; font-weight: 600; }
+svg.flow .fv { fill: var(--ink); font-size: 11px; font-variant-numeric: tabular-nums; }
+svg.flow .fs, svg.flow .fl { fill: var(--pencil); font-size: 10px; font-variant-numeric: tabular-nums; }
+.key.k-water, .key.k-extract, .key.k-reserve, .key.k-returned { width: 18px; height: 0; border: 0; border-top: 2.4px solid var(--m); border-radius: 0; vertical-align: middle; }
+.key.k-water { border-top: 2.4px dotted var(--water); }
+.key.k-reserve { height: 8px; border: 1.6px dashed var(--e); border-radius: 2px; }
+.key.k-returned { border-top: 2.4px dashed var(--e); }
+svg.learnchart .lp.filled { fill: var(--ink); }
+.cmpclock { text-align: center; }
+.cmpclock .clock { margin: 0 0 8px; }
+.cmpclock .row { justify-content: center; }
+@media (max-width: 360px) { .dash { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

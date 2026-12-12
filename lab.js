@@ -360,6 +360,10 @@
     return { ok: true, cupId, states, current: states[states.length - 1], warnings, blocked };
   }
   function describeMod(m) {
+    const w0 = sum((m.water || []).map((x) => x.grams || 0));
+    if (m.kind === 'bloom') return `Bloom +${round1(sum((m.fractions || []).map((x) => x.grams || 0)))} g`;
+    if (m.kind === 'sample') return `Tasting sample −${round1(m.removeGrams || 0)} g`;
+    if (m.kind === 'final-water') return `Final water +${round1(w0)} g`;
     const parts = [];
     if (m.removeGrams > 0) parts.push(`removed ${round1(m.removeGrams)} g`);
     for (const x of m.fractions || []) if (x.grams > 0) parts.push(`+${round1(x.grams)} g ${x.fractionId}`);
@@ -523,7 +527,7 @@
           liking: t.liking, tdsPercent: known ? st.tdsPercent : null, deliveredYieldPercent: known ? st.beverageYieldPercent : null,
           basis: st.basis, tempC: isNum(t.measuredTempC) ? t.measuredTempC : isNum(t.nominalTempC) ? t.nominalTempC : null,
           eSharePercent: eShare, bypassSharePercent: st.composition && st.composition.totalGrams > 0 ? 100 * st.composition.waterGrams / st.composition.totalGrams : null,
-          blind: !!(cup && cup.code), recipe: (s.recipe && s.recipe.id) || '' });
+          blind: !!(cup && cup.code), recipe: (s.recipe && s.recipe.id) || '', round: isNum(t.round) ? t.round : null, daysOffRoast: daysOffRoast(s) });
       }
     }
     return out;
@@ -536,7 +540,7 @@
     return den > 0 ? num / den : null;
   }
   const PREF_VARS = Object.freeze([['tdsPercent', 'Cup TDS (%)'], ['deliveredYieldPercent', 'Delivered yield (%)'], ['eSharePercent', 'E share of the cup (%)'],
-    ['bypassSharePercent', 'Water share of the cup (%)'], ['tempC', 'Tasting temperature (°C)']]);
+    ['bypassSharePercent', 'Water share of the cup (%)'], ['tempC', 'Tasting temperature (°C)'], ['daysOffRoast', 'Days off roast']]);
   /** Descriptive only: counts, best-liked ranges, rank correlations. Associations, never causes. */
   function preferenceSummary(points, { minN = 8 } = {}) {
     const vars = PREF_VARS.map(([key, label]) => {
