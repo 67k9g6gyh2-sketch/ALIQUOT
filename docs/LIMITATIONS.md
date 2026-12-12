@@ -1,6 +1,6 @@
-# Verification and limitations report — ALIQUOT 1.11.0
+# Verification and limitations report — ALIQUOT 1.11.1
 
-**Date:** 12 December 2026 · **App:** 1.11.0 · **Core:** 1.11.0, lab layer 1.11.0 (native core 1.7.0) · **Schema:** 1 (unchanged; earlier journals open as-is)
+**Date:** 12 December 2026 · **App:** 1.11.1 · **Core:** 1.11.0, lab layer 1.11.0 (native core 1.7.0) · **Schema:** 1 (unchanged; earlier journals open as-is)
 
 This report separates what was actually checked from what was only written. Nothing below claims an iPhone or a scale was tested.
 
@@ -16,6 +16,19 @@ This report separates what was actually checked from what was only written. Noth
 | TIMEMORE protocol layout | Official repository document, read 28 Nov 2026 | Service FFF0, notify FFF1, write FFF2, A5 5A framing, Int32 big-endian weight every 100 ms |
 | Swift core (`swift test`, GitHub Actions macOS 15, Xcode 16.4, Swift 6.1) | Same fixtures as the JS tests | 53/53: golden fixture, classic chart geometry and cell names, end-of-brew result parity (cup read, fractions only, cup only, unread, with history), pour-detection parity with JS (simulated TIMEMORE traces), scale trace kept through a journal round trip, model, percolation-model and HyTrac-recipe parity with JS (Lee & Chang benchmark included), expected-taste and R2-reading parity with JS, scenario grid parity with JS, properties, a real web-edition export decoded and re-encoded losslessly with matching checksum, recipe parity, 12 reference BLE frames, fragmentation/corruption, calibration, stable-weight logic |
 | Native app compiles | `xcodebuild` for iOS Simulator and for device (unsigned) | Both `BUILD SUCCEEDED`; unsigned `.ipa` published as the `ios-build` artifact |
+
+## New in 1.11.1 — the method is easy to find (12 December 2026)
+
+Reported: the new method could not be found. Cause: the method was a drop-down below the Start button, the last-brew card and saved recipes, so on a phone with earlier brews it sat below the tab bar (623 px down on a 664 px-tall screen).
+
+| What | How | Result |
+|---|---|---|
+| Method chooser | browser | Buttons for every method directly under the Brew heading, above Start; the new one is marked *new* |
+| One-time news | browser | After an update, Brew shows what is new with a *Try bloom titration* button; once used or dismissed it does not come back; a new install shows nothing |
+| Bean kept | browser | Switching method keeps the bean you typed |
+| Version shown | browser | The bottom of Journal says which version is running |
+| Fresh files after an update | — | Scripts and styles are requested with the version in their address, so a browser without the offline worker (Bluefy) cannot mix old and new files |
+| Totals | — | 111 unit tests and 305 browser checks pass |
 
 ## New in 1.11.0 — Triple Immersion Bloom Titration, Compete (12 December 2026)
 

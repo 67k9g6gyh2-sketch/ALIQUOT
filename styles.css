@@ -713,3 +713,12 @@ svg.flow .fl { paint-order: stroke; stroke: var(--sheet); stroke-width: 3px; str
 nav.tabs { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
 nav.tabs button { min-width: 0; font-size: clamp(.75rem, 3.4vw, .875rem); }
 .jtoggles { display: inline-flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+/* 1.11.1: method chooser on Brew, one-time news card */
+.methods { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 4px 0 14px; }
+.methods .mlabel { width: 100%; font-size: .875rem; color: var(--pencil); font-weight: 600; }
+.chip.method.on { background: var(--ink); color: var(--on-ink); border-color: var(--ink); font-weight: 600; }
+.chip .newtag { display: inline-block; margin-left: 4px; padding: 0 6px; border-radius: 999px; font-size: .7rem; font-weight: 600; line-height: 1.5;
+  background: var(--warn-bg, var(--sunk)); color: var(--ink); border: 1px solid var(--edge); }
+.chip.method.on .newtag { background: transparent; color: var(--on-ink); border-color: var(--on-ink); }
+.whatsnew { border-left: 4px solid var(--ink); }
+.version { margin-top: 18px; }

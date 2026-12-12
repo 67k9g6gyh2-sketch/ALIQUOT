@@ -6,7 +6,7 @@
   'use strict';
   const C = window.AliquotCore;
   const PROV = C.PROV;
-  const APP_VERSION = '1.11.0';
+  const APP_VERSION = '1.11.1';
   const root = document.getElementById('app');
   const announcer = document.getElementById('announce');
 
@@ -123,6 +123,11 @@
   // core recipes plus the web-only ones from lab.js (Triple Immersion Bloom Titration)
   const ALL_RECIPES = [...C.RECIPES, ...((window.AliquotLab && window.AliquotLab.RECIPES_EXTRA) || [])];
   const recipeById = (id) => ALL_RECIPES.find((r) => r.id === id);
+  // the method chooser at the top of Brew: short names, the main method first and the newest next to it
+  const METHOD_ORDER = ['v4.2', 'tibt', 'hytrac-p1', 'v3.2', 'v2.2', 'two-pour', 'fast'];
+  const METHOD_SHORT = { 'v4.2': 'V4.2 E/M/L', tibt: 'Bloom titration', 'hytrac-p1': 'HyTrac P1', 'v3.2': 'V3.2', 'v2.2': 'V2.2', 'two-pour': 'Two-pour', fast: 'Fast' };
+  const METHOD_NEW = { tibt: '1.11' };
+  const methodList = () => [...METHOD_ORDER.map(recipeById).filter(Boolean), ...ALL_RECIPES.filter((r) => !METHOD_ORDER.includes(r.id))];
 
   async function save(s) {
     s.updatedAt = now();
@@ -187,6 +192,12 @@
       ...(r.output ? { targetYield: String(r.output.targetGrams), waterPpm: last && isNum(last.equipment.waterTdsPpm) ? String(last.equipment.waterTdsPpm) : String(r.waterTdsPpm ?? '') } : {})
     };
   }
+  /** Another method: its own recipe defaults, but the bean you typed stays. */
+  function switchMethod(id) {
+    const prev = state.brewSetup || {};
+    state.brewSetup = defaultSetup(id);
+    if (prev.bean) state.brewSetup.bean = prev.bean;
+  }
   /** Fixed-output cups carry their target beverage mass; every number stays editable later. */
   function withOutput(cup, r, setup) {
     if (r.output) cup.output = { ...clone(r.output), targetGrams: isNum(parseNum(setup && setup.targetYield)) ? parseNum(setup.targetYield) : r.output.targetGrams };
@@ -228,7 +239,12 @@
     }
   }
   const brewActions = {
-    async setup(d, el) { state.brewSetup = state.brewSetup || defaultSetup(ALL_RECIPES[0].id); state.brewSetup[d.key] = el.type === 'checkbox' ? el.checked : el.value; if (d.key === 'recipeId') state.brewSetup = defaultSetup(el.value); render(); },
+    async setup(d, el) { state.brewSetup = state.brewSetup || defaultSetup(ALL_RECIPES[0].id); state.brewSetup[d.key] = el.type === 'checkbox' ? el.checked : el.value; if (d.key === 'recipeId') switchMethod(el.value); render(); },
+    async method(d) {
+      if (!recipeById(d.v)) return; switchMethod(d.v);
+      if (d.v === 'tibt' && !seenVersionAtLeast('1.11', 2)) { state.settings.seenVersion = APP_VERSION; await saveSettings(); }
+      render();
+    },
     async start() {
       const setup = state.brewSetup || defaultSetup(ALL_RECIPES[0].id);
       const r = recipeById(setup.recipeId);
@@ -1287,15 +1303,16 @@
       ${s && s.status !== 'brewing' ? `<div class="banner">Brew from ${when(s.createdAt)} is at <b>${esc(s.status)}</b>. <button class="btn small" data-act="tab" data-v="${s.status === 'mixing' ? 'mix' : 'taste'}">Continue</button></div>` : ''}
       ${drafts.length ? `<div class="banner">${drafts.length} unfinished brew${drafts.length > 1 ? 's' : ''} saved. <button class="btn small" data-act="resume" data-id="${drafts.sort((a, b) => b.updatedAt - a.updatedAt)[0].id}">Resume latest</button></div>` : ''}
       <h1>Brew</h1>
+      ${whatsNewCard()}
+      <div class="methods" role="radiogroup" aria-label="Method"><span class="mlabel">Method</span>${methodList().map((x) => `<button class="chip method${x.id === setup.recipeId ? ' on' : ''}" role="radio" aria-checked="${x.id === setup.recipeId}" data-act="method" data-v="${esc(x.id)}">${esc(METHOD_SHORT[x.id] || x.name)}${METHOD_NEW[x.id] && !seenVersionAtLeast(METHOD_NEW[x.id], 2) ? ' <span class="newtag">new</span>' : ''}</button>`).join('')}</div>
       ${setup.repeatOf ? `<div class="banner repeating"><span>Repeating <b>${esc(setup.bean || 'your brew')}</b> from ${when(setup.repeatAt)}: same recipe, equipment and blend. Every measurement starts empty.</span> <button class="btn small ghost" data-act="repeatClear">Start fresh instead</button></div>` : ''}
-      <button class="btn primary giant" data-act="start" aria-describedby="startdesc">Start ${esc(r.short || r.name.split(' ')[0])}</button>
+      <button class="btn primary giant" data-act="start" aria-describedby="startdesc">Start ${esc(r.short || (METHOD_SHORT[r.id] || r.name.split(' ')[0]))}</button>
       <p id="startdesc" class="muted small">${esc(r.name)}: ${g1(parseNum(setup.dose))} g of coffee, ${r.stages[0].pulses ? `pours to ${r.stages[0].pulses.map((x) => x.toGrams).join(', ').replace(/, (\d+)$/, ' and $1')} g without a valve` : `pours of ${r.stages.map((x) => x.waterGrams).join(', ').replace(/, (\d+)$/, ' and $1')} g`}${r.bypass.length ? `, then ${r.bypass.map((b) => b.grams + ' g').join(' + ')} bypass water` : ''}.</p>
       ${lastBrewCard()}
       ${(state.settings.presets || []).length ? `<details class="sec"><summary>Your saved recipes <span class="small muted">${state.settings.presets.length}</span></summary><div class="body">${state.settings.presets.map((p) => `<div class="row"><button class="btn small grow" data-act="presetUse" data-id="${p.id}">${esc(p.name)}</button><button class="btn small ghost" data-act="presetDel" data-id="${p.id}" aria-label="Remove ${esc(p.name)}">Remove</button></div>`).join('')}</div></details>` : ''}
-      <label class="field"><span>Method</span><select data-field="setup" data-key="recipeId">${ALL_RECIPES.map((x) => `<option value="${x.id}" ${x.id === setup.recipeId ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
       <label class="field"><span>Bean</span><input data-field="setup" data-key="bean" value="${esc(setup.bean)}" list="beans" placeholder="e.g. Victrola Colombia Nohora Nelly" autocomplete="off"></label>
       <datalist id="beans">${state.settings.beans.map((b) => `<option value="${esc(b)}">`).join('')}</datalist>
-      <details class="sec"><summary>Recipe &amp; equipment</summary><div class="body">
+      <details class="sec"><summary>Dose, equipment and water</summary><div class="body">
         ${r.note ? `<p class="small muted">${esc(r.note)}</p>` : ''}
         <div class="grid2">${field('dose', 'Dose (g)', 'inputmode="decimal"')}${field('kettle', 'Kettle setting (°C)', 'inputmode="decimal"')}</div>
         <label class="field row"><input type="checkbox" data-field="setup" data-key="doseWeighed" ${setup.doseWeighed ? 'checked' : ''} style="width:24px;height:24px"> <span style="margin:0">I weighed this dose (stored as a scale reading, not the recipe target)</span></label>
@@ -1886,7 +1903,8 @@
       </div></details>
       ${state.legacy.length ? `<details class="sec"><summary>Archived legacy records (${state.legacy.length})</summary><div class="body"><p class="small muted">Imported verbatim from a non-ALIQUOT file (e.g. FRACT Lab). Nothing was converted or dropped; they are included in every backup.</p>
         ${state.legacy.map((l) => `<p class="small">${esc(l.fileName || 'file')}, ${when(l.importedAt)}</p>`).join('')}</div></details>` : ''}
-      <p class="small muted">Saved ${storageMode === 'indexeddb' ? 'in this phone’s app database' : 'in browser fallback storage, which is less durable'}${state.persisted ? ', protected from automatic clearing' : ''}.</p>`;
+      <p class="small muted">Saved ${storageMode === 'indexeddb' ? 'in this phone’s app database' : 'in browser fallback storage, which is less durable'}${state.persisted ? ', protected from automatic clearing' : ''}.</p>
+      <p class="small muted version">This is ALIQUOT ${esc(APP_VERSION)}.</p>`;
   }
   function viewImport() {
     const p = state.importPreview;
@@ -2809,6 +2827,17 @@
     return `<div class="banner error fault" role="alert"><span><b>Something went wrong:</b> ${esc(f.message)}. Your brews are saved; Reload brings back a brew in progress.</span>
       <button class="btn small" data-act="reload">Reload</button><button class="btn small ghost" data-act="faultCopy">Copy details</button><button class="btn small ghost" data-act="faultDismiss">Dismiss</button></div>`;
   }
+  // which version's news the person has already seen (stored once dismissed); a new install starts up to date
+  const verNum = (v) => String(v || '0').split('.').map((x) => parseInt(x, 10) || 0);
+  const verAtLeast = (a, b, parts = 3) => { const x = verNum(a), y = verNum(b); for (let i = 0; i < parts; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return true; };
+  const seenVersionAtLeast = (v, parts = 3) => verAtLeast(state.settings.seenVersion || '0', v, parts);
+  function whatsNewCard() {
+    if (seenVersionAtLeast('1.11', 2)) return '';
+    return `<div class="card whatsnew" role="status"><p style="margin:0 0 6px"><b>New in ${esc(APP_VERSION)}</b></p>
+      <p class="small" style="margin:0 0 6px"><b>Triple Immersion Bloom Titration</b>: tap <b>Bloom titration</b> under Method, just below. The bloom is kept apart, the cup is topped up to 185 g, and you return the bloom a few grams at a time while tasting.</p>
+      <p class="small" style="margin:0 0 10px"><b>Compete</b> practice: turn it on with the Compete button at the top of Journal.</p>
+      <div class="row"><button class="btn small primary" data-act="method" data-v="tibt">Try bloom titration</button><button class="btn small ghost" data-act="whatsNewDone">Got it</button></div></div>`;
+  }
   /** A new version has taken over in the background. Not shown mid-brew: it waits until the brew is done. */
   function updateBanner() {
     const s = active();
@@ -3404,6 +3433,7 @@
       state.settings.triangles = [{ id: uid(), at: now(), label: tz.label || '', correct: r.correct, trials: r.trials, pValue: r.pValue, significant: r.significant }, ...(state.settings.triangles || [])].slice(0, 200);
       state.tri = null; await saveSettings(); render(); toast('Triangle test saved');
     },
+    async whatsNewDone() { state.settings.seenVersion = APP_VERSION; await saveSettings(); render(); },
     async competeToggle() { state.settings.compete = !state.settings.compete; await saveSettings(); if (!state.settings.compete && state.tab === 'compete') state.tab = 'journal'; render(); toast(state.settings.compete ? 'Compete tab on' : 'Compete tab hidden'); }
   };
   const titrFields = {
@@ -4296,7 +4326,7 @@
       if (mixing && now() - mixing.updatedAt < 6 * 3600e3) { state.activeId = mixing.id; state.cupId = mixing.cups[0].id; state.tab = mixing.status === 'mixing' ? 'mix' : 'taste'; }
     }
     if (navigator.storage && navigator.storage.persisted) { try { state.persisted = await navigator.storage.persisted(); } catch (e) { /* ignore */ } }
-    if (!state.settings.seenWalkthrough) state.walkthrough = true;
+    if (!state.settings.seenWalkthrough) { state.walkthrough = true; if (!state.sessions.length && !state.settings.seenVersion) state.settings.seenVersion = APP_VERSION; }
     render();
     if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').then(watchUpdates).catch(() => {});
   }

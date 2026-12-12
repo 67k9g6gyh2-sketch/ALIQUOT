@@ -299,7 +299,7 @@ async function brewStage(page, grams, holdSec, label) {
     });
     const q = p3.page;
     await q.goto(BASE); await q.waitForSelector('.walk'); await act(q, 'walkDone');
-    await q.locator('details.sec summary', { hasText: 'Recipe' }).click();
+    await q.locator('details.sec summary', { hasText: 'Dose, equipment' }).click();
     await q.selectOption('select[data-field="refr"]', 'DiFluid R2 Extract'); await q.waitForTimeout(150);
     ok(await q.evaluate(() => window.__aliquot.state.settings.refractometer.device === 'DiFluid R2 Extract'), 'R2 chosen in Recipe & equipment');
     await act(q, 'start');
@@ -401,8 +401,8 @@ async function brewStage(page, grams, holdSec, label) {
     const p4 = await newPage(browser, 390);
     const h = p4.page;
     await h.goto(BASE); await h.waitForSelector('.walk'); await act(h, 'walkDone');
-    await h.locator('details.sec summary', { hasText: 'Recipe' }).click();
-    await h.selectOption('select[data-key="recipeId"]', 'hytrac-p1'); await h.waitForTimeout(150);
+    await h.locator('details.sec summary', { hasText: 'Dose, equipment' }).click();
+    await act(h, 'method', '[data-v="hytrac-p1"]'); await h.waitForTimeout(150);
     ok(await h.locator('[data-act="start"]').textContent().then((t) => /HyTrac/.test(t)), 'HyTrac recipe selectable');
     await act(h, 'start');
     ok(await h.locator('ol.pulses li').count() === 3, 'pour schedule shown before the first water');
@@ -493,8 +493,8 @@ async function brewStage(page, grams, holdSec, label) {
     ok(/checked/.test(await k.locator('.sheet').textContent()) && /234\.0 g/.test(await k.locator('header .pill.live').textContent()), 'two checks: scale verified, live grams in the header');
     await k.screenshot({ path: path.join(SHOTS, '390-39-scale-sheet.png') });
     await act(k, 'close');
-    await k.locator('details.sec summary', { hasText: 'Recipe' }).click();
-    await k.selectOption('select[data-key="recipeId"]', 'hytrac-p1'); await k.waitForTimeout(150);
+    await k.locator('details.sec summary', { hasText: 'Dose, equipment' }).click();
+    await act(k, 'method', '[data-v="hytrac-p1"]'); await k.waitForTimeout(150);
     await act(k, 'start');
     await tmSet({ raw: 4123 }); await run(2000);            // dripper + vessel set on the scale (not tared)
     ok(await k.locator('.pourlive').count() === 1, 'live pour panel on the brew screen');
@@ -557,7 +557,7 @@ async function brewStage(page, grams, holdSec, label) {
     // ------------------------------------------------ Blend Designer: several cups from one extraction
     const p9 = await newPage(browser, 390); const z = p9.page;
     await z.goto(BASE); await z.waitForSelector('.walk'); await act(z, 'walkDone');
-    await z.locator('details.sec summary', { hasText: 'Recipe' }).click();
+    await z.locator('details.sec summary', { hasText: 'Dose, equipment' }).click();
     await z.selectOption('select[data-field="refr"]', 'DiFluid R2 Extract'); await z.waitForTimeout(100);
     await act(z, 'start');
     for (const [g, h, id] of [[33, 30, 'E'], [69.9, 122, 'M'], [40, 31, 'L']]) {
@@ -961,7 +961,22 @@ async function brewStage(page, grams, holdSec, label) {
       const S = () => t.evaluate(() => JSON.parse(JSON.stringify(window.__aliquot.state.sessions.find((x) => x.recipe.id === 'tibt'))));
       const status = () => t.evaluate(() => { const st = window.__aliquot.state; const x = st.sessions.find((y) => y.recipe.id === 'tibt'); return window.AliquotLab.outputStatus(x, 'cup1'); });
       await t.goto(BASE); await t.waitForSelector('.walk'); await act(t, 'walkDone');
-      await t.selectOption('select[data-key="recipeId"]', 'tibt'); await t.waitForTimeout(150);
+      // 1.11.1: the method is chosen at the top of Brew; after an update, Brew says what is new
+      await t.evaluate(() => { window.__aliquot.state.settings.seenVersion = '1.10.0'; });
+      await act(t, 'tab', '[data-v="journal"]');
+      ok(/This is ALIQUOT 1\.11\.\d/.test(await t.locator('main').textContent()), 'Journal shows the app version');
+      await act(t, 'tab', '[data-v="brew"]');
+      ok(await t.locator('.whatsnew').count() === 1 && await t.locator('.chip[data-v="tibt"] .newtag').count() === 1, 'after an update, Brew says what is new and marks the new method');
+      const yChip = await t.locator('.chip[data-act="method"][data-v="tibt"]').evaluate((e) => e.getBoundingClientRect().top);
+      const yStart = await t.locator('[data-act="start"]').evaluate((e) => e.getBoundingClientRect().top);
+      ok(yChip < yStart && yChip < 844, `the method chooser is on the first screen, above Start (${Math.round(yChip)} px)`);
+      await t.locator('.whatsnew [data-act="method"]').click(); await t.waitForTimeout(150);
+      ok(await t.locator('.whatsnew').count() === 0 && await t.evaluate(() => window.__aliquot.state.brewSetup.recipeId === 'tibt' && window.__aliquot.state.settings.seenVersion === '1.11.1')
+        && await t.locator('.chip[data-v="tibt"][aria-checked="true"]').count() === 1, '"Try bloom titration" picks the method and the news is not shown again');
+      await t.fill('input[data-key="bean"]', 'Kept bean'); await t.locator('input[data-key="bean"]').blur(); await t.waitForTimeout(100);
+      await act(t, 'method', '[data-v="v4.2"]');
+      ok(await t.inputValue('input[data-key="bean"]') === 'Kept bean' && /Start V4\.2/.test(await t.locator('[data-act="start"]').textContent()), 'switching method keeps the bean you typed');
+      await act(t, 'method', '[data-v="tibt"]'); await t.waitForTimeout(150);
       ok(await t.inputValue('input[data-key="targetYield"]') === '185' && /Start bloom titration/.test(await t.locator('[data-act="start"]').textContent()), 'TIBT selectable; target beverage defaults to 185 g');
       await t.fill('input[data-key="bean"]', 'Titration bean'); await t.locator('input[data-key="bean"]').blur(); await t.waitForTimeout(100);
       await act(t, 'start');
