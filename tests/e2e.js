@@ -1029,6 +1029,8 @@ async function brewStage(page, grams, holdSec, label) {
       await t.locator('details.edsec > summary', { hasText: 'Stages and pours' }).click();
       await act(t, 'phaseOp', '[data-op="add"][data-stage="LW"]');
       s = await S(); ok(s.stages.length === 4, 'a phase added after brewing');
+      await act(t, 'savePreset');
+      ok(await t.evaluate(() => { const p = window.__aliquot.state.settings.presets[0].setup; return p.stages.length === 4 && p.output.targetGrams === 195 && p.recipeId === 'tibt'; }), 'the experiment saved as a recipe, with its phases and target');
       await act(t, 'revUndo'); await act(t, 'revUndo');
       s = await S(); ok(s.stages.length === 3 && s.stages.map((x) => x.id).join() === 'BL,MN,LW', 'and undone from the history');
       ok(s.revisions.length >= 6, 'every change kept in the history');

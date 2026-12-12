@@ -1328,8 +1328,16 @@
       repeatOf: s.id, repeatAt: s.createdAt, blend: { plan, order: (cup.order || []).slice(), bypassPlan: (cup.bypassPlan || []).filter((b) => b.id !== 'comp').map((b) => ({ ...b })) },
       ...(isNum(eq.waterTdsPpm) ? { waterPpm: String(eq.waterTdsPpm) } : {}),
       ...(cup.output ? { output: clone(cup.output), targetYield: String(cup.output.targetGrams) } : {}),
-      stages: s.stages.map((st) => ({ id: st.id, label: st.label, kind: st.kind, waterTarget: LB.stageWaterGrams(st).grams, holdSec: st.holdSec ?? null, stir: st.stir || 'none', fractionIds: (st.fractionIds || []).slice() })),
-      fractions: s.fractions.map((f) => ({ id: f.id, label: f.label, ...(f.directToCup ? { directToCup: 'cup1' } : {}) })) };
+      // the phase plan travels only when it differs from the recipe's (added, removed, merged or re-planned phases)
+      ...(structureChanged(s) ? { stages: s.stages.map((st) => ({ id: st.id, label: st.label, kind: st.kind, waterTarget: st.waterTarget, holdSec: st.holdSec ?? null, stir: st.stir || 'none', fractionIds: (st.fractionIds || []).slice() })),
+        fractions: s.fractions.map((f) => ({ id: f.id, label: f.label, ...(f.directToCup ? { directToCup: 'cup1' } : {}) })) } : {}) };
+  }
+  function structureChanged(s) {
+    const r = recipeById(s.recipe && s.recipe.id); if (!r) return true;
+    if (r.stages.length !== s.stages.length) return true;
+    return r.stages.some((rs, i) => { const st = s.stages[i];
+      return st.id !== rs.id || st.label !== rs.label || st.kind !== rs.kind || st.waterTarget !== rs.waterGrams || (st.holdSec ?? null) !== (rs.holdSec ?? null)
+        || (st.fractionIds || []).join() !== rs.fractions.map((f) => f.id).join(); });
   }
   function lastBrewCard() {
     const last = [...state.sessions].filter((x) => x.cups.some((c) => c.blendedAt)).sort((a, b) => b.createdAt - a.createdAt)[0];

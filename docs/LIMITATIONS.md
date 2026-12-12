@@ -38,7 +38,7 @@ A new method inside the same app: bloom (45 g, 45 s), main immersion (75 g, 90 s
 | Neutral chart words | browser | The classic chart's cells read "lower yield", "classic centre", "higher yield"; a cup below 18 % is not called under-developed |
 | Compete | unit + browser | Editable rule presets (PCBL left blank until the rulebook; World Brewers Cup 2026 Open and Compulsory; a blind-vote heat as an example); count-down with spoken warnings, overrun, time penalty, disqualification limit, cup-size and TDS-limit checks, saved rehearsals; triangle test (8 of 12 significant, p = 0.019) |
 | Old records | unit + browser | 1.10 brews open unchanged; new fields are optional; the Swift schema keeps them (round-trip test added; runs in CI on macOS) |
-| Totals | — | 111 unit tests and 299 browser checks at 390 px and 320 px, no console errors |
+| Totals | — | 111 unit tests and 300 browser checks at 390 px and 320 px, no console errors |
 
 **Not done or not validated**
 
