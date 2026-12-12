@@ -708,3 +708,5 @@ svg.learnchart .lp.filled { fill: var(--ink); }
 .cmpclock .clock { margin: 0 0 8px; }
 .cmpclock .row { justify-content: center; }
 @media (max-width: 360px) { .dash { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+svg.flow .fl { paint-order: stroke; stroke: var(--sheet); stroke-width: 3px; stroke-linejoin: round; }
+.titr-r2 { margin: 10px 0 4px; }

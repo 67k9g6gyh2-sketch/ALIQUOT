@@ -196,6 +196,8 @@
   // ================================================================ brew
   const stageFractions = (s, st) => st.fractionIds.map((id) => s.fractions.find((f) => f.id === id));
   const curStage = (s) => s.stages[s.stageIndex] || null;
+  // a server collected straight into the cup is logged automatically; the mix starts with the first pour you make
+  const mixStarted = (cup) => (cup.steps || []).some((x) => x && !x.direct);
   const isShared = (f) => !!(f && (f.shared || (f.stageIds && f.stageIds.length > 1)));
   /** A fraction collected straight into a cup (the server) is in that cup in full; keep the allocation and mix log in step. */
   function syncDirect(s, f) {
@@ -206,7 +208,7 @@
     if (g > 0) cup.allocations.push({ fractionId: f.id, grams: g, at: now(), direct: true });
     const i = (cup.order || []).indexOf(f.id);
     if (i >= 0 && cup.plan && cup.plan[f.id]) {
-      if (g > 0) cup.steps[i] = { kind: 'fraction', ref: f.id, actualGrams: g, reading: g, at: now(), direct: true };
+      if (g > 0) cup.steps[i] = { kind: 'fraction', ref: f.id, targetGrams: g, reading: g, actualGrams: g, at: now(), provenance: f.collected.provenance || PROV.OBSERVED_MANUAL, direct: true };
       else if (cup.steps[i] && cup.steps[i].direct) cup.steps.splice(i, 1);
     }
   }
@@ -395,7 +397,7 @@
     async cup(d) { state.cupId = d.cup; state.overpour = null; render(); },
     async plan(d, el) {
       const s = active() || byId(state.journalId); const cup = cupOf(s);
-      if (cup.steps.length) { toast('Restart the mix to change the plan'); render(); return; }
+      if (mixStarted(cup)) { toast('Restart the mix to change the plan'); render(); return; }
       const v = parseNum(el.value);
       await mutate(s, () => {
         if (d.kind === 'fraction') {
@@ -408,7 +410,7 @@
     },
     async planMode(d) {
       const s = active() || byId(state.journalId); const cup = cupOf(s);
-      if (cup.steps.length) return;
+      if (mixStarted(cup)) return;
       await mutate(s, () => {
         const avail = availableForCup(s, cup, d.ref) || 0; const cur = cup.plan[d.ref];
         const g = C.resolveSelection(cur, avail).grams || 0;
@@ -1282,14 +1284,14 @@
       ${drafts.length ? `<div class="banner">${drafts.length} unfinished brew${drafts.length > 1 ? 's' : ''} saved. <button class="btn small" data-act="resume" data-id="${drafts.sort((a, b) => b.updatedAt - a.updatedAt)[0].id}">Resume latest</button></div>` : ''}
       <h1>Brew</h1>
       ${setup.repeatOf ? `<div class="banner repeating"><span>Repeating <b>${esc(setup.bean || 'your brew')}</b> from ${when(setup.repeatAt)}: same recipe, equipment and blend. Every measurement starts empty.</span> <button class="btn small ghost" data-act="repeatClear">Start fresh instead</button></div>` : ''}
-      <button class="btn primary giant" data-act="start" aria-describedby="startdesc">Start ${esc(r.name.split(' ')[0])}</button>
+      <button class="btn primary giant" data-act="start" aria-describedby="startdesc">Start ${esc(r.short || r.name.split(' ')[0])}</button>
       <p id="startdesc" class="muted small">${esc(r.name)}: ${g1(parseNum(setup.dose))} g of coffee, ${r.stages[0].pulses ? `pours to ${r.stages[0].pulses.map((x) => x.toGrams).join(', ').replace(/, (\d+)$/, ' and $1')} g without a valve` : `pours of ${r.stages.map((x) => x.waterGrams).join(', ').replace(/, (\d+)$/, ' and $1')} g`}${r.bypass.length ? `, then ${r.bypass.map((b) => b.grams + ' g').join(' + ')} bypass water` : ''}.</p>
       ${lastBrewCard()}
       ${(state.settings.presets || []).length ? `<details class="sec"><summary>Your saved recipes <span class="small muted">${state.settings.presets.length}</span></summary><div class="body">${state.settings.presets.map((p) => `<div class="row"><button class="btn small grow" data-act="presetUse" data-id="${p.id}">${esc(p.name)}</button><button class="btn small ghost" data-act="presetDel" data-id="${p.id}" aria-label="Remove ${esc(p.name)}">Remove</button></div>`).join('')}</div></details>` : ''}
+      <label class="field"><span>Method</span><select data-field="setup" data-key="recipeId">${ALL_RECIPES.map((x) => `<option value="${x.id}" ${x.id === setup.recipeId ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
       <label class="field"><span>Bean</span><input data-field="setup" data-key="bean" value="${esc(setup.bean)}" list="beans" placeholder="e.g. Victrola Colombia Nohora Nelly" autocomplete="off"></label>
       <datalist id="beans">${state.settings.beans.map((b) => `<option value="${esc(b)}">`).join('')}</datalist>
       <details class="sec"><summary>Recipe &amp; equipment</summary><div class="body">
-        <label class="field"><span>Recipe</span><select data-field="setup" data-key="recipeId">${ALL_RECIPES.map((x) => `<option value="${x.id}" ${x.id === setup.recipeId ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
         ${r.note ? `<p class="small muted">${esc(r.note)}</p>` : ''}
         <div class="grid2">${field('dose', 'Dose (g)', 'inputmode="decimal"')}${field('kettle', 'Kettle setting (°C)', 'inputmode="decimal"')}</div>
         <label class="field row"><input type="checkbox" data-field="setup" data-key="doseWeighed" ${setup.doseWeighed ? 'checked' : ''} style="width:24px;height:24px"> <span style="margin:0">I weighed this dose (stored as a scale reading, not the recipe target)</span></label>
@@ -1450,8 +1452,8 @@
       phase = 'weigh';
       body = `<p class="phase">Drawdown took ${Math.round(tm.drawdownSec)} s; the hold was ${Math.round(tm.actualHoldSec)} s.</p>
         ${fracs.map((f) => `<div class="weigh"><label class="field"><span>${isShared(f) ? `Server on the scale now: everything in ${esc(fracName(f.label))} so far` : `Weigh ${esc(fracName(f.label))} in its tared vessel`}</span>
-          <div class="row"><input id="w-${esc(f.id)}" class="bignum grow" inputmode="decimal" placeholder="0.0" value="${f.collected ? f.collected.valueGrams : ''}" aria-label="${esc(f.label)} grams"><span class="unit">g</span></div></label>
-          ${scaleFill('w-' + f.id)}<button class="btn primary block" data-act="saveFraction" data-frac="${esc(f.id)}">${f.collected ? 'Update' : 'Save'} ${esc(f.id)} weight</button></div>`).join('')}`;
+          <div class="row"><input id="w-${esc(f.id)}" class="bignum grow" inputmode="decimal" placeholder="0.0" value="${isShared(f) ? (st.vesselReading ? st.vesselReading.grams : '') : f.collected ? f.collected.valueGrams : ''}" aria-label="${esc(f.label)} grams"><span class="unit">g</span></div></label>
+          ${scaleFill('w-' + f.id)}<button class="btn primary block" data-act="saveFraction" data-frac="${esc(f.id)}">${(isShared(f) ? st.vesselReading : f.collected) ? 'Update' : 'Save'} ${esc(f.id)} ${isShared(f) ? 'reading' : 'weight'}</button></div>`).join('')}`;
     }
     return `
       ${rack(s, 'brew')}
@@ -1539,7 +1541,7 @@
     const steps = mixSteps(s, cup);
     const inv = C.inventory(s);
     const cur = steps.findIndex((x) => !x.done);
-    const started = cup.steps.length > 0;
+    const started = mixStarted(cup);
     const ev = C.evaluateSessionCup(s, cup.id);
     const cupSel = s.cups.length > 1 ? `<div class="seg" role="group" aria-label="Cup">${s.cups.map((c) => `<button data-act="cup" data-cup="${c.id}" aria-pressed="${c.id === cup.id}">${esc(c.label)}${c.blendedAt ? ' ✓' : ''}</button>`).join('')}</div>` : '';
     const fractionRows = s.fractions.filter((f) => f.collected).map((f) => {
@@ -1553,7 +1555,7 @@
           return `<button class="r2chip${has ? ' done' : ''}" data-act="r2Open" data-kind="fraction" data-id="${esc(f.id)}" style="--frac:${fracColor(s, f.id)}"><span class="sw" aria-hidden="true"></span><b>${esc(f.id)}</b><span>${has ? `${(c.value * 100).toFixed(2)} %` : 'Read'}</span></button>`; }).join('')}</div>
       </div>` : '';
     const planEditor = !started ? `<details class="sec"><summary>Blend plan</summary><div class="body">
-        ${steps.filter((x) => x.kind === 'fraction').map((x) => x.spec.mode === 'percent' ? `
+        ${steps.filter((x) => x.kind === 'fraction' && !(x.logged && x.logged.direct)).map((x) => x.spec.mode === 'percent' ? `
           <div class="attr"><div class="name"><span>${esc(fracName(x.label))}</span><span class="mono">${x.spec.value} % = ${g1(x.target)} g</span></div>
           <input type="range" min="0" max="100" step="5" value="${x.spec.value}" data-field="plan" data-kind="fraction" data-ref="${esc(x.ref)}" aria-label="${esc(x.label)} return percent">
           <button class="btn small ghost" data-act="planMode" data-ref="${esc(x.ref)}">Use grams instead</button></div>` : `
@@ -2255,7 +2257,10 @@
   const neutralZone = (n) => ZONE_WORDS[n] || n;
   function resultCard(s, cup) {
     const r = C.brewResult(s, cup.id, { history: state.sessions, targetTds: targetTds() });
-    if (!r.ok) return `<div class="card result"><h2 style="margin-top:0">Where your cup sits</h2><p class="small">Not yet: ${esc(r.reason)}.</p></div>`;
+    if (!r.ok) {
+      const sharedV = s.fractions.some((f) => isShared(f));
+      return `<div class="card result"><h2 style="margin-top:0">Where your cup sits</h2><p class="small">Not yet: ${sharedV ? 'read the cup (or the server and the bloom) with the R2. The brewing model does not cover phases that drain into the same vessel, so here the position comes only from readings' : esc(r.reason)}.</p></div>`;
+    }
     const p = r.point, z = r.zones, meas = p.source !== 'model';
     const R = C.REFERENCE_REGION;
     const recipeName = (s.recipe && s.recipe.name || 'this recipe').split(' ')[0];
@@ -2836,7 +2841,7 @@
     root.innerHTML = header() + `<main id="main">${faultBanner()}${updateBanner()}${mainHtml}</main>` + tabs()
       + sheetHtml + (state.walkthrough ? viewWalkthrough() : '') + (state.toast ? `<div class="toast" role="status">${esc(state.toast)}</div>` : '');
     document.body.style.overflow = state.sheet || state.walkthrough ? 'hidden' : '';
-    root.querySelectorAll('details.sec').forEach((d) => { const k = secKey(d); if (prevSecs.has(k)) d.open = prevSecs.get(k); });
+    root.querySelectorAll('details.sec').forEach((d) => { const k = secKey(d); if (prevSecs.has(k) && !d.hasAttribute('data-force-open')) d.open = prevSecs.get(k); });
     const sh = root.querySelector('.sheet'); if (sh && sheetWas === state.sheet) sh.scrollTop = sheetY;
     if (!state.sheet) window.scrollTo(0, y);
     const cz = root.querySelector('.chart-zoom[data-zoom="2"]');
@@ -3007,6 +3012,7 @@
     const cur = os.state;
     const known = cur.basis === 'measured' || cur.basis === 'derived';
     const tz = titrState(s, cup);
+    const openTaste = tz.taste; tz.taste = false; // opened once after a bloom addition; afterwards it stays as you leave it
     const plannedB = parseNum(tz.planB) || 0;
     const rem = os.targetGrams - (isNum(os.currentGrams) ? os.currentGrams : NaN) - plannedB;
     const steps = (out.bloomSteps || [1, 2.5, 5]);
@@ -3033,8 +3039,15 @@
       ['Still to add for the target', os.over ? `<b class="warn">${g1(-os.additionalBypassGrams)} g over</b>` : `<b>${g1(os.additionalBypassGrams)} g</b>`],
       ['Strength now', known ? `${r2(cur.tdsPercent)} % ${basisTag(cur.basis)}` : 'not read yet']
     ];
+    const conc = (id) => { const f = s.fractions.find((x) => x.id === id); const c = f && f.concentration; return c && isNum(c.value) && c.provenance === PROV.MEASURED_TDS ? `${(c.value * 100).toFixed(2)} %` : null; };
+    const srvId = (s.fractions.find((f) => f.directToCup) || {}).id;
+    const r2row = `<div class="r2row titr-r2"><button class="r2chip${cur.measured ? ' done' : ''}" data-act="r2Open" data-kind="${cur.index === 0 ? 'cup' : 'state'}" data-id="${cup.id}" ${cur.index === 0 ? '' : `data-mod="${esc(cur.id)}"`} data-sid="${s.id}"><b>Cup now</b><span>${cur.measured ? `${r2(cur.measured.tdsPercent)} %` : 'Read'}</span></button>
+      ${srvId ? `<button class="r2chip${conc(srvId) ? ' done' : ''}" data-act="r2Open" data-kind="fraction" data-id="${esc(srvId)}" data-sid="${s.id}" style="--frac:${fracColor(s, srvId)}"><span class="sw" aria-hidden="true"></span><b>${esc(srvId)}</b><span>${conc(srvId) || 'Read'}</span></button>` : ''}
+      <button class="r2chip${conc(os.bloomId) ? ' done' : ''}" data-act="r2Open" data-kind="fraction" data-id="${esc(os.bloomId)}" data-sid="${s.id}" style="--frac:${fracColor(s, os.bloomId)}"><span class="sw" aria-hidden="true"></span><b>${esc(os.bloomId)}</b><span>${conc(os.bloomId) || 'Read'}</span></button></div>
+      <p class="small muted">Optional R2 readings. With the server and the bloom read, every later step's strength is worked out from the grams; a reading of the cup itself always wins.</p>`;
     return `<div class="card titr"><h2 style="margin-top:0">Bloom titration</h2>
       <dl class="kv">${kv.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>
+      ${r2row}
       ${isNum(left) && left > 0.05 ? `<p class="small">${first ? `Start with about ${g1(out.bloomFirstGrams ?? 5)} g, taste, then add more in small steps.` : 'Taste after each addition. Stop where you like it, or return none of it.'}</p>
       <div class="row bloomadd">${steps.map((g) => `<button class="btn${first && g === (out.bloomFirstGrams ?? 5) ? ' primary' : ''}" data-act="bloomAdd" data-sid="${s.id}" data-cup="${cup.id}" data-g="${g}" ${g > left + 1e-9 ? 'disabled' : ''}>+${g} g</button>`).join('')}
         <input id="bloom-c" class="mini" inputmode="decimal" placeholder="g" aria-label="Bloom grams to return"><button class="btn" data-act="bloomAdd" data-sid="${s.id}" data-cup="${cup.id}" data-g="custom">Add</button>
@@ -3058,7 +3071,7 @@
           <label class="field"><span>Cup temperature now (°C)</span><input inputmode="decimal" id="ow-t" value="" placeholder="optional"></label></div>
         <button class="btn small" data-act="outWeigh" data-sid="${s.id}" data-cup="${cup.id}">Save weight and temperature</button>
         <p class="small muted">A weighed mass replaces the sum of logged pours for this step; a measured temperature replaces the estimate.</p></div>
-      <details class="sec mini"${tz.taste ? ' open' : ''}><summary>Taste this step <span class="small muted">${esc(cur.index === 0 ? 'as mixed' : cur.label)}</span></summary><div class="body nopad">
+      <details class="sec mini"${openTaste ? ' open data-force-open' : ''}><summary>Taste this step <span class="small muted">${esc(cur.index === 0 ? 'as mixed' : cur.label)}</span></summary><div class="body nopad">
         ${tasteCard(`titr-${cup.id}-${cur.id}`, { title: 'Quick tasting', sub: 'Intensity is how much; liking is separate.', attrs: TITR_ATTRS, quick: true, data: `data-cup="${cup.id}" data-round="${esc(String(parseNum(tz.serveT) ?? out.serveTempC ?? 58))}"` })}
         <div class="row" style="padding:0 12px 12px"><input id="ts-g" class="mini" inputmode="decimal" placeholder="g"><button class="btn small" data-act="titrSample" data-sid="${s.id}" data-cup="${cup.id}">Log the sample I took out</button></div>
       </div></details>
@@ -3219,8 +3232,8 @@
       const total = os.bloomReturnedGrams + g;
       // no stored label: the text follows the grams if they are corrected later
       const mod = { id: 'mod-' + uid().slice(0, 8), at: now(), kind: 'bloom', water: [], fractions: [{ fractionId: os.bloomId, grams: g }], removeGrams: null, note: 'bloom titration' };
-      await editS(s, ['cups', { id: cup.id }, 'mods', { id: mod.id }], mod, `${cup.label}: bloom +${g1(g)} g (${g1(total)} g in total)`, 'insert');
       titrState(s, cup).taste = true;
+      await editS(s, ['cups', { id: cup.id }, 'mods', { id: mod.id }], mod, `${cup.label}: bloom +${g1(g)} g (${g1(total)} g in total)`, 'insert');
       toast(`${g1(g)} g of bloom recorded. Taste when ready.`);
     },
     async finalWater(d) {

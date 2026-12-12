@@ -822,7 +822,7 @@
    */
   const RECIPES_EXTRA = Object.freeze([
     {
-      id: 'tibt', name: 'Triple Immersion Bloom Titration', version: '1', primary: false,
+      id: 'tibt', name: 'Triple Immersion Bloom Titration', short: 'bloom titration', version: '1', primary: false,
       doseGrams: 15.0, grinder: { name: '1Zpresso ZP6 Special', setting: '4.2' },
       dripper: 'UFO V3 01 on Hario Switch', filter: 'UFO Type A', kettleTempC: 93, waterTdsPpm: 51,
       stages: [

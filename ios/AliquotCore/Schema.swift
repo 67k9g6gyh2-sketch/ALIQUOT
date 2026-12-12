@@ -104,6 +104,11 @@ public struct Stage: Codable, Equatable {
     /// web 1.10: unplanned pours and a skipped stage, kept as recorded
     public var extraPours: JSONValue? = nil
     public var skipped: Bool? = nil
+    /// web 1.11: cumulative server reading after this phase, and where an edited phase came from
+    public var vesselReading: JSONValue? = nil
+    public var added: Bool? = nil
+    public var mergedFrom: [String]? = nil
+    public var splitFrom: String? = nil
 }
 
 /// One pour in a percolation schedule: by `atSec` on the brew clock, pour until `toGrams` in total.
@@ -165,6 +170,10 @@ public struct Fraction: Codable, Equatable {
     public var collected: WeightRecord?
     public var transactions: [LedgerTransaction]
     public var concentration: Concentration
+    /// web 1.11: one vessel filled by several phases (main + late wash), collected straight into a cup
+    public var stageIds: [String]? = nil
+    public var shared: Bool? = nil
+    public var directToCup: String? = nil
 }
 
 public struct SelectionSpec: Codable, Equatable {
@@ -189,6 +198,8 @@ public struct MixStep: Codable, Equatable {
     public var at: Double
     public var provenance: String
     public var readingDiscrepancyGrams: Double?
+    /// web 1.11: logged automatically because the server is the cup
+    public var direct: Bool? = nil
 }
 
 public struct Allocation: Codable, Equatable {
@@ -197,6 +208,7 @@ public struct Allocation: Codable, Equatable {
     public var spec: SelectionSpec?
     public var at: Double?
     public var edited: Bool? = nil
+    public var direct: Bool? = nil
 }
 
 public struct BypassStream: Codable, Equatable {
@@ -254,6 +266,8 @@ public struct Cup: Codable, Equatable {
     /// Changes after mixing (web 1.10): water added, coffee returned or removed, each with its own readings.
     public var mods: JSONValue? = nil
     public var measuredTempC: Double? = nil
+    /// web 1.11: fixed-output target (beverage grams) and bloom-titration settings
+    public var output: JSONValue? = nil
 }
 
 public struct ScenarioSettings: Codable, Equatable {

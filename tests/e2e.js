@@ -885,6 +885,10 @@ async function brewStage(page, grams, holdSec, label) {
       s = await S();
       ok(s.cups.length === 4 && s.cups.slice(1).every((c) => c.code && c.other[0].grams === 30) && s.experiment.template === 'concentration', 'criterion 17: three coded aliquot cups made from one cup');
       ok(await q.locator('h1', { hasText: 'Taste' }).count() === 1 && /Blind trial/.test(await q.locator('main').textContent()), 'aliquots are tasted blind');
+      // 1.11 fix: an aliquot is shown as a portion of another cup, not scored as a whole brew
+      await act(q, 'tab', '[data-v="mix"]'); await tap(q, `[data-act="cup"][data-cup="${s.cups[1].id}"]`); await q.waitForTimeout(150);
+      ok(/A portion for a side-by-side test/.test(await q.locator('main').textContent()) && await q.locator('main .card.result').count() === 0, '1.11: an aliquot cup is not given a whole-brew position or yield');
+      await tap(q, '[data-act="cup"][data-cup="cup1"]'); await q.waitForTimeout(100);
       // 22–23: export with history and changes, restore into an empty app
       await act(q, 'tab', '[data-v="journal"]'); if (await q.locator('[data-act="back"]').count()) await act(q, 'back');
       await q.locator('details.sec summary', { hasText: 'Backup and files' }).click();
@@ -912,6 +916,8 @@ async function brewStage(page, grams, holdSec, label) {
       ok(/\| As mixed \| 150\.0 \| 1\.80/.test(md) && /Diluted|water/.test(md) && /Experiment/.test(md), 'readable report with cup states and the experiment');
       await act(q, 'back'); await act(q, 'jview', '[data-v="learn"]');
       ok(/How well the model predicts your cups/.test(await q.locator('main').textContent()), 'Learn tracks the model against readings');
+      const titles = await q.locator('svg.learnchart .lp title').allTextContents();
+      ok(titles.some((t) => /^1\.46 % TDS, liking 7/.test(t)), `1.11 fix: Learn places the room tasting at the diluted cup's 1.46 %, not the 1.80 % as mixed (${titles.join(' / ')})`);
       // the new screens fit a 320 px phone
       await q.setViewportSize({ width: 320, height: 700 });
       const wide = [];
@@ -947,6 +953,118 @@ async function brewStage(page, grams, holdSec, label) {
       ok(after && after.id === s.id && after.i === 1, 'criterion 14: the draft resumes at the stage it was left on');
       ok(p12.errors.length === 0, 'no console errors while brewing differently: ' + p12.errors.join(' | '));
       await p12.ctx.close();
+    }
+
+    // ------------------------------------------------ 1.11: Triple Immersion Bloom Titration, Compete
+    {
+      const p13 = await newPage(browser, 390); const t = p13.page;
+      const S = () => t.evaluate(() => JSON.parse(JSON.stringify(window.__aliquot.state.sessions.find((x) => x.recipe.id === 'tibt'))));
+      const status = () => t.evaluate(() => { const st = window.__aliquot.state; const x = st.sessions.find((y) => y.recipe.id === 'tibt'); return window.AliquotLab.outputStatus(x, 'cup1'); });
+      await t.goto(BASE); await t.waitForSelector('.walk'); await act(t, 'walkDone');
+      await t.selectOption('select[data-key="recipeId"]', 'tibt'); await t.waitForTimeout(150);
+      ok(await t.inputValue('input[data-key="targetYield"]') === '185' && /Start bloom titration/.test(await t.locator('[data-act="start"]').textContent()), 'TIBT selectable; target beverage defaults to 185 g');
+      await t.fill('input[data-key="bean"]', 'Titration bean'); await t.locator('input[data-key="bean"]').blur(); await t.waitForTimeout(100);
+      await act(t, 'start');
+      const dash = (await t.locator('.dash').innerText()).replace(/\s+/g, ' ');
+      ok(/Switch closed/.test(dash) && /Pour 45\.0 g/.test(dash) && /Target 185\.0 g/.test(dash), `live dashboard: phase, Switch, pour and target (${dash})`);
+      const phase = async (id, hold, g) => {
+        await act(t, 'pourDone'); await t.clock.runFor((hold + 1) * 1000); await t.waitForTimeout(60);
+        await act(t, 'valveOpen'); await t.clock.runFor(20000); await act(t, 'flowStop');
+        await t.fill(`#w-${id}`, String(g)); await act(t, 'saveFraction');
+      };
+      await phase('B', 45, 20);
+      await phase('S', 90, 70);
+      await act(t, 'pourDone'); await t.clock.runFor(31000); await act(t, 'valveOpen'); await t.clock.runFor(20000); await act(t, 'flowStop');
+      ok(await t.inputValue('#w-S') === '' && /Server on the scale now/.test(await t.locator('.weigh').textContent()), 'late wash: the server is weighed cumulatively, starting blank');
+      await t.fill('#w-S', '115'); await act(t, 'saveFraction');
+      let s = await S();
+      ok(s.status === 'mixing' && s.fractions.find((f) => f.id === 'B').collected.valueGrams === 20 && s.fractions.find((f) => f.id === 'S').collected.valueGrams === 115
+        && s.stages[2].vesselReading.phaseGrams === 45 && s.stages.every((x) => x.kind === 'closed' && x.events.valveOpenAt && x.events.flowStopAt), 'closed-Switch immersion and drainage for all three phases; main + late wash in one server (70 + 45 = 115 g)');
+      ok(s.cups[0].allocations.some((a) => a.fractionId === 'S' && a.grams === 115 && a.direct) && !s.cups[0].allocations.some((a) => a.fractionId === 'B'), 'the bloom is reserved whole; the server is the cup');
+      await act(t, 'tab', '[data-v="mix"]');
+      ok(/130\.0/.test(await t.locator('.target .val').first().textContent()) && /Keep the server on the scale/.test(await t.locator('main').textContent()), 'initial bypass: 15 g room water first, onto the server');
+      await t.fill('#mix-reading', '130'); await act(t, 'record');
+      await t.fill('#mix-reading', '160'); await act(t, 'record');
+      let o = await status();
+      ok(o.currentGrams === 160 && o.additionalBypassGrams === 25, 'after the initial 45 g bypass: 160 g, 25 g still to add');
+      await t.locator('.titr summary', { hasText: 'Water needed for each bloom return' }).click();
+      const rows = (await t.locator('.titr table.cmp tbody tr').allTextContents()).map((r) => r.replace(/\s+/g, ' '));
+      ok(['70.0', '65.0', '60.0', '55.0', '50.0'].every((g, i) => rows[i] && rows[i].includes(`${g} g`)), `validation 1: bloom 0/5/10/15/20 g → total bypass 70/65/60/55/50 g (${rows.join(' | ')})`);
+      await act(t, 'bloomAdd', '[data-g="5"]'); await act(t, 'bloomAdd', '[data-g="5"]');
+      o = await status();
+      ok(o.currentGrams === 170 && o.additionalBypassGrams === 15 && o.bloomReturnedGrams === 10 && o.bloomLeftGrams === 10, 'validation 2: 45 g bypass + 10 g bloom → 170 g, 15 g remaining');
+      s = await S();
+      ok(s.cups[0].mods.length === 2 && s.cups[0].mods.every((m) => m.kind === 'bloom' && m.fractions[0].grams === 5), 'each bloom addition is recorded on its own');
+      // quick tasting at this step
+      const qt = t.locator('.titr .card.taste');
+      await qt.locator('[data-act="int"][data-attr="sweetness"][data-v="3"]').click(); await qt.locator('[data-act="int"][data-attr="bitterness"][data-v="1"]').click();
+      await qt.locator('[data-act="like"][data-v="7"]').click(); await qt.locator('[data-act="saveTaste"]').click(); await t.waitForTimeout(150);
+      s = await S(); const tq = s.tastings[s.tastings.length - 1];
+      ok(tq.intensity.sweetness === 3 && tq.liking === 7 && tq.stateId === s.cups[0].mods[1].id && tq.round === 58, 'quick tasting: intensity apart from liking, tied to the 10 g step');
+      ok(await t.locator('svg.learnchart circle.lp').count() >= 1, 'titration lab plots the tasting (points only)');
+      // final water with a temperature split
+      await t.fill('input[data-field="titr"][data-k="cupT"]', '72'); await t.locator('input[data-field="titr"][data-k="cupT"]').blur(); await t.waitForTimeout(120);
+      await t.fill('input[data-field="titr"][data-k="roomT"]', '28'); await t.locator('input[data-field="titr"][data-k="roomT"]').blur(); await t.waitForTimeout(120);
+      ok(/g hot/.test(await t.locator('.finalw').textContent()) && /Mixing estimate/.test(await t.locator('.finalw').textContent()), 'final water split into hot and room for the serving temperature, assumptions stated');
+      await act(t, 'finalWater');
+      o = await status();
+      ok(Math.abs(o.currentGrams - 185) < 0.11 && Math.abs(o.additionalBypassGrams) < 0.11, `final yield ${o.currentGrams} g at the 185 g target`);
+      await t.fill('#ow-g', '184.6'); await act(t, 'outWeigh');
+      o = await status();
+      ok(o.currentGrams === 184.6 && o.currentBasis === 'weighed', 'the weighed final mass is kept as weighed, even 0.4 g short');
+      ok(await t.locator('svg.flow').count() === 1 && /B kept apart/.test(await t.locator('svg.flow').textContent()), 'flow diagram: bloom kept apart, server, water, cup');
+      await t.screenshot({ path: path.join(SHOTS, '390-50-titration.png'), fullPage: true });
+      ok(!/UNDER-DEVELOPED|IDEAL/.test(await t.locator('main').textContent()), 'no judgmental chart words on the cup');
+      // edit after brewing: correct the first bloom addition, retarget, add and undo a phase
+      await act(t, 'tab', '[data-v="journal"]'); await act(t, 'openEntry'); await act(t, 'editOpen');
+      await t.locator('details.edsec > summary', { hasText: 'Cups' }).click();
+      const mf = t.locator('input[data-field="ed"][data-path*="mods"][data-path*="fractions"]').first();
+      await mf.fill('4'); await mf.blur(); await t.waitForTimeout(150);
+      s = await S(); o = await status();
+      ok(s.cups[0].mods[0].fractions[0].grams === 4 && o.bloomReturnedGrams === 9, 'a bloom addition corrected after brewing (5 → 4 g)');
+      const tg = t.locator('input[data-field="ed"][data-path*="targetGrams"]');
+      await tg.fill('195'); await tg.blur(); await t.waitForTimeout(150);
+      o = await status();
+      ok(o.targetGrams === 195 && Math.abs(o.additionalBypassGrams - 10.4) < 1e-9, 'target changed after brewing: 195 g, 10.4 g short of it');
+      await t.locator('details.edsec > summary', { hasText: 'Stages and pours' }).click();
+      await act(t, 'phaseOp', '[data-op="add"][data-stage="LW"]');
+      s = await S(); ok(s.stages.length === 4, 'a phase added after brewing');
+      await act(t, 'revUndo'); await act(t, 'revUndo');
+      s = await S(); ok(s.stages.length === 3 && s.stages.map((x) => x.id).join() === 'BL,MN,LW', 'and undone from the history');
+      ok(s.revisions.length >= 6, 'every change kept in the history');
+      await act(t, 'edClose');
+      ok(/Days off roast|Target/.test(await t.locator('main').textContent()) && /As served/.test(await t.locator('main').textContent()), 'journal entry shows the cup as served and its target');
+      // Compete
+      await act(t, 'open'); await t.locator('.sheet details.sec summary', { hasText: 'Diagnostics' }).click(); await act(t, 'competeToggle'); await act(t, 'close');
+      ok(await t.locator('nav.tabs [data-v="compete"]').count() === 1, 'Compete tab appears when turned on');
+      await act(t, 'tab', '[data-v="compete"]');
+      ok(/not published online/i.test(await t.locator('main').textContent()), 'PCBL preset says its numbers must come from the rulebook');
+      await t.selectOption('select[data-field="cmpPreset"]', 'wbrc-open'); await t.waitForTimeout(120);
+      await act(t, 'cmpGo', '[data-v="run"]');
+      await t.clock.runFor(305_000); await t.waitForTimeout(300);
+      ok(/04:5\d/.test(await t.locator('[data-tick="compete"]').textContent()), 'service clock counts down from 10:00');
+      await act(t, 'cmpServe'); await act(t, 'cmpServe'); await t.clock.runFor(330_000); await t.waitForTimeout(300);
+      ok((await t.locator('[data-tick="compete"]').textContent()).startsWith('+'), 'overrun shown after time');
+      await act(t, 'cmpServe');
+      ok(/Time penalty/.test(await t.locator('main').textContent()) && /3[0-9] s over/.test(await t.locator('main').textContent()), 'three cups served: rehearsal stops, overrun and penalty computed');
+      await act(t, 'cmpSave');
+      ok(await t.evaluate(() => window.__aliquot.state.settings.rehearsals.length) === 1, 'rehearsal saved');
+      await t.locator('details.sec summary', { hasText: 'Can I tell them apart?' }).click();
+      await t.fill('input[data-field="tri"][data-k="correct"]', '8'); await t.locator('input[data-field="tri"][data-k="correct"]').blur(); await t.waitForTimeout(100);
+      await t.fill('input[data-field="tri"][data-k="trials"]', '12'); await t.locator('input[data-field="tri"][data-k="trials"]').blur(); await t.waitForTimeout(100);
+      ok(/You can tell these cups apart/.test(await t.locator('main').textContent()), 'triangle test: 8 of 12 is a real difference');
+      // 320 px
+      await t.setViewportSize({ width: 320, height: 700 });
+      const wide = [];
+      for (const [label, go] of [['compete', async () => {}], ['mix', async () => { await act(t, 'tab', '[data-v="mix"]'); }],
+        ['entry', async () => { await act(t, 'tab', '[data-v="journal"]'); }]]) {
+        await go(); await t.waitForTimeout(150);
+        const w = await t.evaluate(() => document.documentElement.scrollWidth); if (w > 320) wide.push(`${label} ${w}px`);
+      }
+      ok(wide.length === 0, `1.11 screens have no horizontal overflow at 320 px ${wide.join(', ')}`);
+      await t.screenshot({ path: path.join(SHOTS, '320-51-titration-entry.png'), fullPage: true });
+      ok(p13.errors.length === 0, 'no console errors in the bloom titration or Compete: ' + p13.errors.join(' | '));
+      await p13.ctx.close();
     }
     console.log(`E2E OK — ${checks} checks passed. Screenshots in test-results/`);
   } catch (e) {

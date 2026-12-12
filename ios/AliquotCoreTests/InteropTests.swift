@@ -73,6 +73,38 @@ final class CanonicalJSONTests: XCTestCase {
         XCTAssertEqual(try CanonicalJSON.string(back.strippingNulls()), try CanonicalJSON.string(raw.strippingNulls()))
     }
 
+    func testWeb111FieldsSurviveTheRoundTrip() throws {
+        // web 1.11 bloom titration: a server shared by two phases and collected straight into the cup,
+        // cumulative server readings, edited phases, and the fixed-output target must survive web → native → web
+        let exp = try fixture("web-export-sample.json")
+        guard case .object(var s0) = Journal.validateImport(exp).sessions[0],
+              case .array(var cups) = s0["cups"]!, case .object(var c0) = cups[0],
+              case .array(var stages) = s0["stages"]!, case .object(var st1) = stages[1],
+              case .array(var fracs) = s0["fractions"]!, case .object(var f1) = fracs[1],
+              case .array(var allocs) = c0["allocations"]!, case .object(var a0) = allocs[0],
+              case .array(var steps) = c0["steps"]!, case .object(var p0) = steps[0] else { return XCTFail("sample export changed shape") }
+        f1["stageIds"] = .array([.string("M"), .string("L")]); f1["shared"] = .bool(true); f1["directToCup"] = .string("cup1")
+        fracs[1] = .object(f1); s0["fractions"] = .array(fracs)
+        st1["vesselReading"] = .object(["grams": .number(115), "phaseGrams": .number(45), "fractionId": .string("M"), "at": .number(1795824100000), "provenance": .string("observed_manual")])
+        st1["added"] = .bool(true); st1["mergedFrom"] = .array([.string("M"), .string("P1")]); st1["splitFrom"] = .string("M")
+        stages[1] = .object(st1); s0["stages"] = .array(stages)
+        a0["direct"] = .bool(true); allocs[0] = .object(a0); c0["allocations"] = .array(allocs)
+        p0["direct"] = .bool(true); steps[0] = .object(p0); c0["steps"] = .array(steps)
+        c0["output"] = .object(["mode": .string("output"), "targetGrams": .number(185), "bloomFractionId": .string("B"), "bloomRoomGrams": .number(15),
+            "bloomFirstGrams": .number(5), "bloomSteps": .array([.number(1), .number(2.5), .number(5)]), "serveTempC": .number(58)])
+        c0["mods"] = .array([.object(["id": .string("mod-b1"), "at": .number(1795824400000), "kind": .string("bloom"), "water": .array([]),
+            "fractions": .array([.object(["fractionId": .string("E"), "grams": .number(5)])]), "removeGrams": .null, "note": .string("bloom titration")])])
+        cups[0] = .object(c0); s0["cups"] = .array(cups)
+        let raw = JSONValue.object(s0)
+        let s = try raw.decode(Session.self)
+        XCTAssertEqual(s.fractions[1].stageIds, ["M", "L"])
+        XCTAssertEqual(s.fractions[1].directToCup, "cup1")
+        XCTAssertEqual(s.cups[0].allocations[0].direct, true)
+        XCTAssertNotNil(s.cups[0].output)
+        let back = try JSONValue.from(s)
+        XCTAssertEqual(try CanonicalJSON.string(back.strippingNulls()), try CanonicalJSON.string(raw.strippingNulls()))
+    }
+
     func testWebExportValidatesDecodesAndRoundTrips() throws {
         let exp = try fixture("web-export-sample.json")
         let check = Journal.validateImport(exp)
