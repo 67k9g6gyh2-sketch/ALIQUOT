@@ -3124,6 +3124,11 @@
     return `<div class="card"><h3 style="margin-top:0">Titration lab</h3>
       <p class="small"><b>Practical titration</b> adds bloom to the same cup and tastes each step: strength, mass and temperature change together, so a difference can’t be put down to the bloom alone.
       <b>Controlled comparison</b> pours equal portions, adds different amounts of bloom, and dilutes each to the same strength and temperature, so only the bloom differs.</p>
+      <details class="sec mini"><summary>What each phase is thought to do <span class="small muted">theory</span></summary><div class="body small">
+        <p><b>Bloom.</b> The first water wets the bed and drives out gas; what dissolves first is concentrated and its make-up depends on the coffee. Here it is kept apart so its effect can be tasted, not assumed.</p>
+        <p><b>Main immersion.</b> Most of the dissolving happens here, while the water is far from saturated.</p>
+        <p><b>Late wash.</b> Fresh water meets an already wetted, partly extracted bed and carries out more of what dissolves slowly.</p>
+        <p>Compounds dissolve at overlapping rates, so no phase holds only acids, only sweetness or only bitterness. These are hypotheses from extraction kinetics; your readings and blind tastings are the evidence.</p></div></details>
       <h4>Strength against bloom returned</h4>${tdsPts.length ? pointChart({ pts: tdsPts, xLabel: 'Bloom returned (g)', yLabel: 'TDS (%)', yMin: lo, yMax: hi, yTicks: tks, fmtY: (v) => v.toFixed(2) })
         + '<p class="small muted">Filled = read with the R2; hollow = derived from readings and weights.</p>' : '<p class="small muted">No strength yet: read the cup at a step, or read the server and the bloom so later steps can be derived.</p>'}
       <h4>Tasting against bloom returned</h4><label class="field"><span>Show</span><select data-field="titr" data-sid="${s.id}" data-cup="${cup.id}" data-k="attr">${attrs.map(([k, l]) => `<option value="${k}"${k === attr ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label>

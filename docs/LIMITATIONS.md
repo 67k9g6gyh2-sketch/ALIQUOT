@@ -1,6 +1,6 @@
-# Verification and limitations report — ALIQUOT 1.10.0
+# Verification and limitations report — ALIQUOT 1.11.0
 
-**Date:** 8 December 2026 · **App:** 1.10.0 · **Core:** 1.10.0, lab layer 1.10.0 (native core 1.7.0) · **Schema:** 1 (unchanged; earlier journals open as-is)
+**Date:** 12 December 2026 · **App:** 1.11.0 · **Core:** 1.11.0, lab layer 1.11.0 (native core 1.7.0) · **Schema:** 1 (unchanged; earlier journals open as-is)
 
 This report separates what was actually checked from what was only written. Nothing below claims an iPhone or a scale was tested.
 
@@ -16,6 +16,38 @@ This report separates what was actually checked from what was only written. Noth
 | TIMEMORE protocol layout | Official repository document, read 28 Nov 2026 | Service FFF0, notify FFF1, write FFF2, A5 5A framing, Int32 big-endian weight every 100 ms |
 | Swift core (`swift test`, GitHub Actions macOS 15, Xcode 16.4, Swift 6.1) | Same fixtures as the JS tests | 53/53: golden fixture, classic chart geometry and cell names, end-of-brew result parity (cup read, fractions only, cup only, unread, with history), pour-detection parity with JS (simulated TIMEMORE traces), scale trace kept through a journal round trip, model, percolation-model and HyTrac-recipe parity with JS (Lee & Chang benchmark included), expected-taste and R2-reading parity with JS, scenario grid parity with JS, properties, a real web-edition export decoded and re-encoded losslessly with matching checksum, recipe parity, 12 reference BLE frames, fragmentation/corruption, calibration, stable-weight logic |
 | Native app compiles | `xcodebuild` for iOS Simulator and for device (unsigned) | Both `BUILD SUCCEEDED`; unsigned `.ipa` published as the `ios-build` artifact |
+
+## New in 1.11.0 — Triple Immersion Bloom Titration, Compete (12 December 2026)
+
+A new method inside the same app: bloom (45 g, 45 s), main immersion (75 g, 90 s) and late wash (45 g, 30 s), each a closed-Switch immersion. The bloom drains into its own vessel and is kept whole; main and late wash drain into one server, which is the cup. Bypass then brings the cup to a fixed 185 g, and the bloom is returned in small steps while you taste.
+
+| What | How | Result |
+|---|---|---|
+| Recipe | `tests/tibt.test.js` | 45 + 75 + 45 = 165 g, three closed immersions, B reserved whole, S shared by main and late wash, target 185 g, 15 g dose, 93 °C, 51 ppm, TDS goal 1.35–1.50 % |
+| Validation 1 | unit + browser | 115 g server + 20 g bloom: bloom 0/5/10/15/20 g → total bypass 70/65/60/55/50 g, final 185 g |
+| Validation 2 | unit + browser | 45 g bypass in + 10 g bloom → 170 g now, 15 g still to add; water already in the cup counted once |
+| Bloom additions | unit + browser | Each +1/+2.5/+5 g or custom saved on its own; the remainder updates; corrected (5 → 4 g) and deleted after brewing, with undo |
+| Fixed output | unit + browser | Target changed after brewing (185 → 195 g); a weighed 184.6 g is kept as weighed, 0.4 g short, not adjusted |
+| Strength and yield | unit | Served EY = mass × TDS ÷ dose; table 1.25 → 15.42 … 1.55 → 19.12 % at 185 g/15 g. The kept-out bloom counts in recovered yield, not served; returned bloom counts in both |
+| No invented numbers | unit + browser | Without readings the titration has masses only; strength appears once the cup, or the server and the bloom, are read. Charts plot points only |
+| Temperature | unit + browser | The planned bloom addition enters the energy balance; a missing temperature is named; an unreachable target says so and suggests letting the cup cool; a thermometer reading replaces the estimate |
+| Phases | unit + browser | Add, delete, move, merge, split and reassign phases; vessels are handed on, never lost; every change in history and undoable |
+| Controlled comparison | browser | With server and bloom read: three coded 40 g portions with 0/2/4 g bloom, each diluted to 1.40 %, poured on Mix |
+| Fix: aliquot cups | browser | A portion of another cup is shown as a portion: no whole-brew position, yield or verdict |
+| Fix: Learn | unit + browser | Each tasting is charted at the strength of the cup when tasted (water or bloom added later included), not the strength as first mixed; aliquots are charted but kept out of brew comparisons |
+| Neutral chart words | browser | The classic chart's cells read "lower yield", "classic centre", "higher yield"; a cup below 18 % is not called under-developed |
+| Compete | unit + browser | Editable rule presets (PCBL left blank until the rulebook; World Brewers Cup 2026 Open and Compulsory; a blind-vote heat as an example); count-down with spoken warnings, overrun, time penalty, disqualification limit, cup-size and TDS-limit checks, saved rehearsals; triangle test (8 of 12 significant, p = 0.019) |
+| Old records | unit + browser | 1.10 brews open unchanged; new fields are optional; the Swift schema keeps them (round-trip test added; runs in CI on macOS) |
+| Totals | — | 111 unit tests and 299 browser checks at 390 px and 320 px, no console errors |
+
+**Not done or not validated**
+
+- No iPhone, scale or refractometer was used. The browser tests simulate a phone-sized Chrome.
+- The brewing model does not cover phases that drain into one vessel, so the TIBT cup has no model estimate: its position comes only from R2 readings.
+- Timers cannot be paused: an immersion keeps extracting whether or not the app is watching. Timings are corrected afterwards in Edit brew.
+- PCBL and ACBL rules are not published online. The PCBL preset is empty and marked unverified until you enter the organiser's numbers.
+- The native app keeps 1.11 records losslessly but has no titration, flow diagram or Compete screens, and treats the shared server as belonging to the main immersion.
+- Phase mechanisms (what the bloom, main and late wash each extract) are explained as theory, not measured.
 
 ## New in 1.10.0 — a laboratory notebook that follows how you actually brewed (8 December 2026)
 
