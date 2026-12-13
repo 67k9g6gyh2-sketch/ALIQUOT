@@ -12,8 +12,11 @@ fs.mkdirSync(SHOTS, { recursive: true });
 let checks = 0;
 const ok = (cond, msg) => { assert.ok(cond, msg); checks++; };
 
-async function newPage(browser, width) {
+// From 1.12 the full record and the mix details sit under a "More detail" fold. The functional checks below
+// reach into it, so by default this test opens those folds as they render; the simple-view checks turn that off.
+async function newPage(browser, width, { openMore = true } = {}) {
   const ctx = await browser.newContext({ viewport: { width, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, acceptDownloads: true });
+  if (openMore) await ctx.addInitScript(() => { new MutationObserver(() => document.querySelectorAll('details.more:not([open])').forEach((d) => { d.open = true; })).observe(document, { childList: true, subtree: true }); });
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
@@ -224,10 +227,10 @@ async function brewStage(page, grams, holdSec, label) {
       && await page.evaluate(() => window.__aliquot.state.sessions.length) === n1, 'tampered file rejected for its checksum, with no way to apply it');
     await act(page, 'importCancel');
     await page.screenshot({ path: path.join(SHOTS, '390-10-journal.png'), fullPage: true });
-    ok(await page.locator('button.entry .pos .tag').count() >= 1, 'journal rows show the cup position with how it is known');
+    ok(await page.locator('button.entry .stdtag').count() >= 1, 'journal rows show whether each brew is within standard');
     ok(await page.locator('button.entry').first().textContent().then((t) => /♥ 7/.test(t)), 'journal rows show liking');
     await act(page, 'tab', '[data-v="brew"]');
-    ok(await page.locator('.entry.lastbrew').textContent().then((t) => /Last brew/.test(t) && /model|measured|readings/i.test(t)), 'Brew home shows the last brew with how its strength is known');
+    ok(await page.locator('.entry.lastbrew').textContent().then((t) => /Last brew/.test(t) && /within standard|outside standard|not checked/i.test(t)), 'Brew home shows the last brew and whether it is within standard');
     await act(page, 'openEntry');
     ok(await page.locator('main').textContent().then((t) => /Where every gram went/.test(t) && /Edit brew/.test(t)), 'last-brew card opens the journal entry');
     {
@@ -402,7 +405,7 @@ async function brewStage(page, grams, holdSec, label) {
     const h = p4.page;
     await h.goto(BASE); await h.waitForSelector('.walk'); await act(h, 'walkDone');
     await h.locator('details.sec summary', { hasText: 'Dose, equipment' }).click();
-    await act(h, 'method', '[data-v="hytrac-p1"]'); await h.waitForTimeout(150);
+    await act(h, 'allMethods'); await act(h, 'method', '[data-v="hytrac-p1"]'); await h.waitForTimeout(150);
     ok(await h.locator('[data-act="start"]').textContent().then((t) => /HyTrac/.test(t)), 'HyTrac recipe selectable');
     await act(h, 'start');
     ok(await h.locator('ol.pulses li').count() === 3, 'pour schedule shown before the first water');
@@ -494,7 +497,7 @@ async function brewStage(page, grams, holdSec, label) {
     await k.screenshot({ path: path.join(SHOTS, '390-39-scale-sheet.png') });
     await act(k, 'close');
     await k.locator('details.sec summary', { hasText: 'Dose, equipment' }).click();
-    await act(k, 'method', '[data-v="hytrac-p1"]'); await k.waitForTimeout(150);
+    await act(k, 'allMethods'); await act(k, 'method', '[data-v="hytrac-p1"]'); await k.waitForTimeout(150);
     await act(k, 'start');
     await tmSet({ raw: 4123 }); await run(2000);            // dripper + vessel set on the scale (not tared)
     ok(await k.locator('.pourlive').count() === 1, 'live pour panel on the brew screen');
@@ -964,14 +967,14 @@ async function brewStage(page, grams, holdSec, label) {
       // 1.11.1: the method is chosen at the top of Brew; after an update, Brew says what is new
       await t.evaluate(() => { window.__aliquot.state.settings.seenVersion = '1.10.0'; });
       await act(t, 'tab', '[data-v="journal"]');
-      ok(/This is ALIQUOT 1\.11\.\d/.test(await t.locator('main').textContent()), 'Journal shows the app version');
+      ok(/This is ALIQUOT 1\.\d+\.\d/.test(await t.locator('main').textContent()), 'Journal shows the app version');
       await act(t, 'tab', '[data-v="brew"]');
       ok(await t.locator('.whatsnew').count() === 1 && await t.locator('.chip[data-v="tibt"] .newtag').count() === 1, 'after an update, Brew says what is new and marks the new method');
       const yChip = await t.locator('.chip[data-act="method"][data-v="tibt"]').evaluate((e) => e.getBoundingClientRect().top);
       const yStart = await t.locator('[data-act="start"]').evaluate((e) => e.getBoundingClientRect().top);
       ok(yChip < yStart && yChip < 844, `the method chooser is on the first screen, above Start (${Math.round(yChip)} px)`);
       await t.locator('.whatsnew [data-act="method"]').click(); await t.waitForTimeout(150);
-      ok(await t.locator('.whatsnew').count() === 0 && await t.evaluate(() => window.__aliquot.state.brewSetup.recipeId === 'tibt' && window.__aliquot.state.settings.seenVersion === '1.11.1')
+      ok(await t.locator('.whatsnew').count() === 0 && await t.evaluate(() => window.__aliquot.state.brewSetup.recipeId === 'tibt' && /^1\.1[2-9]\./.test(window.__aliquot.state.settings.seenVersion))
         && await t.locator('.chip[data-v="tibt"][aria-checked="true"]').count() === 1, '"Try bloom titration" picks the method and the news is not shown again');
       await t.fill('input[data-key="bean"]', 'Kept bean'); await t.locator('input[data-key="bean"]').blur(); await t.waitForTimeout(100);
       await act(t, 'method', '[data-v="v4.2"]');
@@ -981,7 +984,7 @@ async function brewStage(page, grams, holdSec, label) {
       await t.fill('input[data-key="bean"]', 'Titration bean'); await t.locator('input[data-key="bean"]').blur(); await t.waitForTimeout(100);
       await act(t, 'start');
       const dash = (await t.locator('.dash').innerText()).replace(/\s+/g, ' ');
-      ok(/Switch closed/.test(dash) && /Pour 45\.0 g/.test(dash) && /Target 185\.0 g/.test(dash), `live dashboard: phase, Switch, pour and target (${dash})`);
+      ok(/Switch closed/.test(dash) && /Pour 45\.0 g/.test(dash) && /In the server 0\.0 g/.test(dash) && await t.locator('.dash > div').count() === 3, `brew status: three numbers, pour, Switch and server (${dash})`);
       const phase = async (id, hold, g) => {
         await act(t, 'pourDone'); await t.clock.runFor((hold + 1) * 1000); await t.waitForTimeout(60);
         await act(t, 'valveOpen'); await t.clock.runFor(20000); await act(t, 'flowStop');
@@ -1002,8 +1005,7 @@ async function brewStage(page, grams, holdSec, label) {
       await t.fill('#mix-reading', '160'); await act(t, 'record');
       let o = await status();
       ok(o.currentGrams === 160 && o.additionalBypassGrams === 25, 'after the initial 45 g bypass: 160 g, 25 g still to add');
-      await t.locator('.titr summary', { hasText: 'Water needed for each bloom return' }).click();
-      const rows = (await t.locator('.titr table.cmp tbody tr').allTextContents()).map((r) => r.replace(/\s+/g, ' '));
+      const rows = (await t.locator('h4:has-text("Water needed for each bloom return") + table tbody tr').allTextContents()).map((r) => r.replace(/\s+/g, ' '));
       ok(['70.0', '65.0', '60.0', '55.0', '50.0'].every((g, i) => rows[i] && rows[i].includes(`${g} g`)), `validation 1: bloom 0/5/10/15/20 g → total bypass 70/65/60/55/50 g (${rows.join(' | ')})`);
       await act(t, 'bloomAdd', '[data-g="5"]'); await act(t, 'bloomAdd', '[data-g="5"]');
       o = await status();
@@ -1018,9 +1020,10 @@ async function brewStage(page, grams, holdSec, label) {
       ok(tq.intensity.sweetness === 3 && tq.liking === 7 && tq.stateId === s.cups[0].mods[1].id && tq.round === 58, 'quick tasting: intensity apart from liking, tied to the 10 g step');
       ok(await t.locator('svg.learnchart circle.lp').count() >= 1, 'titration lab plots the tasting (points only)');
       // final water with a temperature split
+      await t.locator('.titr summary', { hasText: 'Hot and room water' }).click();
       await t.fill('input[data-field="titr"][data-k="cupT"]', '72'); await t.locator('input[data-field="titr"][data-k="cupT"]').blur(); await t.waitForTimeout(120);
       await t.fill('input[data-field="titr"][data-k="roomT"]', '28'); await t.locator('input[data-field="titr"][data-k="roomT"]').blur(); await t.waitForTimeout(120);
-      ok(/g hot/.test(await t.locator('.finalw').textContent()) && /Mixing estimate/.test(await t.locator('.finalw').textContent()), 'final water split into hot and room for the serving temperature, assumptions stated');
+      ok(/Add 15\.0 g water: [\d.]+ hot \+ [\d.]+ room/.test(await t.locator('.finalw').textContent()) && /Mixing estimate/.test(await t.locator('.finalw').textContent()), 'final water split into hot and room for the serving temperature, assumptions stated');
       await act(t, 'finalWater');
       o = await status();
       ok(Math.abs(o.currentGrams - 185) < 0.11 && Math.abs(o.additionalBypassGrams) < 0.11, `final yield ${o.currentGrams} g at the 185 g target`);
@@ -1055,7 +1058,7 @@ async function brewStage(page, grams, holdSec, label) {
       await act(t, 'tab', '[data-v="mix"]');
       const r2 = async (sel, v) => { await t.locator(sel).first().click(); await t.waitForSelector('#r2-input'); await t.fill('#r2-input', v); await act(t, 'r2Add'); await act(t, 'r2Save'); };
       await r2('.titr-r2 [data-act="r2Open"][data-id="S"]', '2.30'); await r2('.titr-r2 [data-act="r2Open"][data-id="B"]', '3.00');
-      ok(/Strength now\s*1\.5\d %/.test(await t.locator('.titr dl.kv').innerText()), 'with the server and bloom read, the cup strength is derived from the grams');
+      ok(/Strength\s*1\.5\d %/.test(await t.locator('.card.std').innerText()) && /From your readings and weights/.test(await t.locator('.card.std').innerText()), 'with the server and bloom read, the standards card shows the strength worked out from the grams');
       await t.locator('summary', { hasText: 'Plan a controlled comparison' }).click();
       await t.fill('input[data-field="titr"][data-k="matchT"]', '1.40'); await t.locator('input[data-field="titr"][data-k="matchT"]').blur(); await t.waitForTimeout(150);
       await act(t, 'bloomCompare');
@@ -1094,6 +1097,30 @@ async function brewStage(page, grams, holdSec, label) {
       await t.screenshot({ path: path.join(SHOTS, '320-51-titration-entry.png'), fullPage: true });
       ok(p13.errors.length === 0, 'no console errors in the bloom titration or Compete: ' + p13.errors.join(' | '));
       await p13.ctx.close();
+    }
+
+    // ------------------------------------------------ 1.12: one answer per brew, the rest folded away
+    {
+      const p14 = await newPage(browser, 390, { openMore: false }); const v = p14.page;
+      await v.goto(BASE); await v.waitForSelector('.walk'); await act(v, 'walkDone'); await act(v, 'tab', '[data-v="journal"]');
+      await v.setInputFiles('#import-file', path.join(__dirname, '..', 'fixtures', 'web-export-sample.json')); await v.waitForSelector('text=Import — dry run'); await act(v, 'importApply'); await v.waitForTimeout(200);
+      await act(v, 'tab', '[data-v="brew"]');
+      ok(await v.locator('.methods .chip.method').count() === 2 && /Other methods/.test(await v.locator('.methods').textContent()), 'Brew offers the two main methods; the others are one tap away');
+      ok(/within standard|outside standard|not checked/.test(await v.locator('.entry.lastbrew').textContent()), 'last brew says whether it was within standard');
+      await act(v, 'openEntry');
+      const card = v.locator('.card.std').first();
+      const txt = (await card.innerText()).replace(/\s+/g, ' ');
+      ok(await card.isVisible() && /Within standard|Outside standard|Not checked yet/.test(txt) && /Strength/.test(txt) && /SCA Golden Cup/.test(txt), `journal entry opens with the verdict (${txt.slice(0, 120)})`);
+      ok(await v.locator('details.more').count() === 1 && !(await v.locator('details.more').evaluate((d) => d.open)) && !(await v.locator('.card.result').first().isVisible()), 'everything else is in a closed Full record');
+      await v.selectOption('select[data-field="standard"]', 'mine'); await v.waitForTimeout(150);
+      ok(/Your targets/.test(await v.locator('.card.std').first().innerText()), 'the standard can be switched to your own targets');
+      await v.selectOption('select[data-field="standard"]', 'auto'); await v.waitForTimeout(150);
+      await v.screenshot({ path: path.join(SHOTS, '390-60-simple-entry.png'), fullPage: true });
+      await act(v, 'tab', '[data-v="mix"]');
+      ok(await v.locator('main .card.std').count() === 1 && !(await v.locator('main .card.result').first().isVisible()) && await v.locator('main details.more').count() === 1, 'Mix after mixing: the verdict, a Taste button, and More detail');
+      await v.screenshot({ path: path.join(SHOTS, '390-61-simple-mix.png'), fullPage: true });
+      ok(p14.errors.length === 0, 'no console errors in the simple view: ' + p14.errors.join(' | '));
+      await p14.ctx.close();
     }
     console.log(`E2E OK — ${checks} checks passed. Screenshots in test-results/`);
   } catch (e) {

@@ -16,7 +16,7 @@
 })(typeof self !== 'undefined' ? self : this, function (C) {
   'use strict';
 
-  const LAB_VERSION = '1.11.0';
+  const LAB_VERSION = '1.12.0';
   const isNum = (x) => typeof x === 'number' && Number.isFinite(x);
   const sum = (a) => a.reduce((x, y) => x + y, 0);
   const clone = (x) => (x === undefined ? undefined : JSON.parse(JSON.stringify(x)));
@@ -1046,6 +1046,67 @@
     return Math.floor((session.createdAt - t) / 86400000);
   }
 
+  // ============================================================ standards check (1.12)
+  // The classic brewing chart's centre, as the SCA states it (TDS 1.15–1.35 %, extraction 18–22 %).
+  const STANDARDS = Object.freeze({
+    sca: Object.freeze({ id: 'sca', name: 'SCA Golden Cup', tdsPercent: [1.15, 1.35], eyPercent: [18, 22] })
+  });
+  const allRecipes = () => [...((C && C.RECIPES) || []), ...RECIPES_EXTRA];
+  /** Which standard applies: a recipe's own target (automatic, when the recipe has one), the SCA range, or your targets. */
+  function standardFor(session, cup, choice = 'auto', mine = null) {
+    const r = allRecipes().find((x) => x.id === (session.recipe && session.recipe.id));
+    const out = cup && cup.output && cup.output.mode === 'output' && isNum(cup.output.targetGrams) ? cup.output.targetGrams : null;
+    if (choice === 'mine' && mine && (mine.tdsPercent || mine.deliveredYieldPercent)) {
+      return { id: 'mine', name: 'Your targets', tdsPercent: mine.tdsPercent || null, eyPercent: mine.deliveredYieldPercent || null, massGrams: out };
+    }
+    if ((choice === 'auto' || choice === 'recipe') && r && r.targets && r.targets.tdsPercent) {
+      const nm = r.short ? r.short[0].toUpperCase() + r.short.slice(1) : r.name;
+      return { id: 'recipe', name: `${nm} target`, tdsPercent: r.targets.tdsPercent, eyPercent: r.targets.eyPercent || null, massGrams: out };
+    }
+    return { ...STANDARDS.sca, massGrams: null };
+  }
+  /**
+   * Is this cup within the standard? Judged only on a strength that was read (or worked out from readings and
+   * weights), on the cup as it is now. Values are compared as shown: TDS to 0.01 %, extraction to 0.1 %, mass within 1 g.
+   */
+  function standardsCheck(session, cupId = null, { choice = 'auto', mine = null } = {}) {
+    const cups = (session.cups || []).filter((c) => !(c.other || []).some((o) => o.sourceCupId));
+    const cup = cupId ? cups.find((c) => c.id === cupId) : (cups.find((c) => c.blendedAt) || cups[0]);
+    if (!cup) return { ok: false, reason: 'no-cup' };
+    const std = standardFor(session, cup, choice, mine);
+    let st = null; try { st = cupStates(session, cup.id, { model: false }).current; } catch (e) { st = null; }
+    const known = !!(st && (st.basis === 'measured' || st.basis === 'derived') && isNum(st.tdsPercent));
+    const judge = (v, [lo, hi]) => (v < lo - 1e-9 ? 'low' : v > hi + 1e-9 ? 'high' : 'ok');
+    const rows = [];
+    const tds = known ? Math.round(st.tdsPercent * 100) / 100 : null;
+    if (std.tdsPercent) rows.push({ key: 'tds', label: 'Strength', value: tds, unit: '% TDS', range: std.tdsPercent, status: isNum(tds) ? judge(tds, std.tdsPercent) : 'unknown', basis: known ? st.basis : null });
+    const eyRaw = known ? st.beverageYieldPercent : null; const ey = isNum(eyRaw) ? Math.round(eyRaw * 10) / 10 : null;
+    if (std.eyPercent) rows.push({ key: 'ey', label: 'Extraction', value: ey, unit: '%', range: std.eyPercent, status: isNum(ey) ? judge(ey, std.eyPercent) : 'unknown', basis: known ? st.basis : null });
+    if (isNum(std.massGrams)) {
+      const m = st && isNum(st.massGrams) ? Math.round(st.massGrams * 10) / 10 : null;
+      rows.push({ key: 'mass', label: 'Beverage', value: m, unit: 'g', range: [std.massGrams - 1, std.massGrams + 1], target: std.massGrams,
+        status: !isNum(m) ? 'unknown' : m < std.massGrams - 1 ? 'low' : m > std.massGrams + 1 ? 'high' : 'ok', basis: st ? st.massBasis || null : null });
+    }
+    const t = rows.find((r) => r.key === 'tds'); const e = rows.find((r) => r.key === 'ey'); const mr = rows.find((r) => r.key === 'mass');
+    const verdict = !t || t.status === 'unknown' ? 'unchecked' : rows.every((r) => r.status === 'ok' || (r.key === 'ey' && r.status === 'unknown')) ? 'within' : 'outside';
+    // one line: what to do now, or next time
+    let advice = '';
+    if (verdict === 'unchecked') advice = 'Read the cup with your refractometer to check it.';
+    else if (mr && mr.status === 'low' && t.status !== 'low') advice = `${round1(mr.target - mr.value)} g short of ${round1(mr.target)} g: add water to reach it.`;
+    else if (t.status === 'high') {
+      const add = st.massGrams * (st.tdsPercent / t.range[1] - 1);
+      advice = mr ? `Stronger than ${t.range[1].toFixed(2)} % at ${round1(mr.target)} g. Now: about ${round1(add)} g more water brings it into range (above the target weight). Next time: return less bloom, or grind a little coarser.`
+        : `Stronger than ${t.range[1].toFixed(2)} %: about ${round1(add)} g of water brings it into range now. Next time, use more water for the same coffee.`;
+    } else if (t.status === 'low') {
+      advice = mr ? `Weaker than ${t.range[0].toFixed(2)} % at ${round1(mr.target)} g. Next time: return more bloom, grind a little finer, or lower the target weight.`
+        : `Weaker than ${t.range[0].toFixed(2)} %: next time, use less water for the same coffee${e && e.status === 'low' ? ', and grind finer' : ''}.`;
+    }
+    else if (e && e.status === 'low') advice = 'Strength is right but less was extracted than the standard: next time grind finer or steep longer, and keep the ratio.';
+    else if (e && e.status === 'high') advice = 'Strength is right but more was extracted than the standard: next time grind coarser or steep shorter, and keep the ratio.';
+    else if (mr && mr.status === 'high') advice = `${round1(mr.value - mr.target)} g over the ${round1(mr.target)} g target.`;
+    return { ok: true, cupId: cup.id, standard: std, rows, verdict, advice, basis: known ? st.basis : null, stateId: st ? st.id : null, stateIndex: st ? st.index : null };
+  }
+
   /**
    * Non-blocking notices: unusual but physically possible values. Nothing here stops saving.
    */
@@ -1086,7 +1147,7 @@
   }
 
   return {
-    LAB_VERSION, DEFAULT_TARGETS, LOSS_REASONS, DILUTION_TARGETS, EXPERIMENTS, PREF_VARS, CUP_CSV,
+    LAB_VERSION, DEFAULT_TARGETS, STANDARDS, standardFor, standardsCheck, LOSS_REASONS, DILUTION_TARGETS, EXPERIMENTS, PREF_VARS, CUP_CSV,
     getPath, applyEdit, restoreRevision, revisionsFor, originalValue, pathLabel,
     stageWaterGrams, addPour, removePour, addFraction,
     fractionLedger, inferMissingFraction, cupStates, stateForTasting, describeMod,

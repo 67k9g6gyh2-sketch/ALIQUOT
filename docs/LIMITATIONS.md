@@ -1,6 +1,6 @@
-# Verification and limitations report — ALIQUOT 1.11.1
+# Verification and limitations report — ALIQUOT 1.12.0
 
-**Date:** 12 December 2026 · **App:** 1.11.1 · **Core:** 1.11.0, lab layer 1.11.0 (native core 1.7.0) · **Schema:** 1 (unchanged; earlier journals open as-is)
+**Date:** 13 December 2026 · **App:** 1.12.0 · **Core:** 1.11.0, lab layer 1.12.0 (native core 1.7.0) · **Schema:** 1 (unchanged; earlier journals open as-is)
 
 This report separates what was actually checked from what was only written. Nothing below claims an iPhone or a scale was tested.
 
@@ -16,6 +16,19 @@ This report separates what was actually checked from what was only written. Noth
 | TIMEMORE protocol layout | Official repository document, read 28 Nov 2026 | Service FFF0, notify FFF1, write FFF2, A5 5A framing, Int32 big-endian weight every 100 ms |
 | Swift core (`swift test`, GitHub Actions macOS 15, Xcode 16.4, Swift 6.1) | Same fixtures as the JS tests | 53/53: golden fixture, classic chart geometry and cell names, end-of-brew result parity (cup read, fractions only, cup only, unread, with history), pour-detection parity with JS (simulated TIMEMORE traces), scale trace kept through a journal round trip, model, percolation-model and HyTrac-recipe parity with JS (Lee & Chang benchmark included), expected-taste and R2-reading parity with JS, scenario grid parity with JS, properties, a real web-edition export decoded and re-encoded losslessly with matching checksum, recipe parity, 12 reference BLE frames, fragmentation/corruption, calibration, stable-weight logic |
 | Native app compiles | `xcodebuild` for iOS Simulator and for device (unsigned) | Both `BUILD SUCCEEDED`; unsigned `.ipa` published as the `ios-build` artifact |
+
+## New in 1.12.0 — one answer per brew (13 December 2026)
+
+Asked for: a simpler app that says whether a brew is within standard, without too much information.
+
+| What | How | Result |
+|---|---|---|
+| Standards check | unit + browser | One card: *Within standard*, *Outside standard* or *Not checked yet*; strength, extraction and (for a fixed-output recipe) weight, each with its range; one line of advice |
+| Which standard | unit + browser | Automatic: the recipe's own target when it has one (bloom titration: 1.35–1.50 % at 185 g, extraction not judged), otherwise the SCA Golden Cup centre (1.15–1.35 % TDS, 18–22 % extraction). Switchable to SCA or your own targets |
+| No guessing | unit | Judged only on a strength that was read or worked out from readings and weights, on the cup as it is now; compared as shown (0.01 %, 0.1 %, 1 g). A model estimate never gives a verdict |
+| Less on screen | browser | Mix after mixing: the verdict and a Taste button; everything else under *More detail*. Journal entry: the verdict, your liking, Edit, Repeat and notes; the rest under *Full record*. Brew: two main methods, others one tap away; three numbers while brewing. Journal and last-brew rows show the verdict instead of TDS and yield |
+| Bloom titration | browser | The card keeps only target, cup now, bloom left, still to add, the bloom buttons, one *Add water* button and the scale; temperatures, readings and tables are folded or under More detail. Quick tasting: sweetness, bitterness, astringency, clean finish and liking |
+| Totals | — | 115 unit tests and 312 browser checks pass |
 
 ## New in 1.11.1 — the method is easy to find (12 December 2026)
 

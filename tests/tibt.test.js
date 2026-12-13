@@ -209,3 +209,51 @@ test('old records are untouched: a 1.10 session has no output and outputStatus s
   assert.deepEqual(L.outputStatus(s, 'cup1'), { ok: false, mode: 'input' });
   assert.equal(L.describeMod({ water: [{ grams: 10 }] }), '+10 g water');
 });
+
+// ------------------------------------------------------------------ 1.12: is my brew within standard?
+test('standards: SCA Golden Cup for a recipe without its own target; judged only on a read strength', () => {
+  assert.deepEqual(L.STANDARDS.sca.tdsPercent, [1.15, 1.35]); assert.deepEqual(L.STANDARDS.sca.eyPercent, [18, 22]);
+  const s = tibt(); s.recipe = { id: 'v4.2', name: 'V4.2' }; delete s.cups[0].output;
+  let c = L.standardsCheck(s);
+  assert.equal(c.standard.id, 'sca'); assert.equal(c.verdict, 'unchecked'); assert.match(c.advice, /refractometer/);
+  // read cup: 1.30 % in 160 g → 2.08 g solids, 13.9 % of 15 g → strength fine, extraction low
+  s.cups[0].measuredCupTds = { value: 0.0130, provenance: 'measured_tds' };
+  c = L.standardsCheck(s);
+  assert.equal(c.rows[0].status, 'ok'); assert.equal(c.rows[1].status, 'low'); assert.equal(c.verdict, 'outside');
+  assert.match(c.advice, /grind finer or steep longer/);
+});
+
+test('standards: the bloom-titration recipe is judged on its own target, 1.35–1.50 % at 185 g, and extraction is not judged', () => {
+  const s = tibt();
+  s.fractions[0].concentration = { value: 0.030, provenance: 'measured_tds' };
+  s.fractions[1].concentration = { value: 0.0230, provenance: 'measured_tds' };
+  s.cups[0].mods = [bloomMod(10, 'a'), { id: 'w', at: 40, kind: 'final-water', water: [{ grams: 15, tempC: null }], fractions: [] }];
+  let c = L.standardsCheck(s);
+  assert.equal(c.standard.id, 'recipe'); assert.deepEqual(c.standard.tdsPercent, [1.35, 1.5]);
+  assert.deepEqual(c.rows.map((r) => [r.key, r.value, r.status]), [['tds', 1.59, 'high'], ['mass', 185, 'ok']]);
+  assert.equal(c.verdict, 'outside'); assert.match(c.advice, /Stronger than 1\.50 % at 185 g/); assert.match(c.advice, /return less bloom/);
+  // 2.945 g at 1.50 % needs 196.3 g: 11.3 g more water
+  assert.match(c.advice, /about 11\.3 g more water/);
+  // the same cup against the SCA range
+  c = L.standardsCheck(s, null, { choice: 'sca' });
+  assert.equal(c.standard.id, 'sca'); assert.deepEqual(c.rows.map((r) => r.status), ['high', 'ok']);
+});
+
+test('standards: within means every judged value is inside, compared as shown', () => {
+  const s = tibt(); s.recipe = { id: 'v4.2', name: 'V4.2' }; delete s.cups[0].output;
+  s.cups[0].measuredCupTds = { value: 0.013504, provenance: 'measured_tds' }; // shown as 1.35 %
+  s.cups[0].bypass = [{ id: 'room', grams: 115 }]; // 230 g at 1.35 % → 3.105 g, 20.7 %
+  const c = L.standardsCheck(s);
+  assert.deepEqual(c.rows.map((r) => [r.value, r.status]), [[1.35, 'ok'], [20.7, 'ok']]);
+  assert.equal(c.verdict, 'within'); assert.equal(c.advice, '');
+  const mine = L.standardsCheck(s, null, { choice: 'mine', mine: { tdsPercent: [1.3, 1.45], deliveredYieldPercent: [18, 20] } });
+  assert.equal(mine.standard.name, 'Your targets'); assert.equal(mine.rows[1].status, 'high');
+});
+
+test('standards: short of the fixed output weight is reported before strength', () => {
+  const s = tibt();
+  s.cups[0].measuredCupTds = { value: 0.0145, provenance: 'measured_tds' };
+  const c = L.standardsCheck(s);
+  assert.equal(c.rows.find((r) => r.key === 'mass').status, 'low');
+  assert.match(c.advice, /25 g short of 185 g/);
+});

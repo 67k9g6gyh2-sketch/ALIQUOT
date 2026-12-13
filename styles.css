@@ -26,6 +26,7 @@
   --scn: #2d5f8f;
   --danger: #b0281e;
   --warn: #7f5300;
+  --ok: #2f6b3e;
   --focus: #2f6fdb;
 
   --serif: "Bitter", "Iowan Old Style", "Charter", Georgia, serif;
@@ -41,7 +42,7 @@
   :root {
     --paper: #1a2027; --sheet: #232b34; --sunk: #141a20; --ink: #e6e9e3; --on-ink: #1a2027; --pencil: #9ba4ad; --rule: #36414c; --edge: #6e7985;
     --e: #b0643a; --m: #d2914a; --l: #e8c887; --water: #56718a;
-    --scn: #8cb2da; --danger: #f08b80; --warn: #e2b35f; --focus: #8ab4ff;
+    --scn: #8cb2da; --danger: #f08b80; --warn: #e2b35f; --ok: #86c596; --focus: #8ab4ff;
     color-scheme: dark;
   }
 }
@@ -722,3 +723,32 @@ nav.tabs button { min-width: 0; font-size: clamp(.75rem, 3.4vw, .875rem); }
 .chip.method.on .newtag { background: transparent; color: var(--on-ink); border-color: var(--on-ink); }
 .whatsnew { border-left: 4px solid var(--ink); }
 .version { margin-top: 18px; }
+/* 1.12: is my brew within standard? */
+.card.std { border-left: 6px solid var(--edge); }
+.card.std.v-within { border-left-color: var(--ok); }
+.card.std.v-outside { border-left-color: var(--warn); }
+.stdhead { display: flex; align-items: center; gap: 10px; margin: 0 0 10px; font-size: 1.375rem; font-weight: 700; line-height: 1.2; }
+.stdhead .mark { display: inline-grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; font-size: 1.1rem; background: var(--sunk); color: var(--ink); flex: none; }
+.v-within .stdhead .mark { background: var(--ok); color: var(--sheet); }
+.v-outside .stdhead .mark { background: var(--warn); color: var(--sheet); }
+.stdrow { display: grid; grid-template-columns: 1fr auto; grid-template-areas: "k v" "r s"; column-gap: 10px; padding: 8px 0; border-top: 1px solid var(--rule); }
+.stdrow .k { grid-area: k; font-weight: 600; }
+.stdrow b { grid-area: v; font-size: 1.25rem; font-variant-numeric: tabular-nums; text-align: right; }
+.stdrow .rng { grid-area: r; font-size: .8125rem; color: var(--pencil); }
+.stdrow .sts { grid-area: s; font-size: .8125rem; text-align: right; font-weight: 600; }
+.stdrow.ok .sts { color: var(--ok); }
+.stdrow.high .sts, .stdrow.low .sts { color: var(--warn); }
+.stdrow.unknown .sts { color: var(--pencil); }
+.stdadvice { margin: 10px 0 4px; }
+.stdfoot { flex-wrap: wrap; gap: 8px 12px; align-items: center; margin-top: 10px; }
+.stdpick { display: flex; flex-direction: column; gap: 2px; flex: 1 1 160px; min-width: 0; }
+.stdpick select { min-height: 40px; }
+.stdtag { display: inline-block; padding: 0 8px; border-radius: 999px; font-size: .75rem; font-weight: 600; border: 1px solid var(--edge); }
+.stdtag.v-within { border-color: var(--ok); color: var(--ok); }
+.stdtag.v-outside { border-color: var(--warn); color: var(--warn); }
+.stdtag.v-unchecked { color: var(--pencil); }
+.entry .stdline { display: block; margin-top: 4px; }
+.likeline { margin: 0 0 10px; }
+.mixnext { margin: 0 0 12px; }
+.weighrow { gap: 8px; margin: 10px 0 4px; }
+details.more > summary { font-weight: 600; }

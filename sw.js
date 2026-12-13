@@ -1,5 +1,5 @@
 /* ALIQUOT service worker: cache-first, same-origin only, versioned. */
-const VERSION = 'aliquot-web-1.11.1';
+const VERSION = 'aliquot-web-1.12.0';
 const ASSETS = ['./', 'index.html', 'styles.css', 'core.js', 'lab.js', 'app.js', 'manifest.webmanifest', 'bibliography.json',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png', 'icons/apple-touch-icon.png',
   'fonts/Bitter-var.woff', 'fonts/FiraSans-Regular.woff', 'fonts/FiraSans-SemiBold.woff'];
